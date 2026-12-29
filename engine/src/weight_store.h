@@ -20,7 +20,7 @@ public:
     struct Stats { uint64_t hits = 0, misses = 0, prefetched = 0, prefetch_used = 0, bytes_read = 0; double wait_s = 0; };
 
     // Only reads the directory. compact_below: see Kernels.
-    WeightStore(const std::string& path, float compact_below, int io_threads, bool spare = false);  // spare: reads go through the cache of the system
+    WeightStore(const std::string& path, float compact_below, int io_threads, bool spare = false);  // spare: the system keeps in free memory what is read again, see from()
     WeightStore(PackDir d, float compact_below);  // without a file: every weight is zero. Shows whether a model with this directory could run
     ~WeightStore();
     // Loads the weights of the first `layers` layers and everything outside the layers. ram: for all weights, experts included.
@@ -96,6 +96,7 @@ public:
     // With `spare`, layers for which `ram` has no room are computed from the memory in which the system keeps the file, instead of being read on every pass.
     int mapped() const { return (int)mapped_.size(); }
     bool maps() const { return map_ != nullptr; }
+    uint64_t spare_room(uint64_t ram) const;  // what free memory can hold for that once `ram` is taken out of it; 0 without `spare`
     void sound() const { if (map_ && map_->failed()) throw std::runtime_error("reading weights from disk failed"); }  // at the end of a pass: before anybody uses what came of it
     uint64_t streamed_bytes() const { uint64_t n = 0; for (auto& s : stream_) n += s.bytes; return n; }
     uint64_t cache_bytes() const { return arena_.n; }
@@ -115,7 +116,7 @@ private:
     enum State : int { FREE, LOADING, RAW, EXPANDING, READY, FAILED };
     struct Pool { uint64_t bytes; int first, count, few = 0, lent = 0, aside = 0; int64_t experts = 0; std::vector<int> guests = {}; };  // experts of the same size share slots, whichever layers they are of; few: how many borrow() leaves; aside: those of the lent that set_aside() has; guests: more slots, from move_in()
     struct Slot { std::atomic<int> state{FREE}; int key = -1; uint8_t* p = nullptr; int pins = 0; bool speculative = false, copy = false; Expert e; };
-    struct Streamed { int layer; uint64_t off, bytes; int place; };  // place: which of the kPlaces buffers it is read into
+    struct Streamed { int layer; uint64_t off, bytes; int place; uint64_t upto = 0; };  // place: which of the kPlaces buffers it is read into
     struct Place { uint8_t* p = nullptr; int64_t turn = -1; std::vector<std::atomic<int>> got; };  // turn: which use it was read for
     static constexpr int kPlaces = 2;
     uint64_t least_cache(int layers, uint64_t lend) const;
@@ -140,7 +141,10 @@ private:
     double near(int of, int layer) const;  // the layers that were just computed have the longest time until they are needed again
     double value(const Slot& s, double near) const;  // of what lies there
 
-    File buffered_, direct_, ngram_;
+    // What is read in turns pushes itself out of a cache that is a little too small, and then all of it is copied for nothing. So only as many layers go
+    // through the cache of the system as fit into memory that nobody uses, the same ones each time; the rest is read past it.
+    const File& from(uint64_t upto);  // upto: bytes that are read again, up to the end of this layer
+    File buffered_, direct_, kept_, ngram_; std::vector<uint64_t> upto_; std::atomic<uint64_t> room_{0}; std::atomic<double> looked_{0};  // upto_: of the experts of each layer
     float compact_below_; bool compact_ = false;  // experts keep their codebook layouts
     bool hollow_ = false; Need need_; mutable std::set<std::string> asked_{"ring.tables"};
     uint64_t mark_ = 0;  // 0: not worked out yet
@@ -148,7 +152,7 @@ private:
     std::vector<int> carried_; static constexpr uint64_t kSeen = 65536;  // graphics cards look at RAM in steps of that size
     std::map<std::string, const uint8_t*> mat_, vec_;
     uint64_t resident_bytes_ = 0, card_bytes_ = 0; std::map<std::string, int> card_;  // numbers there
-    std::vector<Streamed> stream_, mapped_; Place place_[kPlaces]; std::unique_ptr<MappedFile> map_; Buffer nowhere_;  // nowhere_: for reads that only have the system fetch what is missing
+    std::vector<Streamed> stream_, mapped_; Place place_[kPlaces], fetched_[kPlaces]; std::unique_ptr<MappedFile> map_; Buffer nowhere_;  // nowhere_: for reads that only have the system fetch what is missing
     int64_t turn_ = 0, ahead_ = 0;  // uses of streamed layers so far, counting over all passes, and up to where they are being read
     bool in_use_ = false;           // the layer of turn_ is being computed
     int per_layer_ = 0;

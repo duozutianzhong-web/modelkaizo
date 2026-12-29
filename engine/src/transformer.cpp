@@ -83,6 +83,7 @@ Transformer::Transformer(const Options& o) : Model(o) {
         y.from = l < remembering ? l : remembering - (y.local ? 2 : 1); if (y.from < 0 || (y.from != l && (L_[y.from].local != y.local || L_[y.from].kv_heads != y.kv_heads))) throw std::runtime_error("unsupported sharing of the attention memory");
         L_.push_back(y); record_ += remembered(l);
     }
+    for (int l = 0; l < layers_; l++) L_[l].shared_memory = L_[l].from == l && std::any_of(L_.begin() + l + 1, L_.end(), [&](const Layer& y) { return y.from == l; });
     if (opt.context <= 0) while (capacity_ > 4096 && state_bytes() > (opt.ram ? opt.ram : usual_ram_bytes()) / 4) capacity_ = align_up(capacity_ / 2, 64), shortened = true;  // what a conversation may take is set aside at the start
     opt.context = capacity_; const uint64_t work = (uint64_t(200) << 20) + uint64_t(opt.max_batch) * layers_ * own_ * 4; const std::string guess = opt.path + ".guess"; const uint64_t given = opt.ram;
     if (opt.draft && !opt.hollow && std::filesystem::exists(fs_path(guess))) try {
@@ -379,7 +380,7 @@ void Transformer::forward(State& base, const int* tokens, int n, float* logits, 
     };
     if (embed_norm_) norm(ones_.data(), all, n, all, eps_);
     if (on_card_) card_meets(s, n);
-    s.midway = recurrent_;
+    s.midway = recurrent_ || (n > kPart && overwrites(s, P + n));
     bool made = false;  // the logits, by the card
     for (int l = 0; l < layers_; l++) {
         const auto read = [&] { if (block_ && l < layers_) { read_block(s, l, P, all, n); lap(time.draft); } }; read();
@@ -419,7 +420,7 @@ void Transformer::forward(State& base, const int* tokens, int n, float* logits, 
 }
 void Transformer::accept(State& base, int n) {
     auto& s = static_cast<TransformerState&>(base); const int m = (int)s.fresh.size(), drop = m - n;
-    if (n < 0 || drop < 0 || (drop && !(s.lin.empty() && s.conv.empty()) && (m > kChunk || drop > kUndo))) throw std::runtime_error("cannot step back that far");
+    if (n < 0 || drop < 0 || (drop && !(s.lin.empty() && s.conv.empty()) && (m > kChunk || drop > kUndo)) || (drop > kPart && overwrites(s, s.len() + m))) throw std::runtime_error("cannot step back that far");
     if (draft_ && n) { const int64_t have = int64_t(s.late.size() / dim_), row = have - drop - 1; if (row >= 0) s.last.assign(s.late.begin() + row * dim_, s.late.begin() + (row + 1) * dim_); else s.last.clear(); }  // of a token whose vector is not there nothing is guessed
     if (m) for (auto& l : s.lin) l.conv.settle(drop);
     for (auto& c : s.conv) c.settle(drop);

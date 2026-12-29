@@ -7,6 +7,7 @@
 
 #ifdef _WIN32
 #include <windows.h>
+#undef CreateSemaphore
 #else
 #include <dlfcn.h>
 #endif

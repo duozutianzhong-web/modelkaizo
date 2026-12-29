@@ -50,7 +50,7 @@ WeightStore::Paces Model::paces() {
     Buffer b(align_up(bytes, kPage) + bytes + 2 * 131072); uint8_t* p = reinterpret_cast<uint8_t*>(align_up(reinterpret_cast<uintptr_t>(b.p), 65536)); m.data = p; WeightStore::Paces r;
     const auto best = [](int times, double s, auto&& f) { double least = 1e9, all = 0; for (int i = 0; i < times || all < s; i++) { const double t = f(); least = std::min(least, t); all += t; } return least; };
     const auto now = [] { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); };
-    r.disk = best(ws->maps() ? 1 : 2, 0, [&] { return ws->read(x->off, p, align_up(bytes, kPage)); }); std::vector<float> in(size_t(kWords) * m.nc, 1), out(size_t(kWords) * m.nr);
+    r.disk = best(2, 0, [&] { return ws->read(x->off, p, align_up(bytes, kPage)); }); std::vector<float> in(size_t(kWords) * m.nc, 1), out(size_t(kWords) * m.nr);
     r.here = best(3, 0.05, [&] { const double t = now(); mm(m, in.data(), m.nc, kWords, out.data(), m.nr); return now() - t; });
     // The same weights with their halves exchanged: what stands in a place is never what stood there before.
     uint8_t* const p2 = p + align_up(bytes, 65536); const size_t half = m.groups() / 2 * stride; std::memcpy(p2, p + half, bytes - half); std::memcpy(p2 + bytes - half, p, half);
@@ -86,15 +86,15 @@ void Model::open_weights(uint64_t work, uint64_t batch, int layers) {
     open_card();
     const std::vector<uint64_t> beside = card ? card_beside() : std::vector<uint64_t>();     const auto others = [&] { return work + state_bytes() + opt.besides + (card ? 2 * (kCardWork + card_work()) + kCardRam + (opt.card_besides ? kSightRam : 0) : 0); };
     if (card) {
-        WeightStore::Carry carry{opt.hollow || !card_carries() ? 0 : opt.card_carries, {}, [&](uint64_t weights) { const int all = opt.max_batch; opt.max_batch = std::min(all, kShortBatch); uint64_t o = others(); opt.max_batch = all; if (o + weights > opt.ram && !ws->maps()) o = others(); o = opt.ram - std::min(opt.ram, o); if (ws->maps()) { const uint64_t free = available_ram_bytes(); o += free - std::min(free, opt.ram); } return o; }};
-        if (ws->maps()) { const int all = opt.max_batch; opt.max_batch = std::min(all, kShortBatch); const uint64_t o = others() + (uint64_t(64) << 20); opt.max_batch = all; carry.own = opt.ram - std::min(opt.ram, o); }
+        WeightStore::Carry carry{opt.hollow || !card_carries() ? 0 : opt.card_carries, {}, [&](uint64_t weights) { const int all = opt.max_batch; opt.max_batch = std::min(all, kShortBatch); uint64_t o = others(); opt.max_batch = all; if (o + weights > opt.ram) o = others(); return opt.ram - std::min(opt.ram, o) + ws->spare_room(opt.ram); }};
+        if (ws->maps()) { const uint64_t o = others() + (uint64_t(64) << 20); carry.own = opt.ram - std::min(opt.ram, o); }
         if (carry.layers < 0 && !(carry.paces = paces()).bus) carry.layers = 0;
         ws->fill_card(*card, layers, beside, carry);
     }
-    // The attention memory has room for the tokens of a pass besides those that are looked at. Shorter passes read a long text more slowly if weights come from the SSD each time, so only if then none has to, or if the system keeps them in memory.
+    // The attention memory has room for the tokens of a pass besides those that are looked at. Shorter passes read a long text more slowly if weights come from the SSD each time, so only if then none has to.
     if (!opt.hollow && ws->dir.experts.empty()) {
         const uint64_t weights = ws->here(layers); const auto fits = [&](int batch) { opt.max_batch = batch; return others() + weights <= opt.ram; };
-        if (!fits(full_batch_) && !fits(std::min(full_batch_, kShortBatch)) && !ws->maps()) opt.max_batch = full_batch_;
+        if (!fits(full_batch_) && !fits(std::min(full_batch_, kShortBatch))) opt.max_batch = full_batch_;
     }
     const uint64_t other = besides_ = others(); const auto load = [&] { ws->load(opt.ram > other ? opt.ram - other : 0, layers, batch, opt.cache, card.get(), beside); };
     try { load(); } catch (const std::exception&) {
