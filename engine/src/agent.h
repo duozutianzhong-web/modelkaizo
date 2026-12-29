@@ -25,7 +25,7 @@ public:
     static const std::vector<Function> kFunctions;  // plan and step_done
     static const char* const kUse;
     enum Phase { PLAN, WORK, CHECK, REPORT, DONE };
-    struct Step { std::string text, state = "open", result; int rounds = 0; };  // state: open, now, done, failed
+    struct Step { std::string text, state = "open", result; int rounds = 0; bool said = false; };  // state: open, now, done, failed; said: by the person meanwhile
 
     AgentWork() = default;
     explicit AgentWork(std::string goal) : goal(std::move(goal)) {}
@@ -39,12 +39,12 @@ public:
     Json log = Json::array();                     // all of them, for the page: {step, say, run, search}
     Json of_notes = Json::array();                // those that have read the notes, as steps of an answer
     Json sources = Json::array(), searches = Json::array(); std::string guard;
-    int rounds = 0, checks = 0; double seconds = 0; bool ran = false, good = true, over = false, urged = false;  // ran, good: something was run, the last run ended well; urged: it was told to run what it had not; over: the time or the rounds are at their end
+    int rounds = 0, checks = 0; double seconds = 0; bool ran = false, good = true, over = false, urged = false, away = false;  // away: it is about what lies on the person's own PC, and nothing of that is here (not kept); ran, good: something was run, the last run ended well; urged: it was told to run what it had not; over: the time or the rounds are at their end
 
     // --- The plan
     int open() const;                              // the number of the step that is open, from 0; -1: none
     // Of what the model wrote, one in a line. Steps that are done stay. False if there is none in it.
-    bool lay(const std::string& steps);
+    bool lay(const std::string& steps);  // nor are those lost that the person has asked for
     // The answer for the model. The open step ends. Its rounds stay in `now` as long as the memory has room for them; once they are forgotten, its result is what remains.
     std::string step_done(const std::string& result, bool failed = false);
     std::vector<std::string> untried() const;      // programs that it has written and never run
@@ -60,6 +60,7 @@ public:
     std::string to_report(const std::string& contents) const;
     std::string changed(const std::string& path) const;  // in which step a file of the user was changed last, for the check
     static bool of_web(const std::string& goal);  // it asks for a search
+    static bool of_his(const std::string& goal);  // it is about files that lie on the person's own PC
     std::vector<std::string> lacks(const std::string& said) const;  // what a check has found; empty: all is right
     static std::string shorter(const Json& now, size_t i);          // the result of round i, cut if it is an older one
 

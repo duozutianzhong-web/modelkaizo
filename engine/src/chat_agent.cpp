@@ -68,6 +68,7 @@ Json ChatEngine::work_as_agent(Answer& a) {
     std::vector<Copies::File> brought; for (size_t i = 0; i <= at; i++) if (const Json* l = msgs.a[i].find("files")) for (const Json& f : l->a) if (f.str("kind") != "image") brought.push_back({f.str("name"), [this, here, id = f.str("id")] { return file(here, id); }});
     msgs.a.resize(at + 1); if (w.goal.empty()) w.goal = "(See the files of the user in /work.)"; w.wait.clear(); if (w.over) w.over = false, w.rounds = 0, w.seconds = 0;  // he wants it to go on
     const bool pc_too = may.pc && codes(opt); const int wished = wishes(opt, a.owner), web = may.web ? wished & WEB : 0, own = may.notes || may.write ? wished & NOTES : 0;
+    { bool given = false; for (size_t i = 0; i <= at; i++) if (const Json* l = msgs.a[i].find("files")) given = given || !l->a.empty(); const bool folder = pc_too && !(opt.find("far") && opt.find("far")->b) && pc->state().rules.folder != WorkshopRules::No; w.away = !given && !folder && AgentWork::of_his(w.goal); }
     std::vector<Function> known = AgentWork::kFunctions; std::string told = AgentWork::kUse; const auto add = [&](const std::vector<Function>& l) { known.insert(known.end(), l.begin(), l.end()); };
     if (pc_too) add(CodeTools::kFunctions), told += "\n\nThe PC of run_code and run_command is a small Linux with the folder /work. " + CodeTools::has(pc->state(), opt.find("far") && opt.find("far")->b) + " No window, and nobody types into it. Test what you write there.";
     else add({CodeTools::kFunctions[1], CodeTools::kFunctions[2]}), told += "\n\nCode cannot be run now. Say so where it matters.";
@@ -177,7 +178,7 @@ Json ChatEngine::work_as_agent(Answer& a) {
             const int had = w.plan[step].rounds; if (had >= kInStep + kAhead) { w.step_done(ja ? "手数がかかりすぎたので打ち切った" : "It took too many rounds and was ended", true); w.now.a.clear(); anew = true; tell_plan(); if (w.open() < 0) w.phase = AgentWork::CHECK; save(true); continue; }
             if (had >= kInStep) found += "\n\nThis step has taken " + std::to_string(had) + " rounds. Bring it to an end within " + std::to_string(kInStep + kAhead - had) + ": call step_done with what there is.";
         }
-        w.now.a.push_back(Json::object({{"say", s.over ? CodeTools::middle_cut(s.text, 200) : s.text}, {"result", found}})); if (s.over) anew = true;  // what goes round in the memory is written again if (!s.call.empty()) w.now.a.back().set("call", call);
+        w.now.a.push_back(Json::object({{"say", s.over ? CodeTools::middle_cut(s.text, 200) : s.text}, {"result", found}})); if (!s.call.empty()) w.now.a.back().set("call", call); if (s.over) anew = true;  // what goes round in the memory is written again
         ChatWriter x(m_.tok, fmt_.cut); x.tokens = std::exchange(pending_, {}); x.text(s.tail); if (s.call.empty()) x.add(fmt_.question(found, think, false)), x.add(fmt_.answer(think)); else x.add(fmt_.result(found, l.empty() ? ChatFormat::Call{known[0].name, "", {}, 0} : l[0], number++)), x.add(fmt_.answer(think, true)); x.flush(); next_ = std::move(x.tokens);
         if (!save(true)) return {};
     }
@@ -191,7 +192,7 @@ std::shared_ptr<Answer> ChatEngine::agent(const Secret& who, const std::string& 
     if (what == "pause") { std::lock_guard<std::mutex> l(ask_m_); pause_ = live != nullptr; return live; }
     if (what != "steer") throw std::runtime_error("no such order"); if (text.find_first_not_of(" \n\r\t") == text.npos || text.size() > 20000) throw std::runtime_error("伝えることを入力してください。");
     if (live) { std::lock_guard<std::mutex> l(ask_m_); steer_[chat].push_back(text); return live; }
-    const WorkFiles f(r.dir, r.vault); AgentWork w; try { w = AgentWork::from(f.agent()); } catch (const std::exception&) { throw std::runtime_error("この会話に、途中の仕事はありません。"); } w.wishes.push_back(text); f.keep_agent(w.kept()); return nullptr;
+    const WorkFiles f(r.dir, r.vault); AgentWork w; try { w = AgentWork::from(f.agent()); } catch (const std::exception&) { throw std::runtime_error("この会話に、途中の仕事はありません。"); } w.wish(text); if (w.open() >= 0 && !w.over) w.phase = AgentWork::WORK; f.keep_agent(w.kept()); return nullptr;
 }
 
 }  // namespace mk

@@ -104,7 +104,10 @@ public:
     // With `spare`, layers for which `ram` has no room are computed from the memory in which the system keeps the file, instead of being read on every pass.
     int mapped() const { return (int)mapped_.size(); }
     bool maps() const { return map_ != nullptr; }
-    bool lies_there() const { return map_ && !card_bytes_ && std::any_of(dir.experts.begin(), dir.experts.end(), [&](auto& e) { return e.part[2].nc && as_stored(e); }); }  // whether experts can be computed there
+    // Whether experts have to be computed there: more of those that can be than there are places of their size. On older processors most are held in another form and cannot be.
+    bool lies_there() const {
+        std::vector<int> n(pools_.size()); for (size_t l = 0; l < sizes_.size(); l++) for (int x = 0; x < per_layer_ && !sizes_[l].empty(); x++) if (as_stored(dir.expert((int)l, x))) n[pool_of_[l * per_layer_ + x]]++;
+        for (size_t p = 0; p < n.size(); p++) if (map_ && !card_bytes_ && n[p] > pools_[p].count) return true; return false; }
     uint64_t spare_room(uint64_t ram) const;  // what free memory can hold for that once `ram` is taken out of it; 0 without `spare`
     void sound() const { if (map_ && map_->failed()) throw std::runtime_error("reading weights from disk failed"); }  // at the end of a pass: before anybody uses what came of it
     uint64_t streamed_bytes() const { uint64_t n = 0; for (auto& s : stream_) n += s.bytes; return n; }

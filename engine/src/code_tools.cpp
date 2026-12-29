@@ -297,7 +297,8 @@ std::string CodeTools::closing(const std::string& answer, bool ja, Json* done, c
         if (!claims) return ""; if (!done || host_.asks || refused_ || !done_.empty() || blocks(answer).empty()) return not_run;
         Json l = Json::array(); ran_ = last_good_ = true; const std::string s = closing(answer, ja, &l, above); done->a.insert(done->a.end(), l.a.begin(), l.a.end()); const Json* run = nullptr; for (const Json& x : l.a) if (runs(x.str("tool")) && x.num("code", -1) >= 0) run = &x;
         if (!run) { ran_ = false; return not_run; }
-        if (!s.empty() || run->num("code") != 0) return s;
+        if (!s.empty()) return s;
+        if (run->num("code") != 0) return ja ? "\n\n(プログラムからの確認: AIはこのコードを実行せずに答えを書きました。プログラムが実行すると、終わりまで動きませんでした。)" : "\n\n(From the program: the answer was written without running this code. When the program ran it, it did not get to its end.)";
         const std::string out = trimmed(run->str("out")); std::istringstream in(out); bool as_said = true; for (std::string x; std::getline(in, x);) as_said = as_said && answer.find(trimmed(x)) != answer.npos;
         const std::string is = ja ? "\n\n(プログラムからの確認: AIはこのコードを実行せずに答えを書いたので、プログラムが実行しました。" : "\n\n(From the program: the answer was written without running this code, so the program ran it. ";
         if (out.empty()) return is + (ja ? "エラーなく終わり、出力はありませんでした。)" : "It ended without an error and printed nothing.)");

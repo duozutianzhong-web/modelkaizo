@@ -55,7 +55,7 @@ std::string AgentWork::so_far() const {
     s += "\nPlan:\n"; for (size_t i = 0; i < plan.size(); i++) { const Step& p = plan[i]; s += std::to_string(i + 1) + ". " + (p.state == "done" ? "[done] " : p.state == "failed" ? "[failed] " : p.state == "now" ? "[open now] " : "[later] ") + p.text + "\n"; if (!p.result.empty()) s += "   -> " + p.result + "\n"; }
     return s;
 }
-std::string AgentWork::to_plan(const std::string& files) const { return so_far() + (files.empty() ? "" : "\n" + files + "\n") + "\nLay down the plan now with the function plan: as few steps as the goal needs, often 2 or 3, in the language of the goal. What a step has read is forgotten when it ends, so it is used in the same step. If the goal is about something of the user's that is not here, the plan has one step only: to tell them what is missing and how they can give it." + in_words(goal); }
+std::string AgentWork::to_plan(const std::string& files) const { return so_far() + (files.empty() ? "" : "\n" + files + "\n") + "\nLay down the plan now with the function plan: as few steps as the goal needs, often 2 or 3, in the language of the goal. What a step has read is forgotten when it ends, so it is used in the same step. If the goal is about something of the user's that is not here, the plan has one step only: to tell them what is missing and how they can give it." + (away ? "\nNothing of the user's PC is here: no file is attached, and no folder is open to you." : "") + in_words(goal); }
 std::string AgentWork::to_work(const std::string& files) const {
     const int i = open(); return so_far() + (files.empty() ? "" : "\n" + files + "\n") + (i < 0 ? "" : "\nWork on step " + std::to_string(i + 1) + " now: " + plan[i].text + "\nCall a function. What the steps before have made is there already and is not made again. As soon as this step has its result, call step_done.") + in_words(goal);
 }
@@ -79,19 +79,23 @@ bool AgentWork::lay(const std::string& text) {
     static const std::regex mark("^\\s*(step\\s*\\d+\\s*[:.)]|\\d+\\s*([.):]|、|．|）|：)|[-*]|・|\\[( |x|open now|later|done|failed|open|now)\\])\\s*", std::regex::icase);
     std::vector<Step> l; std::istringstream in(s); for (std::string x; std::getline(in, x);) { for (int i = 0; i < 2; i++) x = std::regex_replace(x, mark, ""); x = trimmed(x); if (x.size() > 1) l.push_back({CodeTools::middle_cut(x, 300)}); }
     if (l.empty()) return false;
+    std::vector<Step> asked; for (auto& p : plan) if (p.said && (p.state == "open" || p.state == "now")) { asked.push_back(p); asked.back().state = "open"; }  // what the person asked for meanwhile stays, whether the new plan names it or not
     std::erase_if(plan, [](auto& p) { return p.state == "open" || p.state == "now"; }); std::erase_if(l, [&](auto& x) { return std::any_of(plan.begin(), plan.end(), [&](auto& p) { return p.text == x.text; }); }); if (l.size() > 12) l.resize(12);
-    plan.insert(plan.end(), l.begin(), l.end()); seen_.clear(); if (open() < 0) for (auto& p : plan) if (p.state == "open") { p.state = "now"; break; }
+    std::erase_if(l, [&](auto& x) { return std::any_of(asked.begin(), asked.end(), [&](auto& p) { return p.text == x.text; }); }); plan.insert(plan.end(), l.begin(), l.end()); plan.insert(plan.end(), asked.begin(), asked.end()); seen_.clear(); if (open() < 0) for (auto& p : plan) if (p.state == "open") { p.state = "now"; break; }
     return true;
 }
 std::string AgentWork::step_done(const std::string& result, bool failed) {
     const int i = open(); if (i < 0) return "No step is open."; Step& p = plan[i]; std::string r = trimmed(result);
     if (std::smatch m; std::regex_search(r, m, std::regex("^(failed|失敗)\\s*[:：]\\s*", std::regex::icase))) failed = true, r = trimmed(m.suffix());
     p.result = CodeTools::middle_cut(r, 800); p.state = failed ? "failed" : "done"; seen_.clear();
+    // What is not here does not come from the next step either: a small model went on with photos that it had made up.
+    if (away && failed && std::none_of(plan.begin(), plan.end(), [](auto& x) { return x.state == "done"; })) for (auto& x : plan) if (x.state == "open" && !x.said) x.state = "failed", x.result = japanese(goal) ? "前の段ができなかったので、始めていない" : "Not begun, as the step before could not be done";
     for (auto& x : plan) if (x.state == "open") { x.state = "now"; return "Step " + std::to_string(i + 1) + " is noted. Step " + std::to_string(i + 2) + " is open now: " + x.text + "\nWhat stands above can be used and need not be read or made again. If it has its result already, call step_done."; }
     return "All steps are through.";
 }
 void AgentWork::wish(const std::string& what) {  // a step of its own, next in turn: said along with the goal alone, it was read and passed over
-    wishes.push_back(what); if (plan.empty()) return; const int i = open(); Step s{(japanese(goal) ? "途中の注文に応え、もう作った物もそれに合わせる: " : "Do what was said meanwhile, also in what is made already: ") + CodeTools::middle_cut(what, 1000)}; if (i < 0) s.state = "now"; plan.insert(i < 0 ? plan.end() : plan.begin() + i + 1, s);
+    wishes.push_back(what); if (plan.empty()) return; const int i = open(); Step s{(japanese(goal) ? "途中の注文に応え、もう作った物もそれに合わせる: " : "Do what was said meanwhile, also in what is made already: ") + CodeTools::middle_cut(what, 1000)}; s.said = true; if (i < 0) s.state = "now";
+    size_t at = i < 0 ? plan.size() : size_t(i) + 1; while (at < plan.size() && plan[at].said && plan[at].state == "open") at++; plan.insert(plan.begin() + at, s);  // several in the order in which they were said: the last word counts
 }
 void AgentWork::add(const std::string& step) { plan.push_back({CodeTools::middle_cut(step, 1200)}); if (open() < 0) plan.back().state = "now"; }
 Json AgentWork::shown() const { Json r = Json::array(); for (auto& p : plan) { Json x = Json::object({{"text", p.text}, {"state", p.state}}); if (!p.result.empty()) x.set("result", p.result); r.a.push_back(x); } return r; }
@@ -100,6 +104,11 @@ std::string AgentWork::changed(const std::string& path) const {
     return ", unchanged";
 }
 bool AgentWork::of_web(const std::string& goal) { static const std::regex r("(ネット|ウェブ|\\bweb\\b|\\binternet\\b|\\bonline\\b).{0,60}(調べ|検索|探|さが|search|look|find)|(search|look)[^.\n]*\\b(web|online|internet)\\b|出典|検索して", std::regex::icase); return std::regex_search(goal, r); }
+bool AgentWork::of_his(const std::string& goal) {
+    static const std::regex r("(パソコン|(^|[^a-z])pc|ドライブ|デスクトップ|ピクチャ|(ダウンロード|ドキュメント|写真|画像)(の)?フォルダー?)(の(中|上|どこか)?|に|上|内|から|を|、)|(私|わたし|僕|俺|自分|うち)の.{0,30}(ファイル|写真|フォルダ|画像|動画|音楽|書類|メール)|\\b(my|our) ([a-z]+ ){0,2}(pc|computer|laptop|drive|desktop|folders?|photos?|pictures?|files?|documents?|downloads?)\\b|\\b[a-z]:(\\\\|/|ドライブ)", std::regex::icase),
+        code("(ドライブ|パソコン|pc|デスクトップ|フォルダー?).{0,40}(する|できる|調べる|表示する|整理する|分ける|数える)(ための)?(プログラム|スクリプト|コード|ツール|アプリ)|おすすめ|比較|選び方|の違い|\\b(script|program|tool|code|app)\\b", std::regex::icase);
+    return std::regex_search(goal, r) && !std::regex_search(goal, code);  // a program for it can be written without it
+}
 std::vector<std::string> AgentWork::lacks(const std::string& said) const {
     static const std::regex nothing("^[(（]*(ok|なし|問題な|特にな|none)", std::regex::icase), open("^(\\[( |　|✗|✘|×|✕|✖|❌|)\\]|✗|✘|×|✕|✖|❌)\\s*"); std::vector<std::string> r; std::istringstream in(said);
     for (std::string l; std::getline(in, l);) {
@@ -123,6 +132,7 @@ std::string AgentWork::closing(const std::string& report, const std::vector<std:
     if (std::string l; true) { for (auto& x : untried()) l += (l.empty() ? "" : ", ") + x; if (!l.empty()) say("次のファイルは書いただけで、一度も実行していません: " + l, "these files were written, but never run: " + l); }
     if (std::string l; CodeTools::claims_run(report)) { for (auto& x : CodeTools::failing(runs_in(log))) l += (l.empty() ? "" : ", ") + x; if (!l.empty()) say("次のファイルは、最後に実行したときエラーか時間切れで終わっています: " + l, "these files ended with an error or ran out of time when they were last run: " + l); }
     if (searches.a.empty() && (of_web(goal) || std::regex_search(report, std::regex("(ネット|ウェブ|web)(で|を|から)?(検索|調べ|調査)(し|て|た|まし)|searched the web|web search (found|shows)", std::regex::icase))) && !std::regex_search(report, std::regex("(検索|調べ|調査)(して|は|でき)?(いません|していない|ませんでした)|not search", std::regex::icase))) say("ネットは調べていません。", "the web was not searched.");
+    if (away) say("あなたのPCの中のファイルは、見ても変えてもいません。使わせるには、会話に添付するか、「設定」の「仮想PC」で使わせるフォルダを選んでください。", "nothing on your own PC was seen or changed. Attach the files, or choose a folder for the virtual PC in the settings.");
     // Names of files in the report that say they are there.
     std::set<std::string> named; const std::regex name("`(?:/work/)?([^`\\s/][^`\\s]*\\.[A-Za-z][A-Za-z0-9]{0,4})`"); for (std::sregex_iterator i(report.begin(), report.end(), name), e; i != e; ++i) named.insert((*i)[1]);
     std::string none; for (auto& n : named) if (std::none_of(files.begin(), files.end(), [&](auto& f) { return f == n || f.ends_with("/" + n); }) && goal.find(n) == goal.npos && n.find('(') == n.npos && n.find("://") == n.npos && std::regex_search(n, std::regex("\\.(txt|md|csv|json|py|js|c|cpp|h|html|css|sql|sh|png|svg|xml|yaml|yml|ini|log|tsv)$"))) none += (none.empty() ? "" : ", ") + n;
@@ -135,13 +145,13 @@ std::string AgentWork::summary(const Json& agent) {
 
 // --- How it is kept
 std::string AgentWork::kept() const {
-    Json p = Json::array(), w = Json::array(), seen = Json::array(); for (auto& x : plan) p.a.push_back(Json::object({{"text", x.text}, {"state", x.state}, {"result", x.result}, {"rounds", x.rounds}})); for (auto& x : wishes) w.a.push_back(x); for (auto& [k, n] : seen_) seen.a.push_back(Json::object({{"key", k}, {"n", n}}));
+    Json p = Json::array(), w = Json::array(), seen = Json::array(); for (auto& x : plan) p.a.push_back(Json::object({{"text", x.text}, {"state", x.state}, {"result", x.result}, {"rounds", x.rounds}, {"said", x.said}})); for (auto& x : wishes) w.a.push_back(x); for (auto& [k, n] : seen_) seen.a.push_back(Json::object({{"key", k}, {"n", n}}));
     return Json::object({{"goal", goal}, {"wait", wait}, {"phase", kPhase[phase]}, {"plan", p}, {"wishes", w}, {"now", now}, {"log", log}, {"of_notes", of_notes}, {"sources", sources}, {"searches", searches}, {"guard", guard}, {"rounds", rounds}, {"checks", checks}, {"seconds", seconds}, {"ran", ran}, {"good", good}, {"over", over}, {"urged", urged}, {"seen", seen}}).dump();
 }
 AgentWork AgentWork::from(const std::string& kept) {
     const Json j = Json::parse(kept); AgentWork r(j.str("goal")); r.wait = j.str("wait"); const auto list = [&](const char* k) { const Json* l = j.find(k); return l && l->type == Json::Array ? *l : Json::array(); }; const auto is = [&](const char* k) { const Json* x = j.find(k); return x && x->b; };
     const auto at = std::find(std::begin(kPhase), std::end(kPhase), j.str("phase")); if (at == std::end(kPhase) || r.goal.empty()) throw std::runtime_error("no such work"); r.phase = Phase(at - std::begin(kPhase));
-    for (const Json& x : list("plan").a) r.plan.push_back({x.str("text"), x.str("state"), x.str("result"), int(x.num("rounds"))}); for (const Json& x : list("wishes").a) r.wishes.push_back(x.s); for (const Json& x : list("seen").a) r.seen_.push_back({x.str("key"), int(x.num("n"))});
+    for (const Json& x : list("plan").a) r.plan.push_back({x.str("text"), x.str("state"), x.str("result"), int(x.num("rounds")), x.find("said") && x.find("said")->b}); for (const Json& x : list("wishes").a) r.wishes.push_back(x.s); for (const Json& x : list("seen").a) r.seen_.push_back({x.str("key"), int(x.num("n"))});
     r.now = list("now"); r.log = list("log"); r.of_notes = list("of_notes"); r.sources = list("sources"); r.searches = list("searches"); r.guard = j.str("guard"); r.rounds = int(j.num("rounds")); r.checks = int(j.num("checks")); r.seconds = j.num("seconds"); r.ran = is("ran"); r.good = is("good"); r.over = is("over"); r.urged = is("urged"); return r;
 }
 
