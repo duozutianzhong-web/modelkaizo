@@ -39,6 +39,8 @@ class Transformer : public Model {
 public:
     explicit Transformer(const Options& o);
     static const std::vector<std::string>& architectures();
+    // Whether a small model that guesses is worth its RAM: with little room for experts each of them is worth more. weights: all others, of which the card takes what it can.
+    static bool room_to_guess(uint64_t ram, uint64_t besides, uint64_t weights, uint64_t card, uint64_t experts) { return !experts || ram > besides + weights - std::min(weights, card) + experts / 6; }
     std::unique_ptr<State> new_state(const std::string& kv_path, const Vault& v) override;
     std::vector<Memory> memory_files(uint64_t) const override { if (!record_) return {}; return {{".kv", (size_t)record_}}; }
     uint64_t state_bytes() const override;
