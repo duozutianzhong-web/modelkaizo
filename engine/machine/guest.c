@@ -246,7 +246,7 @@ static void run(char *body) {
         const struct rlimit no_core = {0, 0}, files = {1024, 4096}; setrlimit(RLIMIT_CORE, &no_core); setrlimit(RLIMIT_NOFILE, &files);
         if (!root) { const int none_ = 0; if (syscall(__NR_setgroups, 0, &none_) || syscall(__NR_setgid, USER) || syscall(__NR_setuid, USER) || prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0)) _exit(126); }
         chdir(root ? "/" : "/work"); char *const run_it[] = {"/bin/sh", "-c", text, 0};
-        char *const env[] = {root ? "HOME=/root" : "HOME=/home/user", root ? "USER=root" : "USER=user", "PATH=/home/user/.local/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin", "LANG=C.UTF-8", rows > 0 ? "TERM=xterm-256color" : "TERM=dumb", "PYTHONDONTWRITEBYTECODE=1", "MPLBACKEND=Agg", "MPLCONFIGDIR=/tmp/mpl", 0};
+        char *const env[] = {root ? "HOME=/root" : "HOME=/home/user", root ? "USER=root" : "USER=user", "PATH=/home/user/.local/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin", "LANG=C.UTF-8", rows > 0 ? "TERM=xterm-256color" : "TERM=dumb", "PYTHONDONTWRITEBYTECODE=1", "PYTHONUNBUFFERED=1", "MPLBACKEND=Agg", "MPLCONFIGDIR=/tmp/mpl", 0};
         execve("/bin/sh", run_it, env); _exit(127);
     }
     if (tty >= 0) { close(tty); in = out = screen; } else { close(i[0]); close(o[1]); close(e[1]); in = i[1]; out = o[0]; err = e[0]; const int fd[] = {in, out, err}; for (int k = 0; k < 3; k++) syscall(__NR_fcntl, fd[k], F_SETFL, O_NONBLOCK); }
