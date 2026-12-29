@@ -20,10 +20,10 @@
 
 namespace mk {
 
-AsyncReader::AsyncReader(int depth, int threads) {
+AsyncReader::AsyncReader(int depth, int threads, bool cached) {
 #ifdef MK_URING
     io_uring_params q{}; const char* off = std::getenv("MK_NO_URING");
-    ring_ = off && *off == '1' ? -1 : (int)syscall(__NR_io_uring_setup, (unsigned)depth, &q);
+    ring_ = cached || (off && *off == '1') ? -1 : (int)syscall(__NR_io_uring_setup, (unsigned)depth, &q);
     if (ring_ >= 0) {
         rings_n_ = std::max<size_t>(q.sq_off.array + q.sq_entries * 4, q.cq_off.cqes + q.cq_entries * sizeof(io_uring_cqe)); sqes_n_ = q.sq_entries * sizeof(io_uring_sqe);
         rings_ = (q.features & IORING_FEAT_SINGLE_MMAP) ? mmap(nullptr, rings_n_, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_POPULATE, ring_, IORING_OFF_SQ_RING) : MAP_FAILED;
@@ -37,7 +37,7 @@ AsyncReader::AsyncReader(int depth, int threads) {
     }
 #elif defined(_WIN32)
     static_assert(sizeof(OVERLAPPED) == sizeof overlapped_[0] && alignof(OVERLAPPED) == alignof(uint64_t));
-    if ((port_ = CreateIoCompletionPort(INVALID_HANDLE_VALUE, nullptr, 0, 0))) { req_.resize(depth); overlapped_.resize(depth); for (int i = depth; i--;) free_.push_back(i); }
+    if (!cached && (port_ = CreateIoCompletionPort(INVALID_HANDLE_VALUE, nullptr, 0, 0))) { req_.resize(depth); overlapped_.resize(depth); for (int i = depth; i--;) free_.push_back(i); }
 #endif
     if (!threadless()) for (int t = 0; t < threads; t++) th_.emplace_back([this] { loop(); });
 }

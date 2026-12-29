@@ -1,5 +1,6 @@
 // Reads that run while the CPU keeps computing. Linux: io_uring, Windows: a completion port, so no extra thread ever interrupts the
-// compute threads. Where io_uring is not allowed: a few helper threads.
+// compute threads. Where io_uring is not allowed: a few helper threads. Also for a file that the system keeps in RAM: neither of them hands such a read
+// to anybody else, so one thread alone would copy it all, at 5 GB/s where eight have four times as much.
 #pragma once
 #include <array>
 #include <atomic>
@@ -15,7 +16,7 @@ namespace mk {
 
 class AsyncReader {
 public:
-    AsyncReader(int depth, int fallback_threads);
+    AsyncReader(int depth, int threads, bool cached = false);  // threads: only where they are needed. cached: the files are kept in RAM
     ~AsyncReader();
     // `state` becomes `ok` once the data is there, `failed` if it cannot be read. Queued until flush(); others may already wait for it.
     void read(const File& f, void* dst, size_t n, uint64_t off, std::atomic<int>* state, int ok, int failed);

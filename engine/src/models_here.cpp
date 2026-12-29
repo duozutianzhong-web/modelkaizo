@@ -195,7 +195,9 @@ void find_folder(const Settings& o) {
 Pc pc() {  // with the lock held
     const Json l = limits::state(); Pc r; r.disk = s.disk; r.copies = s.copies; r.most = double(total_ram_bytes()) * 0.75;
     if (const Json* x = l.find("ram")) r.ram = x->num("now") * 1e9, r.most = std::max(r.ram, x->num("most") * 1e9); if (const Json* g = l.find("gpu")) if (const Json* on = g->find("on"); on && on->b) r.card = std::max(0.0, g->num("now") - 0.5) * 1e9;
-    if (s.model.empty()) { const double own = std::atof(get(places::settings(), "ram").c_str()); r.ram = own > 0 ? own * 1e9 : double(usual_ram_bytes()); } return r;  // without a model nothing says it yet
+    if (const Json* x = l.find("spare")) if (const Json* on = x->find("on")) r.keeps = on->b;
+    if (s.model.empty()) { const double own = std::atof(get(places::settings(), "ram").c_str()); r.ram = own > 0 ? own * 1e9 : double(usual_ram_bytes()); r.keeps = get(places::settings(), "spare") == "on"; }
+    r.spare = std::max(0.0, l.num("free") * 1e9 - r.ram); return r;  // without a model nothing says it yet
 }
 void measure() {  // once, if there is a model to read from; half a second
     std::string from; { std::lock_guard<std::mutex> l(s.m); if (s.measured || !s.opened || !s.step.empty() || (s.idle && !s.idle())) return; s.measured = true; from = s.model; for (const char* i : {"small", "large"}) if (from.empty() && source(i) && there(file(i))) from = file(i); if (const auto o = others(); from.empty() && !o.empty()) from = file(o[0]); }
