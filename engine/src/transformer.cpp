@@ -83,7 +83,7 @@ Transformer::Transformer(const Options& o) : Model(o) {
         y.from = l < remembering ? l : remembering - (y.local ? 2 : 1); if (y.from < 0 || (y.from != l && (L_[y.from].local != y.local || L_[y.from].kv_heads != y.kv_heads))) throw std::runtime_error("unsupported sharing of the attention memory");
         L_.push_back(y); record_ += remembered(l);
     }
-    if (opt.context <= 0) while (capacity_ > 4096 && state_bytes() > (opt.ram ? opt.ram : usual_ram_bytes()) / 4) capacity_ = align_up(capacity_ / 2, 64);  // what a conversation may take is set aside at the start
+    if (opt.context <= 0) while (capacity_ > 4096 && state_bytes() > (opt.ram ? opt.ram : usual_ram_bytes()) / 4) capacity_ = align_up(capacity_ / 2, 64), shortened = true;  // what a conversation may take is set aside at the start
     opt.context = capacity_; const uint64_t work = (uint64_t(200) << 20) + uint64_t(opt.max_batch) * layers_ * own_ * 4; const std::string guess = opt.path + ".guess";
     if (opt.draft && !opt.hollow && std::filesystem::exists(fs_path(guess))) try {
         if (BlockDrafter::is(guess)) { block_ = std::make_shared<BlockDrafter>(guess, dim_, layers_, (int64_t)d.embed.rows); open_weights(work + block_->bytes + uint64_t(opt.max_batch) * dim_ * 4, 0, layers_); }

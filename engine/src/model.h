@@ -119,6 +119,7 @@ public:
     Options opt;
     std::function<void(double)> on_layer;  // told before each layer how much of the pass is done, 0 to 1
     std::atomic<bool> halt{false};  // another thread needs the model: the pass under way ends before its next layer by throwing, and its state is of no use any more
+    bool shortened = false;  // opt.context, as more would take too much of the RAM allowed; nobody had said how long it is to be
     bool writes = false;  // the logits asked for are for choosing the next word: exact for all that can be chosen, rough for the rest
 
 protected:
