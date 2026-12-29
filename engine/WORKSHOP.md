@@ -11,7 +11,7 @@ administrator rights, no Windows feature to switch on; the same on Windows and L
 
 | part | files | what |
 |---|---|---|
-| machine | `engine/src/machine/*` | RV64GC (IMAFDC, Zicsr, Zifencei), M/S/U, Sv39, SBI answered by the host (BASE, TIME, IPI, RFENCE, HSM, SRST, DBCN), PLIC, virtio-mmio: block, console with ports, net, rng. Addresses and device tree as QEMU `virt`, so that kernel and guest run in both. First an interpreter with decoded blocks, then blocks translated to x86-64 |
+| machine | `engine/src/machine/*` | RV64GC (IMAFDC, Zicsr, Zifencei), M/S/U, Sv39, SBI answered by the host (BASE, TIME, IPI, RFENCE, HSM, SRST, DBCN), PLIC, virtio-mmio: block, console with ports, rng. Addresses and device tree as QEMU `virt`, so that kernel and guest run in both. First an interpreter with decoded blocks, then blocks translated to x86-64 |
 | kernel, guest | `engine/machine/*` (config, build script, `guest.c`) | a kernel of kernel.org by fixed sha256, tinyconfig and only what is needed, everything built in; `guest.c`, static, is its init (initramfs) |
 | disk | made at the first use | Alpine minirootfs riscv64 by fixed sha256, then `apk add` inside the machine (apk checks the signatures): python3, quickjs, tcc with musl-dev, sqlite, make. As buttons: C++ (g++), Node.js, numpy with matplotlib, git |
 | host | `engine/src/workshop.*` | the child process, its limits, the protocol, the permissions, the gateway to the network |
@@ -44,9 +44,11 @@ administrator rights, no Windows feature to switch on; the same on Windows and L
     struct Outcome { int code = -1; bool late = false, stopped = false; std::string out, err; std::vector<File> made; double seconds = 0; };
     class Workshop { State state(); Outcome run(const Job&, live, const std::atomic<bool>& stop); void type(std::string_view); ... };
 
-## Protocol (virtio-console port `modelkaizo`), frames: 1 byte kind, 4 bytes length (LE), body
-host to guest: `F` path 0 data | `R` JSON {command, seconds, memory} | `I` input | `C` end of input | `K` stop | `T` rows, columns (terminal) | `P` list the files
-guest to host: `H` hello, version | `O` output | `E` errors | `M` path 0 data (a file that is new or changed) | `D` JSON {code, signal, late, seconds}
+## Protocol (virtio-console port `modelkaizo`)
+Frames of 1 byte kind, 4 bytes length (little endian), body: the list is at the top of `engine/machine/guest.c`. One run after the other; after each
+all that can be written to is new. There is no network card: the init answers names itself with made-up addresses, takes the connections to them and
+passes them on as "name, port" and bytes, so that nothing without a name can be reached and the host takes no packets apart. TCP only, to the ports 80,
+443, 22, 9418 and those that the settings name. The machine is told to keep its state by a frame `S`, which it takes itself.
 
 ## Addresses of the program
 `GET /api/workshop` state, permissions, sizes | `POST /api/workshop` permissions, make, add, reset, remove (not through the relay)
