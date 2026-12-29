@@ -159,11 +159,13 @@ std::string unescaped(const std::string& s) {  // of an address
     return r;
 }
 std::string conversation(const Secret& who, const std::string& chat) { return owner_id(who) + "/" + chat; }  // of a run
+// always: from now on without asking in this conversation; no number and no yes takes that back. Until ChatEngine::allow() knows it, the page answers each time by itself.
+template <class C> void allow(C& chat, const Secret& who, const std::string& id, const std::string& ask, bool yes, bool always) { if constexpr (requires { chat.allow(who, id, ask, yes, always); }) chat.allow(who, id, ask, yes, always); else chat.allow(who, id, ask, yes); }
 // Runs, what is said to them, and the agent. home: the page is on this PC, and the person is the one whose PC it is; else runs have neither network nor folders. False: no such address.
 bool of_pc(Sock s, Wire& w, ChatEngine& chat, const Secret& who, const Request& r, bool home, const std::function<void(const Json&)>& say) {
     if (r.method != "POST" || (r.path.rfind("/api/run", 0) != 0 && r.path != "/api/agent")) return false;
     const Json q = Json::parse(r.body); const std::string id = q.str("chat"); const auto on = [&](const char* k) { const Json* j = q.find(k); return j && j->b; };
-    if (r.path == "/api/run/allow") { chat.allow(who, id, q.str("id"), on("yes")); say(Json::object()); return true; }
+    if (r.path == "/api/run/allow") { allow(chat, who, id, q.str("id"), on("yes"), on("always")); say(Json::object()); return true; }
     if (r.path == "/api/agent") {
         const AgentRules most = AgentRules::kept(); Json o = q.find("options") && q.find("options")->type == Json::Object ? *q.find("options") : Json::object(); if (!home) { o.set("notes", false); o.set("far", true); }
         for (const auto& [k, top, limit] : {std::tuple("minutes", 480, most.minutes), std::tuple("steps", 300, most.steps)}) if (const Json* n = q.find(k)) { if (!(n->n >= 1 && n->n <= (home ? top : limit))) throw std::runtime_error("1回の仕事の上限は" + std::to_string(home ? top : limit) + (k[0] == 'm' ? "分" : "手") + "までです。"); o.set(k, int(n->n)); }  // from outside only what the settings allow

@@ -69,7 +69,7 @@ The answer, `application/x-ndjson`, one JSON on each line:
     {}                                            a sign of life after 15 s of silence
 
 A connection that breaks ends the run. `POST /api/run/input` `{chat, run, text}` or `{chat, run, end: true}`, `/api/run/stop` `{chat, run}`, `/api/run/size` `{chat, run, rows, columns}`; without `run` the first of the conversation is meant, for `stop` all of them. What is typed before its turn is kept for it.
-`POST /api/run/allow` `{chat, id, yes}`: the answer to a question of the AI, 「毎回きく」.
+`POST /api/run/allow` `{chat, id, yes, always}`: the answer to a question of the AI, 「毎回きく」. `always`: no more questions in this conversation; `id: ""` with `yes: false` takes that back. An unknown `id` is "no such question".
 
 **`GET /api/chats/ID/work`** `{files: [{path, size}], size}`; `GET .../work/PATH` its bytes (each part percent-encoded); `PUT` (the body is the file) and `DELETE` answer with the new list. Who cannot read the conversation can do none of it, and a conversation with notes stays at home with its files, too.
 They lie in one sealed file, `work`, beside chat.json, so that a change is made at one stroke (`work_files.h`). Names: "/" between the parts, at most 200 bytes, no "..", no signs that nobody sees, nothing that Windows cannot have.
