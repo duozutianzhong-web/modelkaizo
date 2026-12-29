@@ -208,6 +208,7 @@ void use(const Earlier& e) {
     for (std::string l; std::getline(s, l);) { const auto [k, v] = setting(l, from); if (k == "model" || (k == "model-none" && !e.model.empty())) continue; dir |= k == "dir"; text += (k.empty() ? l : k + "=" + v) + "\n"; }
     if (!dir && !e.chats.empty()) text += "dir=" + e.chats + "\n";
     if (!e.model.empty()) text += "model=" + e.model + "\n";
+    if (there(from / "models")) text += "model-in-0=" + utf8(from / "models") + "\n";
     keep_settings(text);
 }
 void used(const std::string& profile, const std::string& model) try {
@@ -229,7 +230,7 @@ void loading(const std::string& folder, const std::string& model, const std::vec
 }
 std::vector<std::string> begun() { std::lock_guard<std::mutex> l(listing); const Json all = unfinished(); std::vector<std::string> r; for (auto& j : all.a) r.insert(r.begin(), utf8(fs_path(j.str("folder")) / fs_path(j.str("model")))); return r; }
 std::atomic<int> arriving = 0;
-bool claim() { static const Claim c(data().folder); held = bool(c); return held; }
+bool claim() { static std::unique_ptr<Claim> c; if (!held) c.reset(), c = std::make_unique<Claim>(data().folder), held = bool(*c); return held; }
 void clean_data(bool all_of_them) try {
     if (!held) return;
     all_of_them = all_of_them && !arriving; const fs::path d = fs_path(data().folder); { std::lock_guard<std::mutex> l(keeping()); drop(d / "settings.txt.tmp"); }
