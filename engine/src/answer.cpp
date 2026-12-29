@@ -59,22 +59,27 @@ size_t sentence_end(const std::string& said, size_t from) {
     return from;
 }
 
-size_t preface(const std::string& said, bool asked) {
-    static const std::regex plain[] = {  // no story speaks so of itself, or hardly ever
-            std::regex("(前|元|最初|今まで|さっき)の(版|物語|話では)|前回(は|の)|(previous|earlier|first|last) (version|draft)", std::regex::icase), std::regex("(という|との|ご)指摘|つまらない、?と(いう|の)|つまらなかった|what was wrong|the problem was|felt flat", std::regex::icase),
-            std::regex("(場面|構成|シーン)は(?:(?!。)[^\\n]){0,12}(つ|幕|部|段)|(three|four|five) scenes", std::regex::icase), std::regex("主人公|読者|伏線|受動的|受け身|山場|クライマックス|結末|起承転結|語り手|protagonist|the reader|the plot", std::regex::icase), std::regex("書き直し(ます|ました)|書き直す(にあたり|ので|。)|rewrote|rewritten", std::regex::icase), std::regex("葛藤|動機|秘密として|と受け取った|motive", std::regex::icase), std::regex("人称は|字(程度|くらい|ぐらい|ほど|前後)の(短い)?(物語|小説|話)|新規に書く|設定は|(first|third) person", std::regex::icase)},
-        with[] = {std::regex("(に|へ)(する|した|しました|変える|変えた|変えました)(。|$)|ことに(する|した|しました)|据え(直す|直した|る)|軸に|を(?:(?!。)[^\\n]){1,60}に使う|i('ve| have)? (changed|made|gave)", std::regex::icase), std::regex("今回は|今度は|新しい版|this time", std::regex::icase), std::regex("秘密(（(?:(?!）)[^\\n]){1,60}）)?は(?:(?!。)[^\\n])*だけ(が知|の(もの|秘密))|(なかった|単調だった|だった)(ので|ため|から)|because", std::regex::icase)};
-    static const std::regex item("^\\s*([0-9]+(\\.|．|、|\\))|[-*]|・|(一|二|三|四|五|六)(つ|つ目)?(、|は))");
-    const auto count = [](const auto& l, const std::string& x) { return std::count_if(std::begin(l), std::end(l), [&](const std::regex& r) { return std::regex_search(x, r); }); };
-    size_t end = 0; for (size_t at = 0; at < said.size() && at < 12000;) {
-        const size_t e = std::min(said.find('\n', at), said.size()); const std::string x = said.substr(at, std::min<size_t>(e - at, 3000)); at = e + 1;
-        if (x.find_first_not_of(" \r-*") == x.npos) { if (end) end = std::min(at, said.size()); continue; }
-        if (x.starts_with("「") || x.starts_with("『") || x.starts_with("\"")) break;  // a line of speech
-        const auto a = count(plain, x), b = count(with, x); const bool sure = std::any_of(plain, plain + 3, [&](const std::regex& r) { return std::regex_search(x, r); });
-        if (end ? !sure && !x.starts_with("秘密は") && !x.starts_with("秘密（") && !(a + b >= 2 && a) && !std::regex_search(x, item) : !(asked ? a && a + b >= 2 : a >= 2 && a + b >= 3)) break;
-        end = std::min(at, said.size());
+size_t plan_before(const std::string& said) {
+    static const std::regex scenes("(場面|シーン)(は|を)(?:(?!。)[^\\n]){0,24}(つ|幕|場面)|(three|four|five|six) scenes", std::regex::icase), first("(^|\n|。|:|：|\\s)(一つ(目)?(、|は|：)|一、|1(\\.|．|、|\\)))"), second("(\n|。|\\s)(二つ(目)?(、|は|：)|二、|2(\\.|．|、|\\)))"),
+        item("^\\s*([0-9]+(\\.|．|、|\\))|[-*]|・|(一|二|三|四|五|六)(つ|つ目)?(、|は))"), to("^\\s*(拝啓|前略|親愛なる|みなさ(ま|ん)|皆(様|さま|さん)|dear\\b|「|『|\")|^[^\\n]{0,60}へ(。|、)?\\s*$", std::regex::icase),
+        objected("(という|との)指摘は"), before("前の版の"), on("争点は|(最初|最後|冒頭|次)の場面(に|で|は)|場面は|(に|へ)持っていく|前の版の|秘密(（(?:(?!）)[^\\n]){1,60}）)?は(?:(?!。)[^\\n])*だけ(が知|のもの)"),
+        of_text("争点は|の場面に持っていく|が語り手。|人称は|字(程度|くらい|ぐらい|ほど|前後)の(短い)?(物語|小説|話)を|the narrator is", std::regex::icase);  // no story says so of itself
+    const auto has = [](const std::string& x, const std::regex& r) { return std::regex_search(x, r); }; const auto line = [&](size_t at) { return said.substr(at, std::min<size_t>(std::min(said.find('\n', at), said.size()) - at, 3000)); };
+    const auto behind = [&](size_t at) { return std::min(said.find('\n', at), said.size() - 1) + 1; }; const auto empty = [](const std::string& x) { return x.find_first_not_of(" \r-*") == x.npos; };
+    if (said.empty() || has(line(0), to)) return 0;
+    size_t end = 0; bool counted = false; for (size_t at = 0, lines = 0; at < said.size() && lines < 4 && !counted; at = behind(at)) {
+        const std::string x = line(at); if (x.starts_with("「") || x.starts_with("『")) break;
+        if (std::smatch m; std::regex_search(x, m, scenes)) {
+            const std::string y = said.substr(at + m.position(), 3000), left = x.substr(0, m.position()); const auto n = [&](const char* q) { int k = 0; for (size_t p = 0; (p = left.find(q, p)) != left.npos; p += 3) k++; return k; };
+            std::smatch a, b; if (!std::regex_search(y, a, first) || !std::regex_search(y, b, second) || a.position() > b.position() || n("「") > n("」")) { if (!has(x, objected)) break; } else counted = true;
+            end = behind(at);
+        } else if (has(x, objected)) end = behind(at);
+        lines += !empty(x);
     }
-    return end && said.size() - end >= 300 ? end : 0;
+    if (!end) return 0;
+    for (size_t at = end; at < said.size() && at < 12000; at = behind(at)) { const std::string x = line(at); if (!empty(x) && (x.starts_with("「") || x.starts_with("『") || !(has(x, on) || (counted && has(x, item))))) break; end = behind(at); }
+    const std::string plan = said.substr(0, end); const bool both = has(plan, objected) && has(plan, before);
+    return said.size() - end >= 300 && (both || (counted && (has(plan, of_text) || has(plan, objected) || has(plan, before)))) ? end : 0;
 }
 size_t told_twice(const std::string& said) {
     std::vector<std::pair<size_t, std::string>> l;
