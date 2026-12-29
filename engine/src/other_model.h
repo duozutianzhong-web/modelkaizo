@@ -16,7 +16,6 @@ namespace mk { struct Source; }
 namespace mk::other_model {
 
 extern bool kBySelf;  // whether who has the small one gets the other one without asking for it: at a start, if there is room, and only once. Stopped or failed, it is left to the page. Only the program for tests changes it
-const Source& for_new(const std::string& folder);  // the one that a new installation gets
 std::string to_open(const std::string& model);     // instead of the one in the settings
 void opened(const std::string& model);
 void works();             // the page answers

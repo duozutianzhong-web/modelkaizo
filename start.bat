@@ -21,9 +21,7 @@ if defined inzip pause & exit /b 1
 rem When 1.1.0 changes itself for a newer version, cmd goes on in this file at byte 2113, where the last line of the old one was: spaces.
                                                                                                                                                                                                         if exist "%exe%" pause & exit /b
 "%ps%" -NoProfile -Command "[regex]::Unescape('\u672c\u4f53\u306e modelkaizo.exe \u304c\u3053\u306e\u30d5\u30a9\u30eb\u30c0\u306b\u3042\u308a\u307e\u305b\u3093\u3002')" < nul || echo modelkaizo.exe is not in this folder.
-"%ps%" -NoProfile -Command "[regex]::Unescape('\u914d\u5e03\u5143\u306e https://github.com/duozutianzhong-web/modelkaizo \u304b\u3089\u6570MB\u3092\u30c0\u30a6\u30f3\u30ed\u30fc\u30c9\u3057\u307e\u3059\u3002\u3088\u308d\u3057\u3044\u3067\u3059\u304b? \u306f\u3044=Y \u3044\u3044\u3048=N')" < nul || echo Download a few MB from https://github.com/duozutianzhong-web/modelkaizo? Yes=Y No=N
-"%sys%\choice.exe" /c yn /n
-if errorlevel 2 exit /b 1
+"%ps%" -NoProfile -Command "[regex]::Unescape('\u914d\u5e03\u5143\u306e https://github.com/duozutianzhong-web/modelkaizo \u304b\u3089\u6570MB\u3092\u30c0\u30a6\u30f3\u30ed\u30fc\u30c9\u3057\u307e\u3059\u3002')" < nul || echo Downloading a few MB from https://github.com/duozutianzhong-web/modelkaizo
 "%sys%\curl.exe" --proto "=https" -fL -o modelkaizo-windows.part https://github.com/duozutianzhong-web/modelkaizo/releases/latest/download/modelkaizo-windows.zip
 "%sys%\tar.exe" -xf modelkaizo-windows.part --strip-components=1 modelkaizo/modelkaizo.exe 2> nul
 rem tar ends with an error, as it cannot read the Japanese name of the guide, so ask for the program itself.

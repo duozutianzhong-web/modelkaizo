@@ -121,16 +121,18 @@ std::string start_again(const std::string& why) { const bool does = update::agai
 void run() {
     std::string id, to; bool again; std::optional<Source> from; { std::lock_guard<std::mutex> l(s.m); id = s.id; again = s.again; to = again ? in(s.folder, kAgain) : s.folder; if (const Source* x = source(id)) from = *x; }
     const auto stopped = [] { std::lock_guard<std::mutex> l(s.m); return s.stop; };
-    Way way = from ? Way(*from) : Way(kQwen4.eyes.size, kQwen4.eyes.size, 0);
+    Way way = from ? Way(*from) : Way(kQwen4.eyes.size, kQwen4.eyes.size, 0); double before = 0, share = 1;  // of what is to be done: where this file begins, and how much it is
+    bool eyes = false; if (from) { std::lock_guard<std::mutex> l(s.m); eyes = !again && s.model.empty() && standard(id) && kQwen4.eyes.size && !there(in(to, "vision.gguf")); if (eyes) share = double(from->bytes()) / double(from->bytes() + kQwen4.eyes.size); }  // a new installation sees pictures at once
     const Tell tell = [&](const Progress& p) {
         std::lock_guard<std::mutex> l(s.m); if (s.stop) throw Stopped("");
         if (p.step == Progress::Loading && p.rate > 0) s.why.clear();
-        s.step = p.step == Progress::Checking || p.step == Progress::Converting ? "checking" : "loading"; way.at(p, now_s()); s.done = way.done; s.left = way.left; s.got = way.got;
+        s.step = p.step == Progress::Checking || p.step == Progress::Converting ? "checking" : "loading"; way.at(p, now_s()); s.done = before + share * way.done; s.left = way.left; if (!before) s.got = way.got;
     };
     try {
         fs::create_directories(fs_path(to));
         for (bool here = false; !here;) try { if (from) { fetch_guess(*from, to, tell); fetch(*from, to, tell, kPiece); } else fetch_eyes(to, tell); here = true; }
             catch (const Offline&) { { std::lock_guard<std::mutex> l(s.m); s.why = "つながらないので待っています。つながったら続きから始めます。"; } for (int i = 0; i < 600 * kWaits && !stopped(); i++) std::this_thread::sleep_for(std::chrono::milliseconds(100)); if (stopped()) throw; }
+        if (eyes) try { way = Way(kQwen4.eyes.size, kQwen4.eyes.size, 0); before = share; share = 1 - share; fetch_eyes(to, tell); } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); }  // without it the chat works all the same, and offers it
         std::lock_guard<std::mutex> l(s.m); const bool model = from.has_value(); Settings to_keep{{"model-fetch", ""}};
         if (again) to_keep["model-swap"] = id; else if (model && s.model.empty()) to_keep["model-try"] = in_settings(file(id));  // beside another one it only lies there
         places::change_settings(to_keep); const bool used = again ? id == id_of(s.model) || (id == "eyes" && !s.model.empty() && with_eyes()) : model ? s.model.empty() : !s.model.empty() && with_eyes();
@@ -186,12 +188,13 @@ void tell(Json& e, const Offer& o, const Pc& p, double there = 0) {  // what is 
     e.set("needs", Json::object({{"ram", std::round(f.ram)}, {"disk", there > 0 ? there : standard(o.id) ? bytes : std::round(bytes * 1.2)}})); e.set("fits", f.fits); put("why", f.why); if (f.pace > 0) e.set("pace", f.pace < 1 ? f.pace : std::round(f.pace));
 }
 bool same(const std::string& id, const Source& x) { const Source* k = source(id); return k && k->files.size() == x.files.size() && std::equal(x.files.begin(), x.files.end(), k->files.begin(), [](auto& a, auto& b) { return a.path == b.path && a.sha256 == b.sha256; }); }  // we have that name for the very same files
+bool half(const std::string& id) { for (auto& m : places::begun()) if (whole(m) == file(id)) return true; return false; }  // a download of ours that can go on
 std::string checked(const std::string& id, const Source& x) {  // why this one cannot be loaded into our folder, seen by its names alone
     if (same(id, x)) return "";
     std::string low = id; for (char& c : low) c = (char)std::tolower((unsigned char)c); const std::string stem = low.substr(0, low.find('.'));
     if (id.empty() || id[0] == '.' || id.size() > 180 || reserved(low) || stem == "con" || stem == "prn" || stem == "aux" || stem == "nul" || ((stem.starts_with("com") || stem.starts_with("lpt")) && stem.size() == 4 && std::isdigit((unsigned char)stem[3]))) return "このファイルの名前は、このPCでは使えません。";
     for (auto& f : x.files) if (f.sha256.size() != 64) return "配布元が、届いたファイルを確かめるための値を示していないので、ダウンロードできません。";
-    if (source(id) || there(file(id)) || std::any_of(x.files.begin(), x.files.end(), [](auto& f) { return there(in_folder(s.folder, f)) || there(in_folder(s.folder, f) + ".part"); })) return "同じ名前のファイルが、もうあります。先にそれを消すか、名前を変えてください。"; return "";
+    if (source(id) || there(file(id)) || (!half(id) && std::any_of(x.files.begin(), x.files.end(), [](auto& f) { return there(in_folder(s.folder, f)) || there(in_folder(s.folder, f) + ".part"); }))) return "同じ名前のファイルが、もうあります。先にそれを消すか、名前を変えてください。"; return "";
 }
 
 std::optional<Json> job_now() {  // of this one or of the other two that load; with the lock held
@@ -208,6 +211,20 @@ void loading(const Source& x, const std::string& folder) {
     places::change_settings({{"loaded-" + x.name(), utf8(p.parent_path())}});
 }
 void gone(const std::string& path) { const fs::path p = fs_path(whole(path)); if (const std::string k = "loaded-" + utf8(p.stem()); get(places::settings(), k.c_str()) == utf8(p.parent_path())) places::change_settings({{k, ""}}); }
+// Nothing says yet which model is to be used: one that lies here, of several the standard one or else the newest. Without one a download goes on that was begun in the window of an earlier version.
+static void first() {
+    std::string at; std::error_code ec; const auto complete = [](const std::string& m) { const Read& r = read_of(m); return r.good && (r.table.empty() || there(in(s.folder, r.table))); };
+    for (const char* i : {"small", "large"}) if (at.empty() && source(i) && there(file(i)) && complete(file(i))) at = file(i);
+    if (at.empty()) for (auto& n : others()) if (!complete(file(n))) continue; else if (at.empty() || fs::last_write_time(fs_path(file(n)), ec) > fs::last_write_time(fs_path(at), ec)) at = file(n);
+    if (!at.empty()) return places::change_settings({{"model-try", in_settings(at)}});
+    Settings to{{"model-none", "1"}};
+    for (auto& m : places::begun()) if (const fs::path p = fs_path(m); fs::is_directory(p.parent_path(), ec) && !there(m)) {
+        const std::string folder = whole(utf8(p.parent_path())); if (folder != s.folder) to["model-at"] = folder;
+        for (auto& o : shelf()) if (o.source.name() == utf8(p.stem())) to["model-fetch"] = o.id;
+        if (!to.count("model-fetch")) s.why = "「" + utf8(p.stem()) + "」のダウンロードが途中です。「さがす」で同じモデルの同じファイルを選ぶと、続きから始まります。"; break;
+    }
+    places::change_settings(to);
+}
 bool settle() {
     auto o = places::settings(); s.model = get(o, "model"); find_folder(o);
     if (const std::string id = get(o, "model-gone"); !id.empty()) try {
@@ -216,7 +233,7 @@ bool settle() {
         places::change_settings(to);
     } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); s.why = called(id) + "を消せませんでした。ほかのプログラムが使っていないか確かめて、もう一度お試しください。"; places::change_settings({{"model-gone", ""}}); }
     if (const std::string id = get(o, "model-swap"); !id.empty()) try { swap(id); places::change_settings({{"model-swap", ""}}); } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); s.why = called(id) + "を入れ替えられませんでした。次に開いたときに、もう一度入れ替えます。"; }
-    o = places::settings();
+    o = places::settings(); if (get(o, "model").empty() && get(o, "model-none").empty() && get(o, "model-try").empty() && get(o, "model-trying").empty()) first(), o = places::settings();
     if (!get(o, "model-trying").empty()) { const std::string before = get(o, "model-before"); s.why = "替えたモデルでは始められなかったので、" + std::string(before.empty() ? "モデルなしで始めました。" : "元のモデルに戻しました。") + (!source(id_of(s.model)) ? "そのファイルは、modelkaizoで使えない種類か、壊れています。" : "もう一度ダウンロードすると直ることがあります。"); places::change_settings({{"model", before}, {"model-none", before.empty() ? "1" : ""}, {"model-trying", ""}, {"model-before", ""}}); }
     else if (const std::string to = get(o, "model-try"); !to.empty()) places::change_settings({{"model", to}, {"model-none", ""}, {"model-try", ""}, {"model-trying", "1"}});
     o = places::settings(); s.model = get(o, "model"); find_folder(o);

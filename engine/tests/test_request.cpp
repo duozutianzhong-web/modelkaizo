@@ -3,6 +3,7 @@
 // What a question says outright about a search: that one is wanted, for whom, which page. And whose the lines are that a model wrote.
 #include <cstdio>
 #include <sstream>
+#include <utility>
 
 #include "request.h"
 
@@ -136,6 +137,12 @@ int main() {
         for (const char* q : {"口調を書き直して", "登場人物の台詞を書き直して", "見張り番の話し方だけを考え直して"}) talk({{"灯台の見張り番の短い物語を書いて。", "writes"}, {q, "manner"}, {"書き直して", "anew"}});
         for (const char* q : {"直して", "修正して", "設定を直して", "この話を直して", "頭から書き直して。もっと長く", "もう一度書いて"}) talk({{"灯台の見張り番の短い物語を書いて。", "writes"}, {q, "anew"}});
         for (const char* q : {"話がめちゃくちゃ。最後の場面も意味不明", "つじつまが合わない。名前も違っている", "設定がおかしい。もっとよく調べて", "口調が違う。もっと設定どおりに", "さっきと同じだ。もっと変えて", "設定を間違えている"}) talk({{"灯台の見張り番の短い物語を書いて。", "writes"}, {q, "blames"}});  // a detail is named beside it
+        for (const char* q : {"書き直してもらえる？", "最初から書き直してくれませんか？", "書き直しをお願いできますか？", "書き直してほしい", "もう一回", "もう一度お願いします", "もう一回、お願い！", "最初からお願い", "違う話にして", "別の展開にして"}) talk({{"灯台の見張り番の短い物語を書いて。", "writes"}, {q, "anew"}});
+        for (const char* q : {"全然ダメ。最初から", "これじゃだめだ", "全然だめ"}) talk({{"灯台の見張り番の短い物語を書いて。", "writes"}, {q, "blames"}});
+        for (const char* q : {"書き直したほうがいい？", "書き直す前に、問題点を挙げて", "矛盾が多いので、書き直す前に問題点を挙げて", "書き直すとしたら、どこを変える？", "書き直したほうがいいと思う？", "もう一回言うと、主人公は誰？", "最初から読むと何分かかる？", "どうして最初の話に戻したの？"}) talk({{"灯台の見張り番の短い物語を書いて。", "writes"}, {q, "-"}});
+        for (const char* q : {"もう一回", "もう一度お願いします"}) talk({{"灯台の見張り番の短い物語を書いて。", "writes"}, {"東京の天気は？", "-"}, {q, "-"}});  // it means the question before
+        for (const char* q : {"もう一回", "違う話にして", "書き直してもらえる？"}) talk({{"東京の人口は？", "-"}, {q, "-"}});
+        for (const char* q : {"タイトルを変えてもらえる？", "最後の場面を書き直してくれませんか？"}) talk({{"灯台の見張り番の短い物語を書いて。", "writes"}, {q, "amends"}});
         for (const char* q : {"もっと設定を守って書き直して", "もっと面白く書き直して", "人を増やして最初から書き直して"}) talk({{"灯台の見張り番の短い物語を書いて。", "writes"}, {q, "anew"}});
         {   // what a real model wrote: each line in its place, and the same lines slid by one
             const std::vector<std::string> was = {"「灯台、また暗いよ、ゲンさん」", "「うるさい。電球が古ぇだけだ。金なら出せんだ」", "「今月の給料は、もう半分飛んでます」", "「フン。若ぇのが心配するもんだな」", "「ゲンさん、それ……奥さんの薬の金でしょう」", "「明日の朝には直ってやんからな。……寒いから、上におれ」", "「ゲンさん、礼儀正しく言うとるんです、ありがとう」", "「……寒ぇだ、早く」"},
@@ -150,12 +157,13 @@ int main() {
             check(std::to_string(same_story(tale, respoken(tale, good).text)), "1", "another version"); check(std::to_string(same_story(tale, "リナは十七歳です。ゲンは「……寒ぇだ、早く」と言っていました。")), "0", "an answer about it"); }
         for (const char* q : {"続きを書いて", "続きを書いて、ノートにも書き足して", "続きを200字くらいで書いてノートに足して"}) { const StoryTalk t = story_talk({"灯台の物語を書いて、ノートに保存して"}, q); check(std::to_string(t.writes) + std::to_string(t.anew), "10", std::string("goes on with the story, whatever is kept of it: ") + q); }
         for (const auto& [q, is] : {std::pair{"「守り人」を書き直して", true}, {"「守り人」の年齢を三十歳に変えて", true}, {"「灯台の話」を書き直して", false}, {"最初から書き直して", false}, {"物語を書き直して「守り人」に合わせて", false}}) { const StoryTalk t = story_talk({"灯台の物語を書いて"}, q, {"守り人"}); check(std::to_string(t.aside) + std::to_string(t.writes), is ? "10" : "01", std::string("a note by its title: ") + q); }
+        for (const char* q : {"最後はハッピーエンドにして", "ハッピーエンドにして"}) { const auto t = story_talk({"灯台の見張り番の短い物語を書いて。"}, q); check(std::to_string(t.writes) + std::to_string(t.amends), "11", std::string("only its end: ") + q); }
         for (const char* q : {"買い物リストを書き直して", "持ち物リストを最初から書き直して", "買い物リストの牛乳を豆乳に変えて", "日記を書き直して", "「灯台の人物」を書き直して", "「灯台の人たち」をもう一度書き直して", "あらすじを書き直して", "掃除の予定を月曜から火曜に変えて", "日記に今日の天気を書き足して", "買い物リストに牛乳を書き加えて", "献立を作り直して"}) { const StoryTalk t = story_talk({"灯台の物語を書いて"}, q); check(std::to_string(t.anew || t.amends || t.writes), "0", std::string("beside the story: ") + q); }
         for (const char* q : {"書き直して", "最初から書き直して", "その話を書き直して", "灯台の話を書き直して", "「灯台の話」を書き直して", "登場人物を増やして書き直して", "人物の名前を変えて書き直して", "主人公の名前を凪に変えて", "結末を直して", "物語に日記の場面を足して書き直して"}) { const StoryTalk t = story_talk({"灯台の物語を書いて"}, q); check(std::to_string(t.anew || t.amends), "1", std::string("about the story: ") + q); }
         for (const char* q : {"買い物リストを書き直して", "日記を書き直して", "日記に今日の天気を書き足して", "買い物リストに牛乳を書き加えて", "日記の最後の行を消して", "この文を日記の終わりに書いて: 今日は晴れ", "「灯台の人物」を書き直して", "登場人物を書き直して", "登場人物を最初から書き直して", "あらすじを書き直して", "登場人物の一覧を作り直して", "献立を作り直して"}) { const auto t = story_talk({"灯台の見張り番の短い物語を書いて。"}, q); check(t.anew || t.amends || t.writes ? "story" : "aside", "aside", std::string("not the story itself: ") + q); }
         for (const char* q : {"書き直して", "物語を書き直して", "最初から書き直して", "登場人物を増やして書き直して", "登場人物を二人に減らして", "登場人物を三人にして書き直して", "登場人物を変えて書き直して", "人物を全部変えて", "日記を見つける場面を書いて", "主人公が日記を書く場面を足して", "登場人物の口調を直して", "登場人物の名前を変えて", "主人公が日記を書いている話に書き直して", "あらすじに合わせて物語を書き直して", "設定を直して", "続きを書いて"}) { const auto t = story_talk({"灯台の見張り番の短い物語を書いて。"}, q); check(t.anew || t.amends || t.writes ? "story" : "aside", "story", std::string("the story itself: ") + q); }
         for (const char* q : {"見張り番の兄の名前はハヤテにする。ハヤテは三年前に海で行方不明になった。これを入れて続きを書いて", "主人公の名前をナギトに変えて続きを書いて", "見張り番は実は医者にして、続きを書いて"}) check(std::to_string(story_talk({"灯台の見張り番の短い物語を書いて。"}, q).further), "1", std::string("goes on with a change: ") + q);
-        for (const char* q : {"続きを書いて", "続けて", "続きを書いて。配達員がその手紙を盗みに来る", "続き。二人が灯台まで配達員を追いかける。見張り番のしゃべり方に気をつけて", "嵐のあとに二人が会う場面を書いて", "見張り番を中心にして続きを書いて"}) check(std::to_string(story_talk({"灯台の見張り番の短い物語を書いて。"}, q).further), "0", std::string("only goes on: ") + q);
+        for (const char* q : {"続きを書いて", "続けて", "続きを書いて。配達員がその手紙を盗みに来る", "続き。二人が灯台まで配達員を追いかける。見張り番のしゃべり方に気をつけて", "嵐のあとに二人が会う場面を書いて", "見張り番を中心にして続きを書いて", "続きを書いて。最後は悲しい結末にして", "続きを関西弁にして書いて"}) check(std::to_string(story_talk({"灯台の見張り番の短い物語を書いて。"}, q).further), "0", std::string("only goes on: ") + q);
         for (const char* q : {"続き。ガンジが郵便局で一人、鐘を磨いている場面。会話なしで短く", "主人公の名前をナギトに変えて、ガンジの場面のあとに、手紙を読む場面を書いて"}) check(std::to_string(story_talk({"灯台の見張り番の短い物語を書いて。", "見張り番は耳がいいんだっけ？"}, q).writes), "1", std::string("a story also after a question: ") + q);
         for (const char* q : {"書き直して", "もっと短くして", "猫の物語を書いて", "主人公の名前は？"}) check(std::to_string(story_talk({"灯台の見張り番の短い物語を書いて。"}, q).further), "0", std::string("does not go on: ") + q);
         {   const std::string tale = "老人は振り向いた。\n\n「何しに来た」\n\n娘は「弟子に、してください」と言い、「豆腐屋」の暖簾を見た。\n";
@@ -204,5 +212,28 @@ int main() {
     check(by({"走れメロス 作品 概要 世界観", "走れメロス 登場人物 口調 性格", "走れメロス 王 政治 時代"}), "", "no names in what is asked about the work");
     check(by({"童磨 プロフィール 身長 体重 鬼滅の刃", "鬼滅の刃 上弦 童磨 身体能力 身長"}), "", "nor where all lines are about one person");
     check(by({"京都市 もみじ 見頃 2026", "Kyoto autumn leaves peak dates"}), "", "nor in other searches"); check(by({"東京 人口 2026 統計", "東京 面積 統計 公式"}), "", "nor where only what is asked differs");
+    // How long a story shall be, and whether it has people with a manner of their own
+    for (auto& [s, n] : std::vector<std::pair<std::string, int>>{{"3000字から4000字くらいでお願いします", 3500}, {"文字数は3000〜4000字。", 3500}, {"分量は3000字以上4000字以内", 3500}, {"2,000字で書いて", 2000}, {"about 600 words", 3000}, {"1889年、名字は二字", 0}}) check(std::to_string(letters_wanted(s)), std::to_string(n), "the length of: " + s);
+    for (auto& [s, n] : std::vector<std::pair<std::string, int>>{{"鳴った。\n\n（了）\n", 14}, {"It rang.\nThe End", 9}, {"鳴った。\n「了解」\n", -1}, {"鳴った。\n終わりだ。", -1}, {"", -1}}) check(std::to_string((int)end_mark(s)), std::to_string(n), "a mark of the end: " + s);
+    for (auto& [s, n] : std::vector<std::pair<std::string, std::string>>{{"・ナギサの一人称「わたし」で、最初から最後まで。", "わたし"}, {"「俺」の視点で書いて", "俺"}, {"イツキ 一人称は「僕」。丁寧に話す", ""}}) check(teller_of(s), n, "who tells it: " + s);
+    check(secrets_of("- 年齢：24歳\n- 秘密：証文のことは、廉太と志乃しか知らない。\n- 口調：短い\n", 600), "秘密：証文のことは、廉太と志乃しか知らない。", "who knows what");
+    { const std::string x = "「若、この金の行き先だけは承服できませぬ」\n"; check(std::to_string(comes_back(x + "雪。\n" + x + "風。\n", 0) == std::string::npos) + std::to_string((int)comes_back(x + "雪。\n" + x + x, 0) == int(2 * x.size() + std::strlen("雪。\n"))), "11", "a line that comes a third time"); }
+    check(std::to_string(outlined(std::string(900, 'x') + "＜話の運び＞\n1 日没")) + std::to_string(outlined("あらすじを書いて")), "10", "what is to happen is laid down");
+    for (auto& [s, n] : std::vector<std::pair<std::string, int>>{{"鳴った。\nこの物語は、すでに最後の一文で終わっています。\n", 13}, {"鳴った。\nただ、一つ直したい所がある。", 13}, {"鳴った。\n——訂正。指示どおり、その先は書かない。", 13}, {"鳴った。\nその後の説明は、この物語にはありません。", 13}, {"鳴った。\n「この物語は、ここで終わりだ」", -1}, {"鳴った。\nこの話はもう誰にもしないと決めた。", -1}, {"鳴った。\n以前の俺なら笑っただろう。", -1}, {"鳴った。\n本文の紙は白かった。", -1}}) check(std::to_string((int)remark(s)), std::to_string(n), "a remark about the story: " + s);
+    {   // A line of the plan or of a sheet never comes to be seen, in whatever pieces it is written
+        const std::string tale = "蔓が鳴った。\n「2人で行こう」\n10人が見ていた。\n3.5メートルの枝だ。\n場面を思い出した。\n「場面2の台詞だ」と笑った。\n"; const std::vector<std::string> noted{"1.アオトが煙に気づく", "2.道に迷ってユラと出会う", "クサビの家の戸口、昼前"};
+        const std::string mixed = "2.道に迷ってユラと出会う。場面2の\n蔓が鳴った。\n「2人で行こう」\n10人が見ていた。\n／場所と時刻：昼\n3.5メートルの枝だ。\n場面を思い出した。\nクサビの家の戸口、昼前。\n「場面2の台詞だ」と笑った。\n3。ユラが笑う\n場面3";
+        for (size_t by : {1, 2, 3, 7, 50, 1000}) { std::string shown, rest; for (size_t i = 0, k; i < mixed.size(); i = k) { k = std::min(mixed.size(), i + by); while (k < mixed.size() && (mixed[k] & 0xC0) == 0x80) k++; shown += without_plan(std::exchange(rest, "") + mixed.substr(i, k - i), shown.empty() || shown.ends_with('\n'), noted, k == mixed.size(), rest); } check(shown + rest, tale, "no line of the plan, in pieces of " + std::to_string(by)); }
+        for (size_t by : {1, 4, 1000}) {  // told to go on, it begins with the last lines once more
+            const std::string late = " 少女は扉を閉めて歩き出した。\n\n「はい」\n\n鐘が鳴った。\n「はい」\n"; std::vector<std::string> again = last_lines("雪だった。\n\n少女は扉を閉めて歩き出した。\n\n「はい」\n", 0); std::string shown, rest;
+            for (size_t i = 0, k; i < late.size(); i = k) { k = std::min(late.size(), i + by); while (k < late.size() && (late[k] & 0xC0) == 0x80) k++; shown += without_plan(std::exchange(rest, "") + late.substr(i, k - i), shown.empty() || shown.ends_with('\n'), {}, k == late.size(), rest, &again); }
+            check(shown + rest, "鐘が鳴った。\n「はい」\n", "what stood before the call to go on comes once, in pieces of " + std::to_string(by));
+        }
+        for (size_t by : {3, 9, 1000}) { const std::string dot = "「要りません」\n。老人は小銭を引っ込めた。\n\n、そして雨。\n"; std::string shown, rest; for (size_t i = 0; i < dot.size();) { size_t k = std::min(dot.size(), i + by); while (k < dot.size() && (dot[k] & 0xC0) == 0x80) k++; shown += without_plan(std::exchange(rest, "") + dot.substr(i, k - i), shown.empty() || shown.ends_with('\n'), {}, k == dot.size(), rest); i = k; } check(shown + rest, "「要りません」\n老人は小銭を引っ込めた。\n\nそして雨。\n", "no line begins with the end of a sentence"); }
+        { std::string rest; check(without_plan("「「少女は、…」から続き。」\n「昨日の続きだ」\n", true, {}, true, rest), "「昨日の続きだ」\n", "a line that says where it goes on"); }
+        check(std::to_string(outlined(std::string(900, 'x') + "\n■流れ\n朝")), "1", "a heading is enough for an outline");
+    }
+    check(std::to_string(letters_in("霧は、 a\n　b")), "5", "letters without spaces");
+    check(std::to_string(lays_people("瀬名 一人称は「俺」\n小夜 口調は丁寧")) + std::to_string(lays_people("一人称は「俺」の物語を書いて")), "10", "two people or more");
     return bad != 0;
 }

@@ -205,7 +205,7 @@ std::vector<Earlier> earlier(const std::string& profile) try {
 } catch (const std::exception&) { return {}; }  // then a model is asked for as ever
 void use(const Earlier& e) {
     const fs::path from = fs_path(e.folder); std::string text; bool dir = false; std::stringstream s(text_of(from / "settings.txt"));
-    for (std::string l; std::getline(s, l);) { const auto [k, v] = setting(l, from); if (k == "model") continue; dir |= k == "dir"; text += (k.empty() ? l : k + "=" + v) + "\n"; }
+    for (std::string l; std::getline(s, l);) { const auto [k, v] = setting(l, from); if (k == "model" || (k == "model-none" && !e.model.empty())) continue; dir |= k == "dir"; text += (k.empty() ? l : k + "=" + v) + "\n"; }
     if (!dir && !e.chats.empty()) text += "dir=" + e.chats + "\n";
     if (!e.model.empty()) text += "model=" + e.model + "\n";
     keep_settings(text);
@@ -227,6 +227,7 @@ void loading(const std::string& folder, const std::string& model, const std::vec
     std::lock_guard<std::mutex> l(listing); Json all = unfinished(); for (auto& j : all.a) if (j.str("folder") == folder && j.str("model") == model) return;  // it goes on
     Json f = Json::array(); for (auto& x : files) f.a.push_back(Json(x)); all.a.push_back(Json::object({{"folder", folder}, {"model", model}, {"files", f}})); write_whole(downloads(), all.dump());
 }
+std::vector<std::string> begun() { std::lock_guard<std::mutex> l(listing); const Json all = unfinished(); std::vector<std::string> r; for (auto& j : all.a) r.insert(r.begin(), utf8(fs_path(j.str("folder")) / fs_path(j.str("model")))); return r; }
 std::atomic<int> arriving = 0;
 bool claim() { static const Claim c(data().folder); held = bool(c); return held; }
 void clean_data(bool all_of_them) try {

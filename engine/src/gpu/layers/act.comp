@@ -1,0 +1,20 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "room.glsl"
+// Between two products, element by element. WHAT 0: x as it is, 1: x * sigmoid(g), 2: gelu(x) * g, tanh-shaped, 3: silu(x) * g.
+layout(constant_id = 0) const uint WHAT = 0;
+layout(local_size_x = 64) in;
+layout(push_constant) uniform Push { uint x, step_x, g, step_g, have, to, record, nc; } p;  // as in norm.comp; have: inputs that are there, the others are zeros
+
+float value(uint t, uint i) {
+    const float x = get(p.x + t * p.step_x + i); if (WHAT == 0) return x;
+    const float g = get(p.g + t * p.step_g + i); if (WHAT == 1) return product_of(x, vsigmoid(g));
+    if (WHAT == 3) return product_of(product_of(x, vsigmoid(x)), g);
+    const float a = product_of(product_of(x, 0.79788456080286535588), mul_add(product_of(0.044715, x), x, 1.0)); return product_of(product_of(x, vsigmoid(sum_of(a, a))), g);
+}
+void main() {
+    const uint k = gl_GlobalInvocationID.x, t = gl_GlobalInvocationID.y; if (stopped() || k * 32 >= p.nc) return;  // floats may be an odd half of 32
+    float x[32]; for (uint i = 0; i < 32; i++) x[i] = k * 32 + i < p.have ? value(t, k * 32 + i) : 0.0;
+    if (p.to != NONE) for (uint i = 0; i < 32 && k * 32 + i < p.nc; i++) set(p.to + t * p.nc + k * 32 + i, x[i]);
+    if (p.record != NONE) ready(p.record + t * record(p.nc), p.nc, k, x);
+}

@@ -427,6 +427,15 @@ def speech(lines, same, plain, d):  # only how they speak is blamed: only the li
             if tries < 3: r = s.say(a.id, '前の版に戻して', **n); check(r.text == a.text and r.done['tokens'] == 0, 'the version before is there word for word', r.text)
             idle(s); e = s.say(a.id, 'x', **n); check(e.text.strip() == a.text.strip(), 'and the conversation goes on', e.text)
 
+def by_scenes(pack, circles, d):  # a story with people laid down: this model always falls into the same sentence, but each scene comes, and the story has an end
+    with Server(program, pack, d) as s:
+        n = dict(effort='off', max_tokens=3000); a = s.say('', '物語を1000字で書いて。\n猫 一人称は「俺」\n犬 一人称は「僕」', **n); m = s.get('/api/chats/' + a.id)['messages'][-1]; shown = ''
+        for e in a.events:
+            if e['type'] == 'text': shown += e['delta']
+            if e['type'] == 'cut': assert shown.endswith(e['text']), [shown, e]; shown = shown[:len(shown) - len(e['text'])]
+        l = [e for e in a.events if e['type'] == 'scene']; check([e['scene'] for e in l] == list(range(1, 6)) and all(e['scenes'] == 5 for e in l), 'a story is written by scenes', l)
+        check(shown == m['text'] and '【' not in shown and not a.done['stopped'] and not a.done['more'], 'nobody sees the sheets, and it ends', [shown, m, a.done]); b = s.say(a.id, 'x', effort='off', max_tokens=30); check(b.done['tokens'] == 30, 'the conversation goes on', b.done)
+
 def versions(pack, d):  # an earlier version of a story comes back as it was
     told = '灯台守の美咲は、毎晩ひとりで階段をのぼった。\n\n「今夜は荒れるね」とゲンが言った。\n\n「灯りを見てくる」\n\n「気をつけて」\n\n' + '波の音が高くなり、美咲は船のために灯りを大きくした。' * 12
     note = lambda what, name, text: {'id': name, 'action': what, 'file': name + '.md', 'state': 'made', 'call': f'{what}\n{name}\n\n{text}'}; says = lambda text, *l, **more: {'role': 'assistant', 'think': '', 'text': text, 'changes': list(l), **more}; asks = lambda text: {'role': 'user', 'text': text}
@@ -456,6 +465,6 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     def part(what, f, *a):
         try: f(*a)
         except Exception as e: check(False, what, repr(e))
-    for _ in at_once([lambda: part('requests', requests, talks, sub('a')), lambda: part('turns', turns, circles, sub('turns')), lambda: part('versions', versions, tiny, sub('versions')), lambda: part('scene', scene, scenes, sub('scene')), lambda: part('speech', speech, lines, same, plains, sub('speech')), lambda: part('claims', claims, claimed, sub('claimed')), lambda: part('plans', plans, planned, sub('plans')), lambda: part('control', control, talks, sub('b')), lambda: part('renewed', renewed, talks, sub('renewed')), lambda: part('clash', clash, talks, sub('clash')), lambda: part('unreadable', unreadable, talks, sub('unreadable')), lambda: part('limited', limited, tiny, sub('limited')), lambda: part('starts', starts, tiny, sub('starts')), lambda: part('owners', owners, talks, sub('d')), lambda: part('relay', relay, talks, eyes, sub('f')), lambda: part('plain', plain, talks, sub('g')), lambda: part('pictures', pictures, talks, sub('p')), lambda: part('sides', sides, talks, eyes, sub('s')),
+    for _ in at_once([lambda: part('requests', requests, talks, sub('a')), lambda: part('turns', turns, circles, sub('turns')), lambda: part('versions', versions, tiny, sub('versions')), lambda: part('by scenes', by_scenes, scenes, circles, sub('by-scenes')), lambda: part('scene', scene, scenes, sub('scene')), lambda: part('speech', speech, lines, same, plains, sub('speech')), lambda: part('claims', claims, claimed, sub('claimed')), lambda: part('plans', plans, planned, sub('plans')), lambda: part('control', control, talks, sub('b')), lambda: part('renewed', renewed, talks, sub('renewed')), lambda: part('clash', clash, talks, sub('clash')), lambda: part('unreadable', unreadable, talks, sub('unreadable')), lambda: part('limited', limited, tiny, sub('limited')), lambda: part('starts', starts, tiny, sub('starts')), lambda: part('owners', owners, talks, sub('d')), lambda: part('relay', relay, talks, eyes, sub('f')), lambda: part('plain', plain, talks, sub('g')), lambda: part('pictures', pictures, talks, sub('p')), lambda: part('sides', sides, talks, eyes, sub('s')),
         lambda: part('qwen4exp', memory, 'qwen4exp', tiny, sub('c')), lambda: part('llama', memory, 'llama', llama, sub('e')), lambda: part('early', early, 'early qwen4exp', tiny, sub('h')), lambda: part('early', early, 'early llama', llama, sub('i'))]): pass
 sys.exit(check.bad != 0)

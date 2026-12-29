@@ -15,7 +15,7 @@ Inkling::Inkling(const Options& o) : Transformer(o, nullptr) {
     auto& d = ws->dir; const std::string arch = d.text("architecture"); name = d.text("name").empty() ? arch : d.text("name");
     dim_ = d.count("embedding_length"); real_ = layers_ = d.count("layers"); hd_ = (int)d.i("attention.key_length", dim_ / d.count("attention.head_count")); eps_ = (float)d.real("attention.layer_norm_rms_epsilon"); latent_ = 0; ff_ = 0;
     block_ = d.count("attn_res.block_size"); relative_ = d.count("attention.relative_length"); taps_ = d.count("shortconv.l_cache"); window_ = d.i("attention.sliding_window");
-    qk_clip_ = (float)d.real("attention.qk_clip"); rel_limit_ = (float)d.real("attention.relative_clip"); log_floor_ = (float)d.i("attention.log_scale_floor"); log_alpha_ = (float)d.real("attention.log_scale_alpha"); final_cap_ = (float)d.r("final_logit_softcapping", 0);
+    qk_clip_ = (float)d.real("attention.qk_clip"); rel_limit_ = (float)d.real("attention.relative_clip"); log_floor_ = (float)d.i("attention.log_scale_floor"); log_alpha_ = (float)d.real("attention.log_scale_alpha"); final_cap_ = (float)d.r("final_logit_softcapping", 0); recurrent_ = true;
     if (arch == "inkling2_loop") {
         start_ = (int)d.i("loop.start"); end_ = (int)d.i("loop.end"); passes_ = d.count("loop.count"); if (passes_ > 256) throw std::runtime_error("unsupported model shape"); layers_ += (passes_ - 1) * (end_ - start_);
         if (start_ < 1 || start_ >= end_ || end_ > real_ || passes_ < 1 || block_ < 1 || start_ % block_ || end_ % block_) throw std::runtime_error("unsupported model shape");
@@ -130,6 +130,7 @@ void Inkling::forward(State& base, const int* tokens, int n, float* logits, int 
     if (n_logits > std::min(n, kChunk)) throw std::runtime_error("too many logits requested at once");
     for (int t = 0; t < n; t++) if (tokens[t] < 0 || (uint64_t)tokens[t] >= ws->dir.embed.rows) throw std::runtime_error("token id out of range");
     if (!s.fresh.empty()) accept(s, (int)s.fresh.size());
+    s.midway = recurrent_;
     const int64_t P = s.len(); const size_t all = size_t(n) * D; const Work work(*this, n); double t0 = now_s(); auto lap = [&](double& a) { const double t = now_s(); a += t - t0; t0 = t; };
     float *x = scratch(S_X, all), *mid = scratch(S_MID, all), *y = scratch(S_Y, all), *now = scratch(S_NOW, size_t(kChunk) * D), *in = scratch(S_IN, size_t(kChunk) * 3 * D), *norms = scratch(S_N, size_t(kChunk) * 3 * D);
     std::vector<uint64_t> r(tokens, tokens + n); ws->read_rows(ws->dir.embed, ws->file(), r.data(), n, x, D);
@@ -177,7 +178,7 @@ void Inkling::forward(State& base, const int* tokens, int n, float* logits, int 
         mm(head_, norms, D, n_logits, logits, head_.nr); if (final_cap_ > 0) for (size_t i = 0; i < size_t(n_logits) * head_.nr; i++) logits[i] = final_cap_ * std::tanh(logits[i] / final_cap_);
         lap(time.head);
     }
-    card_sound(); s.fresh.assign(tokens, tokens + n); for (int t = 0; t < n; t++) ws->tick();
+    card_sound(); s.midway = false; s.fresh.assign(tokens, tokens + n); for (int t = 0; t < n; t++) ws->tick();
 }
 
 }  // namespace mk

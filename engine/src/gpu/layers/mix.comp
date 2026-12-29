@@ -1,0 +1,17 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "room.glsl"
+#include "seen.glsl"
+// half_mix(): the weighted sum of the values that a query sees, in the order of the tokens; four numbers at a time.
+layout(local_size_x = 64) in;
+layout(push_constant) uniform Push { uint at, values, len, heads, share, P, reach, ring, to, step; } p;
+
+void main() {
+    if (stopped()) return;
+    const uint row = gl_WorkGroupID.x, h = row % p.heads; const Seen s = seen(p.P + row / p.heads, p.reach); const uint from = p.values + h / p.share * p.ring * (p.len / 2), at = p.at + row * p.step;
+    for (uint c = gl_LocalInvocationIndex * 4; c < p.len; c += 256) {
+        precise vec4 sum = vec4(0);
+        for (uint i = 0; i < s.count; i++) { const uint v = from + (s.first + i) % p.ring * (p.len / 2) + c / 2; precise const vec4 x = get(at + i) * vec4(halves(w[v]), halves(w[v + 1])); sum = x + sum; }
+        for (int l = 0; l < 4; l++) set(p.to + row * p.len + c + l, sum[l]);
+    }
+}
