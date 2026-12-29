@@ -71,7 +71,7 @@ void Transformer::settle_on_card() {
             on->steps.layer.push_back(y);
         }
         if (whole.back() && head_.card >= 0) { on->steps.end = {put(head_), g.room(size_t(dim_) * 4, false)}; g.write(on->steps.end.norm, out_norm_, size_t(dim_) * 4); }
-        if (experts) try { on->steps.take_experts(*ws, g.left() - std::min(g.left(), opt.card_besides), &pool); for (int p : on->steps.store->pools()) card_experts += p; with_experts_ = card_experts == rule_.experts * std::count_if(L_.begin(), L_.end(), [](const Layer& L) { return L.experts; }) ? opt.max_batch : GpuLayers::kFew; }  // a long pass is better off here, layer by layer, if experts have to take turns there
+        if (experts) try { on->steps.take_experts(*ws, g.left() - std::min(g.left(), opt.card_besides), &pool); for (int p : on->steps.store->pools()) card_experts += p; with_experts_ = card_experts == rule_.experts * std::count_if(L_.begin(), L_.begin() + layers_, [](const Layer& L) { return L.experts; }) ? opt.max_batch : GpuLayers::kFew; }  // a long pass is better off here, layer by layer, if experts have to take turns there
         catch (const GpuError&) {}  // else they are computed here
         on->whole = std::move(whole); on_card_ = std::move(on);
     } catch (const GpuError&) {}  // else only its matrices are there
@@ -89,9 +89,9 @@ int Transformer::run_on_card(TransformerState& s, int l, int n, float* x, const 
     int last = l; if (alone) last += o.whole[l]; else while (last < layers_ && o.whole[last] && (all || !L_[last].experts) && (last == l || !block_ || !std::count(block_->at.begin(), block_->at.end(), last))) last++;  // the guesser reads between two layers
     if (last == l) return l;
     for (int i = l; i < last && !alone; i++) enter(i);
-    made = last == layers_ && !alone && n_logits > 0 && o.steps.end.head && o.steps.fits(n_logits); std::vector<float> sharp(GpuLayers::kTokens);
+    const int most = all ? GpuLayers::kFew : GpuLayers::kTokens; made = last == layers_ && !alone && n_logits > 0 && n_logits <= most && o.steps.end.head && o.steps.fits(n_logits); std::vector<float> sharp(GpuLayers::kTokens);
     for (int a = 0; a < n;) {
-        int m = std::min(all ? GpuLayers::kFew : GpuLayers::kTokens, n - a); if (made && a + m < n && a + m > n - n_logits) m = n - n_logits - a;  // the last run has all whose logits are wanted
+        int m = std::min(most, n - a); if (made && a + m < n && a + m > n - n_logits) m = n - n_logits - a;  // the last run has all whose logits are wanted
         for (int t = 0; t < m; t++) sharp[t] = sharpness(s.len() + a + t);
         GpuLayers::Tokens t{s.len() + a, m, x + size_t(a) * dim_, {}, sharp.data(), own ? own + size_t(a) * layers_ * own_ : nullptr, all, side ? side + size_t(a) * dim_ : nullptr, made && a + m == n ? n_logits : 0, logits};
         for (int i = 0; i < 2; i++) if (!rope_[i].at.empty()) t.angles[i] = rope_[i].at.data() + size_t(a) * rope_[i].dims;
