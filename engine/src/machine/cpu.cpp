@@ -19,7 +19,7 @@ inline int64_t bits(uint32_t i, int hi, int lo) { return int64_t(i >> lo & ((1u 
 
 Cpu::Cpu(uint8_t* ram, uint64_t bytes, Bus& bus) : ram_(ram), size_(bytes), bus_(bus), pages_(new Page[4 * 3 * kPages]), jumps_(new Jump[kJumps]()), blocks_(kBlocks), made_(bytes >> 12), code_(bytes >> 12) { status_ = kXL; known_ = jumps_.get(); start_translating(); forget(); }
 
-void Cpu::forget() { flush(0, true); std::fill(blocks_.begin(), blocks_.end(), nullptr); std::fill(code_.begin(), code_.end(), 0); shelf_ = used_ = 0; code_at_ = code_begin_; views(); }
+void Cpu::forget() { flush(0, true); std::fill(blocks_.begin(), blocks_.end(), nullptr); std::fill(code_.begin(), code_.end(), 0); shelf_ = used_ = 0; code_at_ = code_begin_; goals_ = code_all_; views(); }
 void Cpu::views() {
     const int m = data_mode(); view_ = m == M || !(satp_ >> 60) ? 3 : m == U ? 0 : status_ & kSUM ? 2 : 1;
     r_ = &pages_[view_ * 3 * kPages]; w_ = r_ + kPages; mark_ = uint64_t(mode + 1) << 60;
@@ -228,7 +228,7 @@ Cpu::Block* Cpu::find(uint64_t va) {
 void Cpu::run(int64_t n) {
     uint64_t* const x = x_; const Op* o; Block* b; uint64_t at, target = 0; int way = 0; bool near = false; uint64_t v = 0;
     left_ = n; retired += uint64_t(n); waits_ = false; interrupt(); at = pc; host_floats();  // instructions done: retired - left_
-    uint8_t* site = nullptr; uint32_t site_age = 0;  // the jump of a translated block that led here
+    uint64_t* site = nullptr; uint32_t site_age = 0;  // the jump of a translated block that led here
     const auto look = [&](uint64_t a) -> Block* { Jump& j = jumps_[(a >> 1) % kJumps]; if (j.tag == (a ^ mark_) && j.age == age_) { j.code = j.b->code; return j.b; } Block* f = find(a); if (f && !f->pa2) j = {a ^ mark_, age_, f, f->code}; return f; };
 #define VA (x[o->a] + uint64_t(int64_t(o->imm)))
 #define HERE (at + 2 * uint64_t(o->at))
@@ -257,7 +257,7 @@ void Cpu::run(int64_t n) {
 enter:
     if (left_ < 0) { pc = at; goto out; }
     if (b->code && left_ >= kLongest) {
-        if (site && site_age == age_) { const int32_t d = int32_t(b->code - (site + 4)); std::memcpy(site, &d, 4); }  // from now on without a detour
+        if (site && site_age == age_) *site = reinterpret_cast<uint64_t>(b->code);  // from now on without a detour
         site = nullptr; page_ = at & ~4095ull; floats_ = (status_ & kFS) == kFS && !frm_; const uint32_t end = go_(&x_[16], b->code); b = now_; o = b->ops + (end >> 8); at = page_ | (b->pa & 4095);
         switch (Way(end & 255)) {
             case kOut: goto enter;
@@ -269,7 +269,7 @@ enter:
             case kJump: at = target_; b = look(at); if (!b) goto unfetched; goto enter;
         }
     }
-    site = nullptr; if (++b->runs == hot && go_ && !b->pa2) { const uint32_t age = age_; translate(b); if (age != age_) goto anew; if (b->code) goto enter; }
+    site = nullptr; if (++b->runs == hot && !b->pa2) { const uint32_t age = age_; translate(b); if (age != age_) goto anew; if (b->code) goto enter; }
     left_ -= b->count; o = b->ops;
 #ifdef MK_JUMPS
     GO;

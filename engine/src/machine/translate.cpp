@@ -1,6 +1,7 @@
 // Blocks of the guest as code of an x86-64 processor.
 //   rbx points at x_[16] (every register of the guest is one byte of distance away), rbp holds left_, and ten registers of the guest live in registers of
 //   the host (kHome). rax, rcx, rdx, xmm0 are free. After every instruction all is as the interpreter would have it, so a fault needs no undoing.
+// The memory of the code can be written or run, never both at once; the goals of its jumps between blocks stand apart in memory that never runs.
 // What is rare or long goes through Cpu::step(), what changes the state of the processor back to the interpreter.
 #include "cpu.h"
 #include "ops.h"
@@ -19,7 +20,7 @@
 namespace mk::vm {
 #if defined(__x86_64__) || defined(_M_X64)
 namespace {
-constexpr size_t kRoom = 48 << 20, kMost = 64 << 10;  // of all code, and more than one block ever takes
+constexpr size_t kGoals = 4 << 20, kRoom = kGoals + (44 << 20), kMost = 32 << 10;  // the goals, then the code; more than one block ever takes
 enum Host { AX, CX, DX, BX, SP, BP, SI, DI, R8, R9, R10, R11, R12, R13, R14, R15 };
 constexpr int8_t kHome[33] = {-1, -1, SI, -1, -1, -1, -1, -1, DI, R8, R9, R10, R11, R12, R13, R14, -1, -1, R15, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};  // sp, s0, s1, a0-a5, s2
 enum Cond { B_ = 2, AE_ = 3, E_ = 4, NE_ = 5, S_ = 8, P_ = 10, L_ = 12, GE_ = 13 };
@@ -55,14 +56,22 @@ struct Writer {
 
 #define FIELD(f) mem(BX, int32_t(reinterpret_cast<const uint8_t*>(&f) - reinterpret_cast<const uint8_t*>(&x_[16])))
 
+bool Cpu::may_run(uint8_t* p, size_t n, bool yes) {
+    uint8_t* const from = code_all_ + size_t(p - code_all_) / 4096 * 4096; n += size_t(p - from);
+#ifdef _WIN32
+    DWORD old; return VirtualProtect(from, n, yes ? PAGE_EXECUTE_READ : PAGE_READWRITE, &old) && (!yes || FlushInstructionCache(GetCurrentProcess(), from, n));
+#else
+    return !mprotect(from, (n + 4095) / 4096 * 4096, yes ? PROT_READ | PROT_EXEC : PROT_READ | PROT_WRITE);
+#endif
+}
 void Cpu::start_translating() {
 #ifdef _WIN32
-    code_all_ = static_cast<uint8_t*>(VirtualAlloc(nullptr, kRoom, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE));
+    code_all_ = static_cast<uint8_t*>(VirtualAlloc(nullptr, kRoom, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE));
 #else
-    void* m = mmap(nullptr, kRoom, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0); code_all_ = m == MAP_FAILED ? nullptr : static_cast<uint8_t*>(m);
+    void* m = mmap(nullptr, kRoom, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0); code_all_ = m == MAP_FAILED ? nullptr : static_cast<uint8_t*>(m);
 #endif
-    if (!code_all_) return;  // the system does not allow it: all is interpreted
-    Writer c{code_all_}; const auto homes = [&](bool save) { for (int g = 0; g < 32; g++) if (kHome[g] >= 0) c.op(1, save ? 0x89 : 0x8b, kHome[g], mem(BX, (g - 16) * 8)); c.op(1, save ? 0x89 : 0x8b, BP, FIELD(left_)); };
+    if (!code_all_) return;
+    Writer c{code_all_ + kGoals}; const auto homes = [&](bool save) { for (int g = 0; g < 32; g++) if (kHome[g] >= 0) c.op(1, save ? 0x89 : 0x8b, kHome[g], mem(BX, (g - 16) * 8)); c.op(1, save ? 0x89 : 0x8b, BP, FIELD(left_)); };
     const int kept[8] = {BX, BP, SI, DI, R12, R13, R14, R15};
 #ifdef _WIN32
     const int first = CX, second = DX;
@@ -76,7 +85,8 @@ void Cpu::start_translating() {
     // step(this, the instruction in rax), the answer in eax and in the flags
     step_ = c.p; c.imm(5, 1, reg(SP), 40); homes(true); if (second != AX) c.load(second, reg(AX)); c.op(1, 0x8d, first, mem(BX, -int32_t(reinterpret_cast<uint8_t*>(&x_[16]) - reinterpret_cast<uint8_t*>(this))));
     c.value(AX, reinterpret_cast<uint64_t>(&Cpu::step)); c.op(0, 0xff, 2, reg(AX)); homes(false); c.imm(0, 1, reg(SP), 40); c.op(0, 0x85, AX, reg(AX)); c.b(0xc3);
-    go_ = reinterpret_cast<uint32_t (*)(void*, uint8_t*)>(code_all_); code_begin_ = code_at_ = c.p;
+    if (may_run(code_all_ + kGoals, size_t(c.p - code_all_) - kGoals, true)) go_ = reinterpret_cast<uint32_t (*)(void*, uint8_t*)>(code_all_ + kGoals);
+    code_begin_ = code_at_ = c.p;
 }
 Cpu::~Cpu() {
 #ifdef _WIN32
@@ -87,9 +97,11 @@ Cpu::~Cpu() {
 }
 
 void Cpu::translate(Block* block) {
-    if (size_t(code_all_ + kRoom - code_at_) < kMost) { forget(); return; }
+    if (!go_) { hot = 0; return; }
+    if (size_t(code_all_ + kRoom - code_at_) < kMost + 4096 || size_t(code_all_ + kGoals - goals_) < 16) { forget(); return; }
+    if (!may_run(code_at_, kMost, false)) { hot = 0; forget(); return; }
     Writer c{code_at_}; uint8_t* const start = c.p; const int32_t begin = int32_t(block->pa & 4095);
-    struct Later { int kind; uint8_t *from, *back; int index; }; std::vector<Later> later;  // what stands behind the block: 0 through step() and back, else a Way to leave
+    struct Later { int kind; uint8_t *from, *back; int index; uint64_t* goal = nullptr; }; std::vector<Later> later;  // what stands behind the block: 0 through step() and back, else a Way to leave
     const auto leave = [&](int way, uint8_t* site, int index) { later.push_back({way, site, nullptr, index}); };
     // To the address in rax, if it is known; else kJump.
     const auto look = [&] {
@@ -100,7 +112,7 @@ void Cpu::translate(Block* block) {
     // To a place at a fixed distance from the page of this block.
     const auto on = [&](int64_t to, int way, int index) {
         if (to == begin) { Writer::land(c.jump(), start); return; }
-        if (to >= 0 && to < 4096) { uint8_t* s = c.jump(); block->site[way == kTaken] = s; leave(way, s, index); return; }
+        if (to >= 0 && to < 4096) { c.b(0xff); c.b(0x25); c.d(int32_t(goals_ - (c.p + 4))); uint64_t* g = reinterpret_cast<uint64_t*>(goals_); goals_ += 8; block->site[way == kTaken] = g; later.push_back({way, nullptr, nullptr, index, g}); return; }  // jmp [goal]
         c.load(AX, FIELD(page_)); c.imm(0, 1, reg(AX), int32_t(to)); look();
     };
     c.op(1, 0x85, BP, reg(BP)); leave(kOut, c.jump(S_), 0); c.imm(5, 1, reg(BP), int32_t(block->count));
@@ -222,18 +234,19 @@ void Cpu::translate(Block* block) {
         }
     }
     for (const Later& l : later) {
-        c.here(l.from);
+        if (l.goal) *l.goal = reinterpret_cast<uint64_t>(c.p); else c.here(l.from);
         if (!l.kind) { c.value(AX, reinterpret_cast<uint64_t>(&block->ops[l.index])); c.call(step_); Writer::land(c.jump(E_), l.back); }
         if (l.kind == kJump) c.store(FIELD(target_), AX);
         c.value(CX, reinterpret_cast<uint64_t>(block)); c.store(FIELD(now_), CX);
         if (!l.kind || l.kind == kFault) { if (l.index) { c.op(0, 0x81, 1, reg(AX)); c.d(l.index << 8); } } else c.value(AX, uint32_t(l.kind | l.index << 8));
         Writer::land(c.jump(), leave_);
     }
+    if (!may_run(start, kMost, true)) { hot = 0; forget(); return; }
     code_at_ = c.p; block->code = start;
 }
 #else
 void Cpu::start_translating() {}
-void Cpu::translate(Block*) {}
+void Cpu::translate(Block*) { hot = 0; }
 Cpu::~Cpu() = default;
 #endif
 }  // namespace mk::vm
