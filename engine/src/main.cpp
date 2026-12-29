@@ -41,7 +41,7 @@ struct Args {
     double f(const char* k, double d) const { auto i = opt.find(k); return i == opt.end() ? d : std::atof(i->second.c_str()); }
 };
 Options options(const Args& a) {
-    Options o; o.path = a.pos.at(0); o.draft = a.f("draft", 1) != 0; o.ram = uint64_t(a.f("ram", 0) * 1e9); o.threads = (int)a.f("threads", 0); o.io_threads = (int)a.f("io", 8);
+    Options o; o.path = a.pos.at(0); o.draft = a.f("draft", 1) != 0; o.ram = uint64_t(a.f("ram", 0) * 1e9); o.threads = (int)a.f("threads", 0); o.io_threads = (int)a.f("io", 8); o.spare = a.s("spare", "off") != "off";
     o.max_batch = (int)a.f("batch", 2048); o.context = (int64_t)a.f("ctx", 32768); o.kv_ram = uint64_t(a.f("kvram", 100) * 1048576);
     if (const std::string g = a.s("gpu", "off"); g != "off") { o.card = a.s("gpu-card").empty() ? kAnyCard : (int)a.f("gpu-card", 0); if (g != "on") o.card_memory = uint64_t(a.f("gpu", 0) * 1e9); }  // --gpu on|off|GB of its memory [--gpu-card NUMBER]
     return o;
@@ -109,7 +109,7 @@ int main(int argc, char** argv) try {
         std::printf("modelkaizo %s\n\n", update::version().c_str()); a.pos = {model_to_start(a.opt)}; if (a.pos[0].empty() && !a.opt.count("none")) { before_closing(); return 0; }
         a.opt["dir"] = chats_to_open(a.pos[0], a.opt); if (!places::inside(a.s("dir"))) std::printf("会話の場所    %s\n", a.s("dir").c_str());
     }
-    if (cmd == "serve" || guided) {  // MODEL [--ram GB] [--ctx TOKENS] [--port N] [--dir FOLDER] [--data FOLDER] [--search off|URL] [--search-key-file FILE] [--vision FILE] [--update off] [--shared]: for people who come through a relay, none of whom is at home here
+    if (cmd == "serve" || guided) {  // MODEL [--ram GB] [--spare on] [--ctx TOKENS] [--port N] [--dir FOLDER] [--data FOLDER] [--search off|URL] [--search-key-file FILE] [--vision FILE] [--update off] [--shared]: for people who come through a relay, none of whom is at home here
         if (a.s("dir").empty()) { a.opt["dir"] = places::chats(a.pos.at(0), true); std::printf("会話の場所: %s\n", a.s("dir").c_str()); }
         Door door(Door::profile(), a.f("shared", 0) == 0); Tunnel tunnel([] { std::error_code ec; return std::filesystem::exists(fs_path(Door::profile()) / "relay", ec) ? std::optional(relay_key()) : std::nullopt; });
         const bool none = guided && a.opt.count("none"); Options o = options(a); if (a.s("ctx").empty()) o.context = 0;  // as much as fits

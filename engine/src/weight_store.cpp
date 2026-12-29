@@ -17,8 +17,8 @@ namespace mk {
 static constexpr double kNear = 1;
 static constexpr double kOld = 0.1;  // what a use is still worth when the subject changes
 
-WeightStore::WeightStore(const std::string& path, float compact_below, int io_threads) : compact_below_(compact_below), io_(256, io_threads) {
-    buffered_.open(path, kOneWay); direct_.open(path, true); dir = read_pack_dir(buffered_);
+WeightStore::WeightStore(const std::string& path, float compact_below, int io_threads, bool spare) : compact_below_(compact_below), io_(256, io_threads) {
+    buffered_.open(path, kOneWay); direct_.open(path, !spare); dir = read_pack_dir(buffered_);
     if (!dir.ngram_file.empty()) ngram_.open(utf8(fs_path(path).parent_path() / fs_path(dir.ngram_file)));
     if (const auto& t = dir.ngram; !dir.ngram_file.empty() && (t.off > ngram_.size() || t.rows > (ngram_.size() - t.off) / t.row_bytes)) throw std::runtime_error("incomplete file: " + dir.ngram_file);
     per_layer_ = dir.ints.count("expert_count") ? (int)dir.i("expert_count") : 0;

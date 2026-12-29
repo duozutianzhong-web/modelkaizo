@@ -20,7 +20,7 @@ public:
     struct Stats { uint64_t hits = 0, misses = 0, prefetched = 0, prefetch_used = 0, bytes_read = 0; double wait_s = 0; };
 
     // Only reads the directory. compact_below: see Kernels.
-    WeightStore(const std::string& path, float compact_below, int io_threads);
+    WeightStore(const std::string& path, float compact_below, int io_threads, bool spare = false);  // spare: reads go through the cache of the system
     WeightStore(PackDir d, float compact_below);  // without a file: every weight is zero. Shows whether a model with this directory could run
     ~WeightStore();
     // Loads the weights of the first `layers` layers and everything outside the layers. ram: for all weights, experts included.
