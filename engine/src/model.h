@@ -170,7 +170,7 @@ protected:
     // What it returns asks for them; other threads can go on meanwhile. x: of m tokens, n: all of the pass.
     std::function<void()> expect(const MoeRule& r, const MoeLayer& L, int il, const float* x, int m, int n);
     using Rows = std::function<void(const std::vector<std::pair<int, int>>& groups, float* to)>;
-    void quick_head(const float* x, int most, Guess& g, const Rows& rows = {});  // rows: gives the logits of these groups, in full, instead of the product with x; among the tokens noticed lately and the most common ones
+    void quick_head(const float* x, int most, Guess& g, const Rows& rows = {}, const QMat* head = nullptr);  // rows: gives the logits of these groups, in full, instead of the product with x; among the tokens noticed lately and the most common ones
     // Loads the weights into what the budget leaves after one conversation and `work` bytes of work space. batch: what the longest
     // pass takes on top of it.
     void open_weights(uint64_t work, uint64_t batch, int layers);

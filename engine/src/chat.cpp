@@ -333,7 +333,7 @@ constexpr int kEarly = 256;   // tokens read at once before the question is ther
 bool ChatEngine::wished() const { return std::any_of(wishes_.begin(), wishes_.end(), [](auto& w) { return !w.failed; }); }
 void ChatEngine::lapse() {
     std::erase_if(wishes_, [](auto& w) { return now_s() - w.at > kWish; });
-    if (early_.who && now_s() - early_.at > kWish) early_.who.reset();
+    if (early_.who && now_s() - early_.at > kWish) { if (early_.typed) early_ = {}; else early_.who.reset(); }
 }
 Json ChatEngine::prepare_file(const Secret& secret, const std::string& id) {
     const Room front = lobby(Owner(secret)); const std::string file = file_path(front, id); std::lock_guard<std::mutex> l(queue_); if (!exists(file)) throw std::runtime_error("no such file"); const auto done = [](double x) { return Json::object({{"done", x}}); };
@@ -364,9 +364,10 @@ Json ChatEngine::read_early(const Secret& secret, const Json& q) {
     no_model();
     const Owner who(secret); const Room front = lobby(who); const std::string dir = room(who, q.str("chat")).dir;
     std::lock_guard<std::mutex> l(queue_); const auto done = [](double x) { return Json::object({{"done", x}}); }; if (exists(dir + "/chat.json")) return done(1);
-    Json files = Json::array(); if (const Json* f = q.find("files")) for (const Json& x : f->a) files.a.push_back(file_head(file_path(front, x.s), front.vault)); if (files.a.empty()) return done(1);
+    const Json* long_one = q.find("typed"); const bool typed = long_one && long_one->b;
+    Json files = Json::array(); if (const Json* f = q.find("files")) for (const Json& x : f->a) files.a.push_back(file_head(file_path(front, x.s), front.vault)); if (files.a.empty() && !typed) { if (early_.dir == dir) early_ = {}, more_.notify_one(); return done(1); }  // taken out again
     const Json* o = q.find("options"); Early e{who, dir, "", Json::object({{"text", q.str("text")}, {"files", files}}), o && o->type == Json::Object ? *o : Json::object()};
-    e.what = dir + std::to_string(wishes(e.options, who)) + e.options.str("effort") + e.question.dump();
+    e.typed = typed; e.what = dir + (typed ? "t" : "f") + std::to_string(wishes(e.options, who)) + e.options.str("effort") + e.question.dump();
     // The newest window counts, for everybody: one that is left open must not keep the others from it. The clocks of the browsers differ, so it goes by when each came here first with these files.
     const double now = now_s(); std::string key = dir; for (auto& f : files.a) key += "/" + f.str("id"); std::erase_if(windows_, [&](auto& w) { return now - w.at > kForgotten; });
     auto w = std::find_if(windows_.begin(), windows_.end(), [&](auto& x) { return x.key == key; });
@@ -385,6 +386,32 @@ bool ChatEngine::begins(const ChatWriter& w) const {
     const auto& t = st_->tokens; const size_t n = st_->pictures.size();
     return t.size() < w.tokens.size() && std::equal(t.begin(), t.end(), w.tokens.begin()) && n <= w.pictures.size() && std::equal(shown_.begin(), shown_.begin() + n, w.pictures.begin(), [](auto& a, auto& b) { return a.file == b.file; });
 }
+// w: the question as it stands now, t: what of it is to be read. Whether all of that is.
+bool ChatEngine::read_on(const Early& e, const Room& here, const Room& front, const ChatWriter& w, const std::vector<int>& t, const std::string& rules, std::unique_lock<std::mutex>& l) {
+    l.lock(); if (!unasked_ || open_.dir != e.dir || (st_->tokens != t && !begins(w))) { close(); fs::create_directories(fs_path(e.dir)); open(here, Json::array()); unasked_ = true; }
+    shown_ = w.pictures; shown_in_ = front; l.unlock();
+    Working working; const AtWork at_work(doing_); std::vector<int> rest(t.begin() + std::min<size_t>(st_->len(), t.size()), t.end()); if (!st_->len()) begin_known(rest, *e.who, rules);
+    unseen_.assign(shown_.begin() + st_->pictures.size(), shown_.end()); std::vector<float> lg(m_.vocab_out());
+    if (!rest.empty() && !stop_) run(rest, lg.data(), [&](const Json&) {
+        std::lock_guard<std::mutex> g(queue_); if (e.typed && (early_.dir != e.dir || now_s() - early_.at > kWish)) stop_ = m_.halt = true;  // nobody wants it any more
+        else if (early_.what != e.what || now_s() - early_.at > kWish || std::any_of(wishes_.begin(), wishes_.end(), [&](auto& x) { return !x.failed && x.front.dir == front.dir; })) stop_ = true; else early_.done = std::min(0.99, 1 - double((int64_t)rest.size() - doing_.done) / double(t.size()));
+    }, e.typed ? m_.opt.max_batch : kEarly);  // in small pieces every one of them loads most of the experts again
+    pending_.clear(); return st_->tokens == t || (st_->tokens.size() > t.size() && begins(w));  // or more, if something at its end was taken out
+}
+// What is told before a question that wants a story. lines: only its lines of speech are written.
+static std::string rule_of(const StoryTalk& t, bool ja, bool lines = false, bool scenes = false) { return std::string("\n\n") + (t.anew ? scenes ? kAnewScenes : kAnew : lines ? kLines : t.manner ? kManner : t.amends ? kAmend : kStory)[ja] + (t.blames ? kBlamed[ja] : "") + (t.further ? kFurther[ja] : ""); }
+static std::string rule_of_scenes(const std::string& text, bool ja) { const std::string teller = teller_of(text); return kScene[ja].how + (teller.empty() ? std::string() : with(kTeller[ja], teller)); }
+// Settings of characters or a scene, and not a word yet on what is to be done with it: a story is told something else before the text, so it would be read for nothing.
+static bool undecided(const std::string& s) {
+    if (cast_of({s}, s, 6000).empty() && spoken(s).size() < 8) return false;
+    static const std::regex order("(て|で)(ください|下さい|くれ|くれる|くれない|ほしい|欲しい|もらえる|ね|よ)?(。|！|!|\\?|？|\\s)*$|(お願い|頼む|頼み)[^\n]{0,20}$|^(please |summari[sz]e|translate|explain|check|correct|list|compare)", std::regex::icase);
+    const auto l = wishes_in(s); return l.empty() || !(std::regex_search(l[0], order) || std::regex_search(l.back(), order) || Notes::only_asks(l[0]) || Notes::only_asks(l.back()));
+}
+// Without what may still change as he goes on typing.
+static std::string settled(const std::string& s) {
+    size_t e = 0; const size_t last = s.size() - std::min<size_t>(s.size(), 60); for (const char* c : {"\n", "。", ". "}) if (const size_t p = s.rfind(c, last); p != s.npos) e = std::max(e, p + std::strlen(c));
+    if (e + 2000 < last) e = last; while (e && e < s.size() && (s[e] & 0xC0) == 0x80) e--; return s.substr(0, e);
+}
 void ChatEngine::read_ahead(std::unique_lock<std::mutex>& l) {
     if (st_ && !unasked_ && !open_.dir.starts_with(home(*early_.who) + "/")) {  // somebody else's conversation will go on as if nobody had been here
         bool safe = true; storing_ = true; l.unlock(); try { store(true); } catch (const std::exception& x) { safe = false; std::fprintf(stderr, "%s\n", x.what()); } l.lock(); storing_ = false; stored_.notify_all();
@@ -394,17 +421,24 @@ void ChatEngine::read_ahead(std::unique_lock<std::mutex>& l) {
     try {
         const int may = wishes(e.options, who); const bool tools = fmt_.list_at != ChatFormat::NOWHERE; if ((may & WEB) && !need_->known()) throw std::runtime_error("too early");
         int day = 0; const std::tm date = local_day(day); const int effort = fmt_.thinking == ChatFormat::NEVER ? 0 : effort_of(e.options); const std::string rules = this->rules(who.secret); const auto& known = functions(tools ? may : 0); const std::string told = tidy((may ? tools ? opening(date, may) : today(date) : "") + in_force(rules));
+        if (e.typed) {
+            // Behind it he may go on typing, which can change the last tokens: it is read up to the last end of a sentence or a line.
+            const std::string all_of_it = e.question.str("text"); const StoryTalk talk = story_talk({}, all_of_it); const bool in_tale = talk.writes || Notes::in_story({}, all_of_it);
+            if (asks_clock(all_of_it) || talk.anew || (!in_tale && undecided(all_of_it))) throw std::runtime_error("too early");  // the minute and a plan are known when it is asked
+            const bool scenes = kScenes && talk.writes && !talk.amends && !effort && lays_people(all_of_it);
+            const int given = Notes::in_story({}, all_of_it) ? may & ~NOTES : may; const auto& known = functions(tools ? given : 0);  // as answer() has it
+            const std::string told = tidy((given ? tools ? opening(date, given) : today(date) : "") + in_force(rules) + (talk.writes ? rule_of(talk, in_japanese(all_of_it), false, scenes) + (scenes ? rule_of_scenes(all_of_it, in_japanese(all_of_it)) : "") : ""));
+            const ChatWriter now = first(words(front, e.question), effort, told, known); const auto with = [&](const std::string& s) { Json q = e.question; q.set("text", s); return first(words(front, q), effort, told, known).tokens; };
+            const std::string s = settled(all_of_it); std::vector<int> t = with(s + "1"); const auto b = with(s + "\n2"); t.resize(std::max<int64_t>(0, std::mismatch(t.begin(), t.end(), b.begin(), b.end()).first - t.begin() - 3));
+            if (t.empty() || (int64_t)t.size() + m_.opt.max_batch >= m_.opt.context) throw std::runtime_error("too long to be read early");
+            all = read_on(e, here, front, now, t, rules, l); failed = !all && !stop_;
+        } else {
         ChatWriter w = first(words(front, e.question), effort, told, known); auto& t = w.tokens;
         const auto a = first(e.question.str("text"), effort, told, known).tokens, b = first("1", effort, told, known).tokens;  // where they part is where what is typed begins; it can change the token before it
         t.resize(t.size() - std::min<size_t>(t.size(), a.end() - std::mismatch(a.begin(), a.end(), b.begin(), b.end()).first + 3)); if (t.empty() || (int64_t)t.size() + m_.opt.max_batch >= m_.opt.context) throw std::runtime_error("too long to be read early");
-        l.lock(); if (!unasked_ || open_.dir != e.dir || (st_->tokens != t && !begins(w))) { close(); fs::create_directories(fs_path(e.dir)); open(here, Json::array()); unasked_ = true; }
-        shown_ = w.pictures; shown_in_ = front; l.unlock();
-        Working working; const AtWork at_work(doing_); std::vector<int> rest(t.begin() + st_->len(), t.end()); if (!st_->len()) begin_known(rest, who, rules);
-        unseen_.assign(shown_.begin() + st_->pictures.size(), shown_.end()); std::vector<float> lg(m_.vocab_out());
-        if (!rest.empty() && !stop_) run(rest, lg.data(), [&](const Json&) {
-            std::lock_guard<std::mutex> g(queue_); if (early_.what != e.what || now_s() - early_.at > kWish || std::any_of(wishes_.begin(), wishes_.end(), [&](auto& x) { return !x.failed && x.front.dir == front.dir; })) stop_ = true; else early_.done = std::min(0.99, 1 - double((int64_t)rest.size() - doing_.done) / double(t.size()));
-        }, kEarly);
-        pending_.clear(); all = st_->tokens == t; failed = !all && !stop_; l.lock();
+        all = read_on(e, here, front, w, t, rules, l); failed = !all && !stop_;
+        }
+        l.lock();
     } catch (const std::exception& x) { if (!l.owns_lock()) l.lock(); if (!m_.halt) { failed = true; std::fprintf(stderr, "%s\n", x.what()); } if (reading_early_ == open_.dir) close(); }
     if (m_.halt && reading_early_ == open_.dir) { close(); all = false; }
     m_.halt = false; if (early_.what == e.what) { early_.failed = failed; if (all) early_.done = 1; else if (!unasked_) early_.done = 0; }
@@ -681,7 +715,7 @@ void ChatEngine::work() {
             for (auto& o : lighten_) { places::clear_again(dir_, bin_, o, open_.dir, m_.opt.context); lightened_++; stored_.notify_all(); } lighten_.clear();
             if (wished()) look_ahead(l); else if (unasked_ && open_.dir != early_.dir) close(); else if (wanted()) read_ahead(l); else if (keep_at_ && !unasked_ && now_s() > keep_at_) keep_notes(l); else daily(); continue; }
         keep_at_ = 0; now_ = waiting_.front(); std::erase_if(keep_, [&](auto& r) { return r.dir == home(now_->owner) + "/" + now_->id; }); waiting_.pop_front(); stop_ = hurry_ = waited_ = again_ = false; fetched_.clear(); asked_.clear(); about_ = {}; reached_ = false; unreached_.clear(); if (open_.dir != home(now_->owner) + "/" + now_->id) { close(); early_.done = 0; }
-        early_.who.reset();  // this can take long; who still wants it says so again
+        if (early_.typed) early_ = {}; else early_.who.reset();  // this can take long; who still wants it says so again
         line_up(); Answer& a = *now_; Json last; l.unlock(); a.begin(); if (starts) starts();
         try { Working working; last = answer(a); } catch (const std::exception& e) { std::fprintf(stderr, "error: %s\n", e.what()); close(); last = Json::object({{"type", "error"}, {"message", for_guests(e)}}); }
         if (!m_.card_error().empty() && card_failed && (last.str("type") == "error" || (a.broken && !stop_))) { close(); last = without_card(a); }
@@ -1633,7 +1667,7 @@ Json ChatEngine::answer(Answer& a) {
             rules_ = which; rules_at_ = (int)so_far;
         }
         in_scenes = by_scenes && !think && in_lines.empty();
-        std::string of_question; if (story) { const bool ja = in_japanese(text) || (!his_words.empty() && in_japanese(his_words[0])); of_question = std::string("\n\n") + (talk.anew ? in_scenes ? kAnewScenes : kAnew : !in_lines.empty() ? kLines : talk.manner ? kManner : talk.amends ? kAmend : kStory)[ja]; if (talk.blames) of_question += kBlamed[ja]; if (talk.further) of_question += kFurther[ja]; if (in_scenes) of_question += kScene[ja].how; if (in_scenes && !teller_of(text).empty()) of_question += with(kTeller[ja], teller_of(text)); if (const std::string cast = talk.amends && !talk.manner ? "" : cast_of(his_words, text + tale_of(msgs), 6000); !cast.empty()) of_question += kCast[ja] + cast; if (!in_lines.empty()) of_question += "\n" + to_respeak(in_lines); } if (asks_clock(text)) { char b[32]; std::snprintf(b, sizeof b, "\n\nIt is %02d:%02d now.", date.tm_hour, date.tm_min); of_question += b; }
+        std::string of_question; if (story) { const bool ja = in_japanese(text) || (!his_words.empty() && in_japanese(his_words[0])); of_question = rule_of(talk, ja, !in_lines.empty(), in_scenes); if (in_scenes) of_question += rule_of_scenes(text, ja); if (const std::string cast = talk.amends && !talk.manner ? "" : cast_of(his_words, text + tale_of(msgs), 6000); !cast.empty()) of_question += kCast[ja] + cast; if (!in_lines.empty()) of_question += "\n" + to_respeak(in_lines); } if (asks_clock(text)) { char b[32]; std::snprintf(b, sizeof b, "\n\nIt is %02d:%02d now.", date.tm_hour, date.tm_min); of_question += b; }
         if (fresh && first) told += of_question;  // the first question has nothing told before it but the beginning
         told = tidy(told);
         if (fresh) w.add(fmt_.open(effort, told, known), !fmt_.apart); else { ChatWriter e(m_.tok); e.layout(fmt_.reply_b); w.text(e.take_tail()); }

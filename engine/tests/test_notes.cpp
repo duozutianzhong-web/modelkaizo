@@ -118,6 +118,8 @@ void reading(const fs::path& d) {
           put("部活.md", "柏木の成績が上がった。戦績は5勝2敗\n倉橋、来週から復帰\n"); put("仕事.md", "長谷川から連絡。見積もりは金曜\n松本に5千円貸した。\n"); put("旅.md", "松山に2泊、道後温泉\n"); put("買い物.md", "本田の車を見に行く\n"); Notes n(utf8(at / "h"), me); n.choose(utf8(v), "");
           const auto first_of = [&](const char* q, std::vector<std::string> words) { std::string t; eventually([&] { const auto f = n.search(q, words); t = f.notes.empty() ? "" : f.notes[0].title; return !t.empty(); }); return t; };
           check(first_of("柏木って最近どう？", {"柏木", "柏木 最近", "柏木 仕事"}) == "部活", "a name that only the model said does not push out what was asked", first_of("柏木って最近どう？", {"柏木", "柏木 最近", "柏木 仕事"}));
+          put("同級生.md", "小島健太、同級生。電話は夜\n森が怒っていた。理由は遅刻\n"); n.refresh(); check(eventually([&] { return n.fit("森が怒っていた理由は？").any > 0; }) && n.fit("森ってどうしたんだっけ？").any > 0, "a surname of one sign with って behind it", std::to_string(n.fit("森ってどうしたんだっけ？").any));
+          { const auto l = Notes::subjects("パンを買ってどうするの？"); check(std::find(l.begin(), l.end(), "買") == l.end(), "but no verb"); }
           check(first_of("仕事の連絡は？", {"仕事 連絡"}) == "仕事" && first_of("それはいつ？", {"仕事"}) == "仕事", "a name that was asked for still comes first"); }
       {   const fs::path at = d / "her", v = at / "v"; fs::create_directories(v); fs::create_directories(at / "h"); const auto put = [&](const char* name, const std::string& s) { std::ofstream(v / fs_path(name), std::ios::binary) << s; }; put("家族.md", "妹の真理子は函館に住む。\n"); put("買い物.md", "- 牛乳\n- 卵\n");
           Notes m(utf8(at / "h"), me); m.choose(utf8(v), "to"); m.refresh(); for (int i = 0; i < 100 && m.search("妹", {}).notes.empty(); i++) std::this_thread::sleep_for(std::chrono::milliseconds(50));

@@ -9,7 +9,7 @@ import itertools, json, os, sys, tempfile, numpy as np
 here = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, os.path.dirname(here))
 from tools import *
 program = os.path.abspath(sys.argv[1]); known = json.load(open(os.path.join(here, 'expected.json'))); GEN = 32
-models = {'qwen4exp': ('qwen4exp', 'mixed'), 'glm5-next': ('glm5-next', 'Q8_0,Q4_0,IQ4_NL'), 'qwen3moe': ('qwen3moe', 'Q4_K,Q5_K,Q6_K,Q3_K,Q2_K,IQ4_XS,IQ3_S,IQ3_XXS,IQ2_S,IQ2_XS,IQ2_XXS'), 'llama, streamed': ('llama', 'Q8_0,Q6_K', '4096')}
+models = {'qwen4exp': ('qwen4exp', 'mixed'), 'glm5-next': ('glm5-next', 'Q8_0,Q4_0,IQ4_NL'), 'qwen3moe': ('qwen3moe', 'Q4_K,Q5_K,Q6_K,Q3_K,Q2_K,IQ4_XS,IQ3_S,IQ3_XXS,IQ2_S,IQ2_XS,IQ2_XXS'), 'gemma4': ('gemma4', 'guess'), 'gemma4-moe': ('gemma4-moe', 'guess'), 'llama, streamed': ('llama', 'Q8_0,Q6_K', '4096')}
 part, parts = map(int, (sys.argv[2] if len(sys.argv) > 2 else '1/1').split('/')); models = dict(list(models.items())[part - 1::parts])
 guessing = {'as usual': [], 'always': ['--always', 1], 'never': ['--draft', 0, '--echo', 0]}
 
@@ -37,6 +37,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     for name, (pack, budget, firsts) in zip(models, at_once([lambda n=n: prepare(n) for n in models])):
         broken = [one[1] for one in firsts.values() if one[0] or not one[2] or not one[3]]; check(not broken, name + ' runs', '\n'.join(broken))
         if broken: continue
+        if 'guess' in models[name]: least_one = go(pack, here_isas[0], 1, 256, 1000, 'always'); check('guesses:' in least_one[1], name + ' guesses', least_one[1])
         for row in [*pairs([here_isas, (1, 2, 3), (256, 1, 3, 16, 100), ('least', 'little', 'enough'), list(guessing)]), (here_isas[0], 4, 100, 'least', 'always'), (here_isas[0], 7, 16, 'little', 'as usual')]: work.append((name, pack, firsts[row[0]], (*row[:3], {'least': budget[row[0]], 'little': budget[row[0]] + 0.3 * os.path.getsize(pack) / 1e6, 'enough': 1000}[row[3]], row[4])))
     for (name, pack, first, row), r in zip(work, at_once([lambda w=w: go(w[1], *w[3]) for w in work])):
         ok = r[0] == 0 and r[2:] == first[2:]; what = '{}: {}, {} threads, batches of {}, {:.1f} MB, guessing {}'.format(name, *row)
