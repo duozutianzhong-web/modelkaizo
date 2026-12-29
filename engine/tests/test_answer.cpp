@@ -32,6 +32,20 @@ int main() {
     check(!repeated(times(times({}, {7}, 1000), {8}, 1)), "only the end counts");
     {   // a story that tells its last scene once more
         std::string scene, start = "波が岩を叩いた。\n\n老人は灯台の階段をゆっくりと昇った。\n\n"; for (int i = 0; i < 9; i++) scene += "「" + std::string(1, char('a' + i)) + "の刻に船が来ると、あの人は言っていたのだ」\n\n";
+        {   // a search that was written as text before a story, or instead of it
+            const std::string tale = "俺は、灯台の古い扉の前に佇んでいた。\n\n潮風が頬を撫でた。";
+            for (const std::string& x : {std::string("ウェブ検索を実行します。\nqueries:\n- 灯台守\n- 迷子の猫\n\n"), std::string("ウェブ検索を呼び出しました。\n名前: 探偵\nご要望：短編小説を執筆したい。\n\n"), std::string("ウェブ_search\nqueries: 灯台守の物語\nqueries: 迷子の猫の物語\n\n"), std::string("queries: 灯台守\nqueries: 迷子の猫\n\n"),
+                std::string("ウェブ_search()\n"), std::string("ウェブ検索の必要がないため、物語を直接書き始めます。\n\n"), std::string("検索せずに答える。\n\n"), std::string("ウェブ検索は行いません。\n\n船長と少年の短い小説を創作します。\n\n"), std::string("ウェブ検索を呼び出します。\ngoal: 漁師の物語\n\n検索の結果、具体的な物語は見つかりませんでした。そのため、私が物語を作成します。\n\n"), std::string("ウェブ検索 を呼び出します。\n"), std::string("ウェブ検索\n名前: 新聞記者 調べる言葉\n名前: 市長 調べる言葉\n\n"), std::string("ウェブ検索を呼び出します。\nnames: 漁師 調べる\ngoal: 漁師と人魚の短い物語を作成する\n\n"), std::string("承知いたしました。ウェブ検索は行わず、ご要望に基づき物語を作成します。\n\n"), std::string("ウェブ検索を実行しましたが、具体的な情報は見つかりませんでした。\n\n"),
+                std::string("`about`: 雪山の小屋\n`goal`: 雪山の小屋にいる四人の物語\n`queries`:\n雪山の小屋の四人\n雪山\n\n"), std::string("ウェブ_search\n{\n  \"about\": \"船長\",\n  \"queries\": [\n    \"船長と密航した少年\"\n  ]\n}\n\n"), std::string("web_search(\"lighthouse\")\n\n"), std::string("ウェブ検索を実行します。\n\n```json\n[\n  {\"queries\": [\n    \"漁師 と 人魚\",\n    \"人魚\"\n  ]}\n]\n```\n")}) {
+                check(search_before(x + tale, true) == x.size() && search_before(x + tale + "\n", false) == x.size(), ("goes before the story: " + x).c_str()); check(search_before(x, true) == x.size(), ("is all there is: " + x).c_str());
+                bool early = false; for (size_t n = 0; n <= x.size(); n++) if (const size_t e = search_before(x.substr(0, n), false); e && e != n) early = true; check(!early, ("is not cut before it is through: " + x).c_str());
+            }
+            check(!search_before("ウェブ検索を実行します。\n俺は、灯台の", false), "a line that has only begun is waited for");
+            for (const std::string& x : {std::string(), tale, std::string("「検索」と、彼女は言った。\n\n画面には何も出ない。\n"), std::string("ウェブ検索を実行した。画面に父の名が出た。\n\n俺は息をのんだ。\n"), std::string("検索窓に、三年ぶりにその名前を打ち込んだ。\n"), std::string("ウェブ検索を何度繰り返しても、祖父の船は見つからなかった。\n\n港は静かだった。\n"),
+                std::string("「ウェブ検索を実行します。」機械の声がした。\n\n俺は待った。\n"), std::string("ウェブ検索は必要ない、と所長は言った。\n"), std::string("検索の結果、妹の小説は見つかりませんでした。\n\n私は端末を閉じた。\n"), std::string("ウェブ検索を試みましたが、小説は特定できませんでした。どのような雰囲気がよいか教えてください。\n"), std::string("短い小説を創作します。\n\nそう書いて、手が止まった。\n"), std::string("名前: ケン\n年齢: 十二\n\n履歴書はそこで終わっていた。\n"), std::string("Goal: find the boat.\n\nShe crossed the line out.\n"), std::string("検索する前に、どのような雰囲気の小説をご希望でしょうか？\n"),
+                std::string("ウェブ検索とは、インターネットの情報を探すしくみです。\n\n物語とは違います。\n"), std::string("def web_search(queries):\n    return []\n"), std::string("```python\nweb_search(\"a\")\n```\n"), std::string("[一]\n\n港に船が着いた。\n")}) check(!search_before(x, true) && !search_before(x, false), ("loses nothing: " + x).c_str());
+            check(search_before("ウェブ検索を実行します。\n\n「ウェブ検索を実行します。」と機械が言った。\n", true) == std::string("ウェブ検索を実行します。\n\n").size(), "what the story itself says of it stays");
+        }
         {   // a plan before the story
             std::string tale; for (int i = 0; i < 8; i++) tale += "美咲は階段をのぼり、沖を行く船のために灯りをともした。\n\n"; const auto at = [&](const std::string& x) { return plan_before(x + tale); };
             const std::string three = "つまらない、という指摘は、老人が茶をいれて黙って座るだけの受動的な物語で、娘が来た理由も葛藤もなかった点だと受け取った。だから、探す相手を母にし、老人がその兄であることを秘密として持たせ、二人の対立に据え直す。\n\n場面は四つ。一つ、冬の夕方、駅の待合室で老人がストーブに火を入れ、濡れた娘が扉を開ける。二つ、娘が母のことを話す。三つ、老人が若かった頃のことを話す。四つ、朝の汽車で娘が発つ。\n\n秘密は老人だけが知っている。娘の前では老人は口にしない。前の版の「古い切符」を老人の告白に使う。\n\n";

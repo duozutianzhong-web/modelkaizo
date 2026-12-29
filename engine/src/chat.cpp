@@ -110,6 +110,7 @@ static const char* const kAnew[] = {"The user wants the story of this conversati
     "ユーザーは、この会話の物語を新しく書き直すよう求めている。前の版は没になり、消してある。文も場面も筋も、一から新しく考える。優先する順は、ユーザーの望みと指摘、ユーザーが書いた設定、調べて分かったこと。ユーザーが間違いを挙げたなら、同じ種類の間違いをどの場面でもしない。誰が語るか、どの人称で語るかは、ユーザーが最初に頼んだとおり（主人公の「俺」の話なら、最初の文から最後の文まで、地の文も「俺」が語り、主人公を名前で呼ばない）。\n先に短く考える。文章ではなく、全部で五百字くらいのメモで書く。人物の設定は下にあるので写さない。1. ユーザーは何がおかしいと言っているか。だから何を変えるか。2. 場面を四つから六つ、一つ一行で: どこ、いつ、誰がいるか、その人がなぜそこにいるか、何が起きるか。語り手がいない場面は書けない。この人たちが会えば、誰が誰を捕らえ、殺し、誰から逃げるはずか。そういう人どうしを、何も起きないまま同じ場所に置かない。3. 秘密は何か、知っているのは誰か。それ以外の人物の前では、語り手も口にしない。4. 設定、季節、前の場面と食い違うところがあれば、その場面を直す。それから書く。\n返事は物語の本文だけ。前置き、一覧、解説、あとがき、質問、出典の番号は書かない。どの人物も、最後まで自分の一人称と口調で話す。設定は動きと会話で見せ、年齢や立場や口調を地の文で並べて説明しない。登場人物が互いに知っていることを説明し合わない。同じ台詞、同じやり取り、同じ描写を繰り返さず、場面ごとに話を進めて、最後の場面で終わらせる。正しく自然な日本語で書く。"};
 static const char* const kAmend[] = {"The user wants the latest story of this conversation to stay as it is, but for what they name. Write the whole story from its first to its last sentence with that change. Change only this and what would contradict it; copy every other sentence word for word. No introduction, no explanation, no questions.", "ユーザーは、この会話の一番新しい物語を、言われた所だけ変えてほしい。物語の全文を、最初の文から最後の文まで書く。変えるのは言われたことと、それに合わせないと食い違う所だけで、ほかの文は一字も変えずに写す。前置き、説明、質問は書かない。"};
 static const char* const kLines[] = {"The user objects only to how the people in the latest story of this conversation speak. The program keeps the story; you write nothing but its lines of speech anew. They stand below with their numbers, in brackets the narration just before. See in the story who says each of them.\nFirst decide, a line for each person who speaks: name = word for themselves / how they address the others / endings of sentences / two or three turns of phrase only they use. In this order counts: what the user says now, what the user said or laid down anywhere in this conversation, what suits age, work, time and place. A dialect or the speech of a time is only that one, not mixed with another region's. It has to differ clearly from how they speak now.\nThen the lines, each number on a line of its own in this form: 1. name「new line」. What is said stays, how it is said changes: an old line copied as it stands is a mistake. If the user names the person whose speech is wrong, write only the numbers of that person and leave the others out. Leave out what is no speech, too (a name, a quotation). Nothing else.\n\n", "ユーザーがおかしいと言っているのは、この会話の一番新しい物語の、人物の話し方だけ。物語の文はプログラムが持っているので、書き直すのは台詞だけ。台詞は番号を付けて下に並べてある。括弧の中は、そのすぐ前の地の文。誰の台詞かは物語で確かめる。\nまず、直す人物ごとに一行で、新しい話し方を決める: 名前 = 自分の呼び方 / 相手の呼び方 / 語尾 / その人だけの言い回しを二つか三つ。ユーザーが今言ったこと、この会話でユーザーが前に言ったことや設定、年齢・仕事・時代・土地に合うもの、の順で決める。方言や時代の言葉は、その土地と時代のものだけを使い、ほかの土地の言葉を混ぜない。今の話し方とはっきり違うものにする。\n次に、番号を一行に一つ、次の形で書く: 1. 名前「新しい台詞」。言っている中身は変えず、言い方を変える。前の台詞をそのまま写すのは間違い。ユーザーが、誰の話し方がおかしいかを名前や役で挙げているなら、その人物の番号だけを書き、ほかの人物の番号は飛ばす。台詞でないもの（名前や引用）も飛ばす。ほかには何も書かない。\n\n"};
+static const char* const kOnlyStory[] = {"That was a search and no story. Do not search; write the whole story now, from its beginning to its end, with nothing before it.\n\n", "今のは検索の言葉で、物語ではなかった。検索はせずに、頼まれた物語を始まりから結末まで全部書く。前置きは書かない。\n\n"};
 static const char* const kSame[] = {"Most of these lines came back as they were. This time write every line in clearly other words.\n\n", "今の答えは、ほとんどの台詞が前と同じだった。今度は、決めた話し方に合わせて、どの台詞もはっきり違う言い方で書く。\n\n"};
 static const char* const kStillSame[] = {"I could not change how they speak: the lines came out almost as before, so I left the story as it is. Please write one line the way the person should speak, then I follow it.", "話し方をうまく変えられませんでした。台詞が前とほとんど同じになったので、物語は元のままにしてあります。その人物に話してほしい口調で、台詞を一つ例に書いてください。それに合わせて直します。"};
 // A story with people laid down is written scene by scene: before each one the model fills in a line that nobody sees, and the program, which can count, keeps the length.
@@ -1734,8 +1735,8 @@ Json ChatEngine::answer(Answer& a) {
     auto step = [&] { return Json::object({{"think", thought.substr(thought_at)}, {"text", said.substr(said_at)}}); };
     auto too_long = [&] { return hurry_ || round_and_round || thoughts >= most; };
     auto some = [&](bool thinking) { return thinking ? thought.size() > thought_at : said.size() > said_at; };
-    size_t opens = (size_t)old.num("preface"); bool settled = opens, trimmed = false; const auto trim = [&] {  // its plan stands before a story that is written anew: one sentence stays if one was asked for, the rest is taken back as soon as the story has begun
-        const size_t n = settled || !talk.anew || scene || in_lines.size() ? 0 : plan_before(said.substr(said_at)); if (!n) { settled = settled || said.size() - said_at > 12000; return size_t(0); }
+    size_t opens = (size_t)old.num("preface"); bool settled = opens, trimmed = false, once_more = false; const bool may_leak = (story || (his_words.empty() && names_story(text))) && search && !think && !talk.anew && !talk.amends && !in_scenes && !a.more && !std::regex_search(text, std::regex("検索|search|サーチ", std::regex::icase)); const auto trim = [&](bool over = false) {  // its plan stands before a story that is written anew: one sentence stays if one was asked for, the rest is taken back as soon as the story has begun. So is a search written as text before a new one
+        size_t n = settled || scene || in_lines.size() ? 0 : talk.anew ? plan_before(said.substr(said_at)) : may_leak ? search_before(said.substr(said_at), over) : 0; if (n == said.size() - said_at) n = 0; if (!n) { settled = settled || said.size() - said_at > 12000; return size_t(0); }
         settled = true; std::string first; if (talk.blames) if (const std::string x = said.substr(said_at, n); const size_t e = x.find("。") + 1) if (e <= 360 && x.find('\n') > e) first = x.substr(0, e + 2) + "\n\n";
         opens = first.size(); const std::string was = said.substr(said_at), now = first + was.substr(was.find_first_not_of("\r\n", n)); if (now == was) return size_t(0);
         said.replace(said_at, said.npos, now); trimmed = true; emit(Json::object({{"type", "cut"}, {"text", was}})); emit(Json::object({{"type", "text"}, {"delta", now}})); return was.size() - now.size();
@@ -1827,6 +1828,10 @@ Json ChatEngine::answer(Answer& a) {
         if (!all.starts_with(asked)) { args.insert(args.begin(), {"about", of.empty() ? "-" : of}); all.clear(); for (auto& [mark, x] : fmt_.call("web_search", number, args)) all += x; }
         fmt_.complete(all, needed, number, more); return all.substr(asked.size()) + more;
     };
+    const auto asked_anew = [&](const std::string& what) {  // what is to be read when a reply is no good: its end, and another question
+        ChatWriter e(m_.tok); e.layout(fmt_.end(false, false)); std::vector<int> l = std::exchange(pending_, {}); l.insert(l.end(), e.tokens.begin(), e.tokens.end());
+        ChatWriter x(m_.tok, fmt_.cut); x.tokens = std::move(l); x.text(e.take_tail()); x.add(fmt_.question(what, false, false)); x.add(fmt_.answer(false)); x.flush(); return std::move(x.tokens);
+    };
     brought_.clear(); given_ = 0; nobody_ = false; eat_ = {}; opening_.clear();
     for (int round = begun;; round++) {  // the model may ask for searches before it answers
         size_t had = sources.a.size(); in_vault.clear(); spared.reset();
@@ -1913,7 +1918,7 @@ Json ChatEngine::answer(Answer& a) {
             turn(reader.part()); if (reader.over()) { natural = true; return false; }
             if (thinking || asking) shown.clear(), until.clear(); else { const int was = shown.empty() ? 0 : shown.back(), as = numbers_line(said, so_far, m_.tok.bytes(k)) ? kNumber : k; if (as != kNumber || was != kNumber) shown.push_back(as), until.push_back(so_far); if (const int n = repeated(shown, wanted_times); n && (n >= kInRows || !in_rows(said))) { repeats = true; good = until[shown.size() - n]; return false; } }
             if (!in_lines.empty() && !thinking && m_.tok.bytes(k).find('\n') != std::string::npos) if (const Respoken r = respoken(in_lines, said.substr(said_at) + batch, false); (r.whole && renewed(r)) || said.size() - said_at + batch.size() > 2 * to_respeak(in_lines).size() + 600) { natural = true; return false; }  // it often writes them as they were first, and then anew
-            if (story && !thinking && !asking && m_.tok.bytes(k).find('\n') != std::string::npos) if (const size_t n = trim()) for (size_t& u : until) u = std::max(u, said_at + opens + n) - n;
+            if ((story || may_leak) && !thinking && !asking && m_.tok.bytes(k).find('\n') != std::string::npos) if (const size_t n = trim()) for (size_t& u : until) u = std::max(u, said_at + opens + n) - n;
             if (scene && !thinking && !asking && m_.tok.bytes(k).find('\n') != std::string::npos) if (const size_t n = comes_back(said, scene_at); n != said.npos) { repeats = true; good = n; return false; }
             if (story && !talk.amends && !thinking && !asking && m_.tok.bytes(k).find('\n') != std::string::npos) if (const size_t twice = told_twice(said.substr(said_at)); twice != said.npos) { repeats = true; good = said_at + twice; return false; }
             if (invents && !telling && !thinking && !asking) tells(std::string(m_.tok.bytes(k)));
@@ -1993,13 +1998,15 @@ Json ChatEngine::answer(Answer& a) {
         if (!in_lines.empty()) {
             const Respoken r = show_lines(true); const bool ja = in_japanese(text), same = r.given && !renewed(r); remade = true; repeats = more = false;
             if ((same ? !asked_lines : !r.given) && !stop_ && natural && made < limit) {  // no line with a number, or nothing new: asked once more, and if none came, then for the story as a whole
-                said.resize(said_at); const bool again = !asked_lines++; ChatWriter e(m_.tok); e.layout(fmt_.end(false, false)); std::vector<int> l = std::exchange(pending_, {}); l.insert(l.end(), e.tokens.begin(), e.tokens.end());
-                ChatWriter x(m_.tok, fmt_.cut); x.tokens = std::move(l); x.text(e.take_tail()); x.add(fmt_.question(again ? (same ? kSame[ja] : "") + std::string(kLines[ja]) + to_respeak(in_lines) : kManner[ja] + ("\n\n" + text), false, false)); x.add(fmt_.answer(false)); x.flush(); t = std::move(x.tokens); if (!again) in_lines.clear();
+                said.resize(said_at); const bool again = !asked_lines++; t = asked_anew(again ? (same ? kSame[ja] : "") + std::string(kLines[ja]) + to_respeak(in_lines) : kManner[ja] + ("\n\n" + text)); if (!again) in_lines.clear();
                 ponder = false; begin.clear(); continue;
             }
             unchanged = same || !r.given; const std::string s = same && !stop_ ? kStillSame[ja] : r.given ? r.text : in_lines; said.replace(said_at, said.npos, s); if (same || !r.given) emit(Json::object({{"type", "text"}, {"delta", s}})); in_lines.clear();
         }
-        if (!repeats && !thinking) trim();
+        if (may_leak && !once_more && !repeats && !asking && !thinking && !stop_ && natural && made < limit && !said.substr(said_at).empty() && search_before(said.substr(said_at), true) == said.size() - said_at) {  // no story at all
+            once_more = trimmed = true; emit(Json::object({{"type", "cut"}, {"text", said.substr(said_at)}})); said.resize(said_at); t = asked_anew(kOnlyStory[in_japanese(text)] + text); ponder = false; begin.clear(); continue;
+        }
+        if (!repeats && !thinking) trim(true);
         if (repeats) { good = sentence_end(said, good); emit(Json::object({{"type", "cut"}, {"text", said.substr(good)}})); said.resize(good); }
         if (spared) rest = rest_of_spared(asked);
         if (!rest.empty()) add_call(true, rest);
