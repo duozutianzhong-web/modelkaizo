@@ -1,6 +1,6 @@
 # The server from outside: conversations, whose they are, stopping, retrying, deleting, coming back after a crash, the way back to plain files, and requests that are broken or come from somewhere else.
 # server.py PROGRAM
-import base64, copy, http.client, os, re, shutil, socket, struct, subprocess, sys, tempfile, threading, time, zlib
+import base64, copy, http.client, os, re, shutil, socket, struct, subprocess, sys, tempfile, threading, time, traceback, zlib
 from tools import *
 program = os.path.abspath(sys.argv[1]); check = Checks()
 ANSWER = 'はい、どうぞ。\n'; SCRIPT = json.dumps({'</think>': ANSWER, ANSWER: '<|im_end|>', '<think>': 'tick ', 'tick ': 'tick '})  # thinks without end, or answers at once
@@ -326,9 +326,13 @@ def early(name, pack, d):  # files that are read before the question is there: n
     n = dict(temperature=0, max_tokens=24); text = ' '.join(f'{x}. Zeile {x * 7919 % 1000}' for x in range(70)); ids = iter(range(1, 99))
     with Server(program, pack, d, '--ctx', '8192') as s:
         add = lambda t=text: json.loads(s.ask('POST', '/api/files', {'name': 'a.txt', 'text': t})[1])['id']
-        def inside(id):  # it may be removed at any moment
-            try: return sorted(os.listdir(os.path.join(home(d), id)))
-            except FileNotFoundError: return []
+        def inside(id):  # it may be removed at any moment. While Windows does that nobody may look into it
+            for last in [False] * 500 + [True]:
+                try: return sorted(os.listdir(os.path.join(home(d), id)))
+                except FileNotFoundError: return []
+                except PermissionError:
+                    if last: raise
+                    time.sleep(0.01)
         def read(id, files, typed='a', until=1, **o):
             t = time.time()
             while (r := json.loads(s.ask('POST', '/api/early', {'chat': id, 'files': files, 'text': typed, 'options': o})[1])['done']) < until:
@@ -464,7 +468,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     sub = lambda x: os.path.join(d, x); talks, circles, scenes, lines, same, plains, claimed, planned, tiny, llama = at_once([lambda: make(program, d, 'talks', 'qwen4exp', SCRIPT), lambda: make(program, d, 'circles', 'qwen4exp', ROUND), lambda: make(program, d, 'scenes', 'qwen4exp', SCENE), lambda: make(program, d, 'lines', 'qwen4exp', LINES), lambda: make(program, d, 'same', 'qwen4exp', SAME), lambda: make(program, d, 'plains', 'qwen4exp', PLAIN), lambda: make(program, d, 'claims', 'qwen4exp', CLAIM), lambda: make(program, d, 'planned', 'qwen4exp', PLANNED), lambda: make(program, d, 'tiny', 'qwen4exp'), lambda: make(program, d, 'llama', 'llama')]); eyes = sub('eyes.gguf'); subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'tiny', 'make_tiny_vision.py'), eyes], check=True)
     def part(what, f, *a):
         try: f(*a)
-        except Exception as e: check(False, what, repr(e))
+        except Exception as e: check(False, what, [repr(e), [x.lineno for x in traceback.extract_tb(e.__traceback__)]])
     for _ in at_once([lambda: part('requests', requests, talks, sub('a')), lambda: part('turns', turns, circles, sub('turns')), lambda: part('versions', versions, tiny, sub('versions')), lambda: part('by scenes', by_scenes, scenes, circles, sub('by-scenes')), lambda: part('scene', scene, scenes, sub('scene')), lambda: part('speech', speech, lines, same, plains, sub('speech')), lambda: part('claims', claims, claimed, sub('claimed')), lambda: part('plans', plans, planned, sub('plans')), lambda: part('control', control, talks, sub('b')), lambda: part('renewed', renewed, talks, sub('renewed')), lambda: part('clash', clash, talks, sub('clash')), lambda: part('unreadable', unreadable, talks, sub('unreadable')), lambda: part('limited', limited, tiny, sub('limited')), lambda: part('starts', starts, tiny, sub('starts')), lambda: part('owners', owners, talks, sub('d')), lambda: part('relay', relay, talks, eyes, sub('f')), lambda: part('plain', plain, talks, sub('g')), lambda: part('pictures', pictures, talks, sub('p')), lambda: part('sides', sides, talks, eyes, sub('s')),
         lambda: part('qwen4exp', memory, 'qwen4exp', tiny, sub('c')), lambda: part('llama', memory, 'llama', llama, sub('e')), lambda: part('early', early, 'early qwen4exp', tiny, sub('h')), lambda: part('early', early, 'early llama', llama, sub('i'))]): pass
 sys.exit(check.bad != 0)

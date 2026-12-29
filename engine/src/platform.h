@@ -159,6 +159,7 @@ std::vector<std::string> utf8_args(int argc, char** argv);
 void before_closing();                                      // waits for Enter if the window was opened for this program alone and closes with it
 bool read_line(std::string& line);                          // from the keyboard; false at the end of the input
 void open_browser(const std::string& url);                  // does nothing where there is no desktop
+std::vector<std::string> drives();                         // the built-in ones of Windows, as C:\; elsewhere none, as there everything lies in one tree
 // Tells other programs of ours that this one works in a folder, until it is destroyed or the program ends in whatever way.
 class Claim {
 public:

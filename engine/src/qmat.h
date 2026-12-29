@@ -3,6 +3,8 @@
 #pragma once
 #include <cstdint>
 #include <cstring>
+#include <stdexcept>
+#include <string>
 #include <vector>
 
 #include "gguf.h"
@@ -30,6 +32,7 @@ enum class Fmt : uint32_t {
     Q4 = 16,  // 4-bit signed with per-32 half-float scale, 4.5 bits: what B8 would hold, for the same results
     K4 = 17,  // K5 of weights that need no fifth bit, 4.63 bits, for the same results
 };
+constexpr int kFmts = int(Fmt::K4) + 1;  // behind the last
 
 // Value tables for N4. Codes 8..15 are the positive half, so bit 3 doubles as the sign.
 enum : uint32_t { LUT_IQ3XXS = 0, LUT_IQ3S = 1, LUT_IQ4 = 2, LUT_IQ2 = 3 };
@@ -61,6 +64,8 @@ inline size_t qmat_bytes(Fmt f, int nr, int nc) { return group_layout(f, nc).str
 
 struct FmtChoice { Fmt fmt; uint32_t lut; };
 FmtChoice choose_format(uint32_t gtype, bool dense = false);  // dense: D3 and Y3 instead of what is faster
+struct Unreadable : std::runtime_error { std::string type; explicit Unreadable(const std::string& t) : std::runtime_error("no matrix layout for " + t), type(t) {} };
+std::string unreadable_in(const std::string& name);  // the type of weights in the name of a file that choose_format does not know; empty if there is none
 
 // Interleaves up to 16 GGUF rows (raw bytes, `have` of them) into one group.
 void pack_group(uint32_t gtype, const uint8_t* rows, size_t row_bytes, int have, int nc, uint8_t* dst, bool dense = false);

@@ -377,7 +377,7 @@ void Transformer::forward(State& base, const int* tokens, int n, float* logits, 
     bool made = false;  // the logits, by the card
     for (int l = 0; l < layers_; l++) {
         const auto read = [&] { if (block_ && l < layers_) { read_block(s, l, P, all, n); lap(time.draft); } }; read();
-        bool half = false; while (on_card_ && l < layers_ && !L_[l].experts) { const int from = l; l = run_on_card(s, l, n, all, own, nullptr, logits, n_logits, half, made); lap(time.attn); if (l == from) break; read(); }
+        bool half = false; while (on_card_ && l < layers_ && (!L_[l].experts || n <= with_experts_)) { const int from = l; l = run_on_card(s, l, n, all, own, nullptr, logits, n_logits, half, made); lap(time.attn); if (l == from) break; read(); }
         if (l == layers_) break;
         const Layer& L = L_[l]; enter(l); t0 = now_s();
         for (int a = 0; a < n; a += kChunk) {

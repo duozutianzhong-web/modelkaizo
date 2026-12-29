@@ -1,12 +1,17 @@
-# Random tiny models in the shape of Gemma 4; called by make_tiny.py
+# Random tiny models in the shape of Gemma 4; called by make_tiny.py. After FORMATS, `many` makes 24 experts and takes 8 of them for a token.
 import sys, numpy as np
 import gguf
+from blocks import blocks, Formats
 kind,out=sys.argv[1],sys.argv[2]; rng=np.random.default_rng(7); moe=kind=='gemma4-moe'
-D,H,FF,NL,V,P=64,4,128,6,320,16; local=[1,1,0,1,1,0]; kv=[2,2,1,2,2,1]; shared=0 if moe else 3; NE,NU,FX=8,3,64
+D,H,FF,NL,V,P=64,4,128,6,320,16; local=[1,1,0,1,1,0]; kv=[2,2,1,2,2,1]; shared=0 if moe else 3; NE,NU,FX=(24,8,64) if 'many' in sys.argv else (8,3,64)
+formats=Formats(sys.argv[3] if len(sys.argv)>3 and sys.argv[3] not in('guess','many') else '')
+if formats.all: D*=4; FF*=4; FX*=4
 w=gguf.GGUFWriter(out,'gemma4'); s=1/np.sqrt(D)
 def u(k,v): w.add_uint32('gemma4.'+k,v)
 def f(k,v): w.add_float32('gemma4.'+k,v)
-def T(n,*shape,scale=1.0): w.add_tensor(n,(rng.standard_normal(shape)*scale).astype(np.float32))   # numpy order: (out, in)
+def T(n,*shape,scale=1.0):  # numpy order: (out, in)
+    if t:=formats.next(shape): w.add_tensor(n,blocks(rng,t,shape,scale),raw_dtype=t)
+    else: w.add_tensor(n,(rng.standard_normal(shape)*scale).astype(np.float32))
 def norm(n,d,scale=0.3): w.add_tensor(n,(1+scale*rng.standard_normal(d)).astype(np.float32))
 bs=list(range(33,127))+list(range(161,173))+list(range(174,256)); cs=bs[:]; k=0
 for b in range(256):

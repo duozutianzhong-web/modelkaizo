@@ -87,7 +87,7 @@ for l in range(NL):
         T(b+'ffn_gate_inp.weight',ne,D,scale=s*2); T(b+'ffn_gate_exps.weight',ne,fx,D,scale=s*2); T(b+'ffn_up_exps.weight',ne,fx,D,scale=s*2); T(b+'ffn_down_exps.weight',ne,D,fx,scale=s*2)
         if arch=='gpt-oss':
             bias(b+'ffn_gate_inp.bias',ne)
-            for n,d in(('gate',fx),('up',fx),('down',D)): T(b+f'ffn_{n}_exps.bias',ne,d,scale=0.3)
+            for n,d in(('gate',fx),('up',fx),('down',D)): w.add_tensor(b+f'ffn_{n}_exps.bias',(rng.standard_normal((ne,d))*0.3).astype(np.float32))
         if arch in('step35','flint','qwen2moe','glm4moe','deepseek2','qwen3next','qwen35moe'):
             for n,o,i in(('gate',SH,D),('up',SH,D),('down',D,SH)): T(b+f'ffn_{n}_shexp.weight',o if n!='down' else D,i if n!='down' else SH,scale=s*2)
             if arch in('qwen2moe','qwen3next','qwen35moe'): T(b+'ffn_gate_inp_shexp.weight',1,D,scale=s)

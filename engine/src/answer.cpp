@@ -116,7 +116,7 @@ Answer::Answer(const Owner& who, std::string i, int question, bool a, Json o) : 
 
 void Answer::begin() { { std::lock_guard<std::mutex> l(m_); since_ = now_s(); } tell(Json::object({{"type", "begins"}})); }
 void Answer::tell(const Json& e) { { std::lock_guard<std::mutex> l(m_); if (over_) return; add(e); } changed_.notify_all(); }
-void Answer::end(const Json& e) { { std::lock_guard<std::mutex> l(m_); if (over_) return; add(e); over_ = true; } changed_.notify_all(); }
+void Answer::end(const Json& e) { { std::lock_guard<std::mutex> l(m_); if (over_) return; add(e); now_.clear(); over_ = true; } changed_.notify_all(); }
 
 void Answer::add(const Json& e) {
     const std::string type = e.str("type");

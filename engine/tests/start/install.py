@@ -64,7 +64,7 @@ def with_program(data):  # the archive with another program in it
             for i in old: d = data if i.name == name else old.extractfile(i).read() if i.isfile() else b''; i.size = len(d); new.addfile(i, io.BytesIO(d))
     return b.getvalue()
 def marked(name): return os.path.exists(os.path.join(home, name) + ':Zone.Identifier')
-def unpack(data):
+def unpack(data, bare=False):  # bare: without a model and settings
     file = os.path.join(downloads, archive); open(file, 'wb').write(data)
     if windows:
         open(file + ':Zone.Identifier', 'w').write(MARK)  # as a browser leaves it
@@ -72,9 +72,12 @@ def unpack(data):
         check(marked(START) and marked(NAME), 'Explorer hands the mark of the internet on to the files')
     else: tarfile.open(file).extractall(downloads, filter='tar')
     inside = sorted(os.listdir(home)); check(inside == sorted(['THIRD_PARTY.md', 'はじめかた.txt', NAME, START] + ['LGPL-2.1.txt'] * (not windows)), 'unpacked', inside); guide = open(os.path.join(home, 'はじめかた.txt'), 'rb').read(); check(guide.count(b'\r\n') == guide.count(b'\n') * windows, 'the guide has the line ends of this system')
+    if bare: return
     models = os.path.join(home, 'models'); os.mkdir(models); make(os.path.join(home, NAME), models, 'tiny', 'qwen4exp', SCRIPT)
     open(os.path.join(home, 'settings.txt'), 'w', encoding='utf-8').write(f'model={os.path.join("models", "tiny.mkp")}\nport={port}\nram=1\nsearch=off\n')
 
+def open_edge():  # the browser of this person is open already; the program's page goes there
+    if windows: subprocess.run(['cmd', '/c', 'start', 'msedge', 'about:blank'], env=temporary, check=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 class Visit:  # of the page, from the opening of start.bat to the closing of its window. Windows begins with its Japanese code page, with which the start.bat of 1.1.0 could not be opened
     def __init__(s, browser, version):
         file = os.path.join(home, START); s.end, text, ok = window(f'cmd /c "chcp {437 if version == "1.1.0" else 932} > nul & cmd /c ""{file}"""' if windows else [file], ['終わるときは、この窓を閉じてください。']); s.c = None; s.text = text
@@ -88,8 +91,11 @@ class Visit:  # of the page, from the opening of start.bat to the closing of its
         said = s.p.locator('.bot .body').last.inner_text(); check(said.strip() == ANSWER.strip() and not s.wrong, f'the page answers {question}', f'{said} {s.wrong}')
     def there(s, *questions):  # the conversation that is open
         s.p.wait_for_function('n => document.querySelectorAll(".bot .body").length == n', arg=len(questions)); seen = s.p.inner_text('#msgs'); check(all(q in seen for q in questions) and seen.count(ANSWER.strip()) == len(questions), 'the conversation is still there', seen)
+    def settings(s):  # where the vault is chosen: since 1.2.0 in a part of its own
+        s.p.click('#set'); part = s.p.locator('#parts [data-part=notes]')
+        if part.count() and not s.p.is_visible('#vault'): part.click()
     def choose(s, name):  # a vault in the settings
-        s.p.click('#set'); s.p.select_option('#vault', label=name); s.p.locator('#vaultsay', has_text='Obsidianは使いません' if name == '使わない' else f'「{name}」').wait_for(); s.p.click('#shut')
+        s.settings(); s.p.select_option('#vault', label=name); s.p.locator('#vaultsay', has_text='Obsidianは使いません' if name == '使わない' else f'「{name}」').wait_for(); s.p.click('#shut')
     def noted(s):  # the last answer has the note, and its number opens it in Obsidian
         to = [urllib.parse.unquote(a.get_attribute('href')) for a in s.p.locator('.bot').last.locator('a[href^="obsidian:"]').all()]; check(to and set(to) == {f'obsidian://open?vault={NAME_OF_VAULT}&file=生き物/鯨'}, 'answered from the note, with a link that opens it', to)
     def update(s, version):  # by the button of the page, which then comes back by itself
@@ -100,14 +106,19 @@ class Visit:  # of the page, from the opening of start.bat to the closing of its
         if s.c: s.c.close()
         elif not kind: return  # killed
         if kind: s.end(); return
-        s.end(close=True); left = subprocess.run(['tasklist', '/FI', f'IMAGENAME eq {NAME}'] if windows else ['pgrep', '-af', home], capture_output=True, encoding='utf-8', errors='replace').stdout
+        s.end(close=True)
+        for _ in range(100):  # the program is gone a moment before the system has taken back its memory, and after that its port
+            with socket.socket() as x:
+                if x.connect_ex(('127.0.0.1', port)): break
+            time.sleep(0.1)
+        left = subprocess.run(['tasklist', '/FI', f'IMAGENAME eq {NAME}'] if windows else ['pgrep', '-af', home], capture_output=True, encoding='utf-8', errors='replace').stdout
         with socket.socket() as x: check('modelkaizo.exe' not in left and (windows or not left) and x.connect_ex(('127.0.0.1', port)), 'closing the window ends the program', left)
 def of_windows(f):  # made by a service of Windows, which the program is not: it belongs to SYSTEM, LOCAL SERVICE, NETWORK SERVICE or one with an own number
     if not windows: return False
     r = subprocess.run(['powershell', '-NoProfile', '-Command', '(Get-Acl -LiteralPath $env:OF).GetOwner([System.Security.Principal.SecurityIdentifier]).Value'], env={**os.environ, 'OF': f}, capture_output=True, text=True).stdout.strip(); return bool(re.fullmatch(r'S-1-5-(18|19|20|80-[\d-]+)', r))
-def nothing_outside(before):
-    new = sorted(f for f, s in files().items() if before.get(f, 0) != s and not f.startswith(os.path.join(os.path.realpath(vault), 'modelkaizo') + os.sep)); ours = [f for f in new if 'modelkaizo' in f.lower() or not theirs.search(f) and (f.startswith(profile) or not of_windows(f))]; print(f'new or changed outside the folder of the program, besides {len(new) - len(ours)} files of Windows and its browser:', *ours, sep='\n  ')
-    check([os.path.relpath(f, profile) for f in ours] == ['folders.json', 'secret'], 'nothing outside the folder but the key in the profile, which folder it was, and the notes in their own folder of the vault', '\n'.join(about(f) for f in ours if not f.startswith(profile)))
+def nothing_outside(before, his=os.path.join(os.path.realpath(vault), 'modelkaizo')):  # his: a folder in which something may be new
+    new = sorted(f for f, s in files().items() if before.get(f, 0) != s and not f.startswith(his + os.sep)); ours = [f for f in new if 'modelkaizo' in f.lower() or not theirs.search(f) and (f.startswith(profile) or not of_windows(f))]; print(f'new or changed outside the folder of the program, besides {len(new) - len(ours)} files of Windows and its browser:', *ours, sep='\n  ')
+    check(ours == [os.path.join(profile, f) for f in ('folders.json', 'secret')], 'nothing outside the folder but the key in the profile, which folder it was, and the notes in their own folder of the vault', '\n'.join(about(f) for f in ours if not f.startswith(profile)))
     left = odd(tree(home), ['THIRD_PARTY.md', 'LGPL-2.1.txt', 'はじめかた.txt', re.escape(NAME), re.escape(START), 'settings.txt', r'models/tiny\.(gguf|mkp)', rf'updates/(settings|ready|previous-{re.escape(NAME)})', *('(models/)?chats/' + c for c in CHATS)]); check(not left, 'nothing inside the folder but what belongs there', left)
 class Web:  # in place of the service that searches: it counts who comes, and hangs up
     def __init__(s): s.asked = 0; s.at = socket.create_server(('127.0.0.1', 0)); s.port = s.at.getsockname()[1]; threading.Thread(target=s.hear, daemon=True).start()
@@ -149,7 +160,7 @@ for f in (downloads, profile, vault, lists):
 put(json.dumps({'vaults': {'x': {'path': vault, 'ts': 1}}}), lists, 'obsidian.json'); put('# 鯨\n鯨の好物はイカ。\n', vault, '生き物', '鯨.md'); put('鯨の設定', vault, '.obsidian', 'x.md')
 os.makedirs(temporary['TEMP'])
 check.now('Edge opens')
-if windows: subprocess.run(['cmd', '/c', 'start', 'msedge', 'about:blank'], env=temporary, check=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)  # the browser of this person is open already; the program's page goes there
+open_edge()
 check.now('playwright starts')
 with sync_playwright() as p:
     check.now('the list of all files', 600); before = files(); check.now('the archive is unpacked'); unpack(whole)
@@ -163,7 +174,7 @@ with sync_playwright() as p:
             if [int(x) for x in re.findall(r'\d+', sys.argv[2])] >= [1, 1, 2]: v.ask('ネットでも調べて'); check(web.asked and v.p.locator('.bot').count() == 2 and not v.wrong, 'but is asked about the next one all the same', [web.asked, v.wrong, v.p.inner_text('#msgs')])  # before 1.1.2 a note closed the web
         open(f, 'w', encoding='utf-8').write(was)
     with Visit(p.chromium, sys.argv[2]) as v:
-        v.p.click('#set'); v.p.wait_for_function('n => document.querySelector("#vault").selectedOptions[0]?.text == n', arg=NAME_OF_VAULT); check(v.p.is_checked('#usenotes'), 'the notes are still chosen'); v.p.click('#shut'); v.ask('鯨の好物は何だった？'); v.noted()
+        v.settings(); v.p.wait_for_function('n => document.querySelector("#vault").selectedOptions[0]?.text == n', arg=NAME_OF_VAULT); check(v.p.is_checked('#usenotes'), 'the notes are still chosen'); v.p.click('#shut'); v.ask('鯨の好物は何だった？'); v.noted()
         index = lambda: [f for f in tree(home) if '.notes' in f]; check(index(), 'there is an index'); v.choose('使わない'); left = [f for f in index() if '/.notes-undo/' not in f]; check(not left, 'switched off, nothing is left of it but what a change of a note can be taken back with, for 30 days', left)
     nothing_outside(before); [shutil.rmtree(f) for f in (home, profile, os.path.join(downloads, 'browser'))]  # as the guide says to who wants to be rid of it
 

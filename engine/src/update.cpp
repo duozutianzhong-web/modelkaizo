@@ -60,7 +60,12 @@ struct {
 
 fs::path folder() { return fs_path(program_file()).parent_path() / "updates"; }
 std::string named(const char* what) { return utf8(folder() / fs_path(what + utf8(fs_path(program_file()).filename()))); }
-void drop(const std::string& path) { std::error_code ec; fs::remove(fs_path(path), ec); }
+void drop(const std::string& path) {
+    std::error_code ec; fs::remove(fs_path(path), ec);
+#ifdef _WIN32
+    for (int i = 0; ec && i < 50; i++) std::this_thread::sleep_for(std::chrono::milliseconds(100)), fs::remove(fs_path(path), ec);  // it has only just run, or somebody is looking through it
+#endif
+}
 std::string read(const std::string& path) { File f; f.open(path); std::string r(f.size(), 0); f.read_at(r.data(), r.size(), 0); return r; }
 void write(const std::string& path, const std::string& text) { try { File f; f.create(path); f.write_at(text.data(), text.size(), 0); f.sync(); } catch (...) { drop(path); throw; } }
 

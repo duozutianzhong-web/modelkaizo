@@ -1,12 +1,13 @@
 // The models of this PC, for the page: what is there, what else can be had, deleting it, loading it (again). Only for the person whose PC it is, never through a relay.
 //
-// GET /api/models: {folder, free: bytes, list: [{id, name, size, there, part, used, ours, whole, can, missing, where, + what is known of it}], shelf: [...], files, job: {id, step, done, got, left, why}, why}
+// GET /api/models: {folder: that new ones are loaded into, usual: which it is without a choice, free: bytes there, drives: the others of this PC (only Windows): [{name, at: a folder to offer there, free}], list: [{id, name, size, there, part, used, ours, whole, can, missing, where, + what is known of it}], shelf: [...], files, job: {id, step, done, got, left, why}, why}
 //   id      small, large (the standard model with 2 and with 8 bits), eyes (the file with which these two see pictures), own (the model in use, if it lies outside our folder),
 //           or the name of any other model in our folder, several side by side. The page takes an id as it is and makes none up. One model is in use at a time
 //   size    bytes that it takes when it is whole; to be loaded for what comes from the hub, with its file for pictures
 //   there   bytes of it on the disk; 0: not there.   part: bytes of an unfinished download of it
 //   used    the program runs with it.   ours: it lies in our folder; if false nothing of it is ever deleted, it is only no longer used; where: its path
 //   whole   it can be used as it is: `there` can be other bytes than `size`, being converted
+//   apart   the other standard model lies in another folder than the one in use, so that /api/model has no part in it
 //   can     what can be asked for now: use, delete, part (delete only what is unfinished), forget (delete: something outside our folder stays, unused), load, again (load though it is there)
 //   missing bytes that the disk lacks to load it, beside what is there; absent if there is room
 //   files   names of model files in our folder that are not made ready yet, for {own: name}
@@ -24,6 +25,7 @@
 //
 // POST /api/models, answered with the same as GET: {delete: id}, {delete: id, part: true} only what is unfinished, {load: id} also if it is there (it is
 //   loaded beside it then, and takes its place once it is checked), {stop: true} of the loading; what has come stays, and {load: id} goes on from there.
+//   {folder: path} is where new ones go from now on, "" the usual one; what lies in the one until now stays and can be used
 //   {use: id} starts again with it and deletes nothing. A model that is loaded while another one is in use only lies there; without one it is used at once
 //   {get: {repo, commit, path}} loads one file of a look, exactly that one. It is in list from then on, with an id of its own.   {own: path}: a file of the person's own
 //
@@ -65,5 +67,6 @@ Json find(const Json& wish);  // of the hub; both without a lock, as they take s
 Json look(const Json& wish);
 // At the start, before anything is open: deletes and exchanges what was wished for. False: there is to be no model, and the page offers them.
 bool settle();
+std::string sight(const std::string& model);  // the file with which that one sees pictures, beside it or in another of our folders; or nothing
 
 }  // namespace mk::models_here

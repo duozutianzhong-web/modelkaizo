@@ -50,6 +50,7 @@ struct ChatFormat {
     std::string call_mark;                   // the token that begins a call; empty: the text itself tells
     std::string call_a, name_a, name_b, call_b;  // once per reply, before a name, between it and the arguments, after them
     std::string key_a, key_b, value_b;       // around each argument; empty: they form a JSON object
+    std::string around_text;                 // if not empty: the arguments form an object with bare names, and this mark stands on both sides of every text
     std::string call_end;                    // of a reply that ends with a call
     bool call_alone = false;                 // a call stands in place of think_off
     std::string result_a, result_b;
@@ -68,6 +69,7 @@ struct ChatFormat {
     // The first question adds what open() was given and could not say; later ones stand behind what is told then.
     Pieces question(const std::string& text, bool think, bool first, const std::string& told = "", const std::vector<Function>& known = {}) const;
     Pieces answer(bool think, bool after_result = false) const;  // invites a reply
+    Pieces thoughts_begin() const { return {{true, think_on.empty() ? thought_a : ""}}; }  // behind answer(true), if the first thought is given to the model: with some it would begin it itself
     Pieces answered(const std::string& thought, const std::string& text, bool calls = false, bool after_result = false) const;  // a finished reply, except for its end
     std::string end(bool in_thought, bool calls) const;          // what a reply ends with that got this far
     // Ends a thought from outside, in the words Qwen recommends for a limit to thinking; the reply follows.
