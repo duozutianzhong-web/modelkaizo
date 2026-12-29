@@ -44,14 +44,14 @@ def replaced(d, where):  # by hand, as the guide allows
     with p.start(['2', p.pack]) as s: s.ask('POST', '/api/rules', {'text': 'kurz'}); a, b = talk(s), talk(s, 'zweite'); had = s.all(); check(len(had) == 2 and s.get('/api/status')['version'] != '', f'{where}: the earlier version has two conversations', had)
     was = kept(p.chats); check(len(was) == 5, f'{where}: in the folder of the model', tree(p.d)); p.program(NEW)
     with p.start() as s:
-        quiet(s); now = s.all(); check(now == had and 'どのモデル' not in s.words(), f'{where}: the new one shows both and asks nothing', [had, now, s.words()]); check(kept(p.chats) == was, f'{where}: no file of them has been moved, changed or deleted', [was, kept(p.chats)]); check(s.get('/api/rules')['text'] == 'kurz', f'{where}: what the person wants is known')
+        quiet(s); now = s.all(); check(now == had and 'モデルがありません' not in s.words(), f'{where}: the new one shows both, with the same model', [had, now, s.words()]); check(kept(p.chats) == was, f'{where}: no file of them has been moved, changed or deleted', [was, kept(p.chats)]); check(s.get('/api/rules')['text'] == 'kurz', f'{where}: what the person wants is known')
         send(s, a, 'noch eine'); c = talk(s, 'neue'); s.ask('POST', '/api/place', {}); quiet(s); had = s.all(); e = s.events(b, 'wird unterbrochen', max_tokens=500); next(e); s.end()  # killed in an answer, after the button that makes room
     with p.start() as s: quiet(s); now = s.all(); check(not lost(had, now) and len(now) == 3, f'{where}: also after the program was killed', lost(had, now)); send(s, b, 'geht es?'); quiet(s); had = s.all()
     check(not [x for x in was if not os.path.exists(os.path.join(p.chats, x))] and len(os.listdir(home(p.chats))) >= 3, f'{where}: and they are where they were', tree(p.d)); p.program(OLD)
     with p.start(['1'] if where == 'cloud' else []) as s: quiet(s); now = s.all(); check(not lost(had, now) and len(now) == 3, f'{where}: the earlier version opens them, too, with what has been added', [lost(had, now), s.words()])
-    # For folders that OneDrive copies there is one place in the profile, with the model in it: then it is the usual question for the model that Enter answers.
+    # For folders that OneDrive copies there is one place in the profile, with the model in it, which is used.
     b = os.path.join(p.d, 'cloud', 'neu'); os.makedirs(b); put(os.path.join(b, START)); p.program(NEW, b)
-    with p.start([''], b) as s: quiet(s); now = s.all(); check(not lost(had, now) and len(now) == 3 and tree(b) == sorted([NAME, START] + ['settings.txt'] * (where != 'cloud')) and ('どのモデル' in s.words()) == (where == 'cloud'), f'{where}: a new folder goes on with them and the model after one Enter', [lost(had, now), tree(b), s.words()])
+    with p.start([], b) as s: quiet(s); now = s.all(); check(not lost(had, now) and len(now) == 3 and tree(b) == sorted([NAME, START] + ['settings.txt'] * (where != 'cloud')) and 'モデルがありません' not in s.words(), f'{where}: a new folder goes on with them and the model by itself', [lost(had, now), tree(b), s.words()])
 
 def beside(d):  # as Windows unpacks the next archive when the earlier one is still there; the earlier version has left no word of where it was
     p = Person(d, 'beside'); dl = os.path.join(d, 'Downloads'); a, b = (os.path.join(dl, x, 'modelkaizo') for x in ('modelkaizo-windows', 'modelkaizo-windows (1)'))
@@ -59,9 +59,9 @@ def beside(d):  # as Windows unpacks the next archive when the earlier one is st
     pack = os.path.join(a, 'models', 'tiny.mkp'); os.makedirs(os.path.dirname(pack)); shutil.copy(store, pack); p.chats = os.path.join(a, 'models', 'chats')
     with p.start(['1'], a) as s: talk(s); had = s.all()
     was = kept(p.chats); whole = tree(a)
-    with p.start([''], b) as s: quiet(s); now = s.all(); w = s.words(); check(now == had and f'見つかりました: {a}。' in w and 'どのモデル' not in w and kept(p.chats) == was, 'beside 1.0.0: the new one goes on with its model and conversations after one Enter', [had, now, w]); talk(s, 'neue'); had = s.all()
+    with p.start([], b) as s: quiet(s); now = s.all(); w = s.words(); check(now == had and f'続けて使います: {a}\n' in w and 'モデルがありません' not in w and kept(p.chats) == was, 'beside 1.0.0: the new one goes on with its model and conversations by itself', [had, now, w]); talk(s, 'neue'); had = s.all()
     check(tree(b) == sorted([NAME, START, 'settings.txt']) and not set(whole) - set(tree(a)), 'beside 1.0.0: nothing is copied and nothing taken away', [tree(b), tree(a)])
-    with p.start([], b) as s: quiet(s); check(s.all() == had and '見つかりました' not in s.words(), 'beside 1.0.0: then it asks no more', s.words())
+    with p.start([], b) as s: quiet(s); check(s.all() == had and '続けて使います' not in s.words(), 'beside 1.0.0: then it is as always', s.words())
     with p.start([], a) as s: quiet(s); check(not lost(had, s.all()), 'beside 1.0.0: the earlier one can still be used', s.words())
 
 def updated(d, where, does):  # by the button

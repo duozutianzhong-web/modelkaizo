@@ -105,7 +105,7 @@ int main(int argc, char** argv) try {
         if (!a.opt.count("kept") && a.f("shared", 0) == 0 && a.s("update") != "off") if (const auto code = update::keep(args)) { if (guided) before_closing(); return *code; }
         update::begin(a.opt); limits::given(a.opt, guided);
     }
-    if (guided) {  // the options of `serve`; the model is asked for and remembered
+    if (guided) {  // the options of `serve`; without a model the page offers some
         std::printf("modelkaizo %s\n\n", update::version().c_str()); a.pos = {model_to_start(a.opt)}; if (a.pos[0].empty() && !a.opt.count("none")) { before_closing(); return 0; }
         a.opt["dir"] = chats_to_open(a.pos[0], a.opt); if (!places::inside(a.s("dir"))) std::printf("会話の場所    %s\n", a.s("dir").c_str());
     }
