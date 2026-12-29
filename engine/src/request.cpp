@@ -324,22 +324,27 @@ StoryTalk story_talk(const std::vector<std::string>& before, const std::string& 
     static const std::regex next("^(続き|つづき)(。|、|を|で|は|$)|(続き|場面|シーン|章|後日談|エピローグ)(を|も)(?:(?!。|、)[^\n]){0,12}(書(い|け|こ)|作(っ|れ))");  // also after a question about the story
     static const std::regex speech("口調|話し方|しゃべり方|喋り方|一人称|二人称|呼び方|語尾|台詞|セリフ|way .{0,20}(speak|talk)", std::regex::icase),
         besides("支離滅裂|ちゃくちゃ|茶苦茶|意味|つじつま|辻褄|矛盾|破綻|設定|展開|筋|内容|文章|日本語|立場|性格|場面|流れ|物語|小説|ストーリー|話(が|も|は|の)|同じ|名前|調べ|nonsense|incoherent|sense|plot|scene");  // something else is blamed, too
-    StoryTalk r; bool on = false, wrote = false; const size_t n = before.size();
+    // 書き直してもらえる？ orders it, though it is put as a question. もう一回 alone means the story if that was the last thing, and 書き直す前に says that it is not yet to be done.
+    static const std::regex pleads("(直し|直して|変えて|書いて|やって|作って|して)(もら(え|い)|くれ(る|ない|ませ)|くださ|ほし|欲し|いただ|頂)|(お願い|頼め|頼ん)(でき|し|ます|る|で)", std::regex::icase), wonders("思う|(た|る)(ほう|方)が|べき|必要|なぜ|どうして|どう(やって|すれば)"),
+        once_more("^(じゃあ|では|じゃ|やっぱり|すみません(が)?|ごめん)?(、|。)?もう(一度|一回|いちど)(、|。|！|!|お願|頼|やって|やり|$)|(^|、|。|だめ|ダメ|駄目|だ)(最初|はじめ|初め|頭)から(、|。|！|!|お願|頼|で(お願|頼)|やって|$)"),
+        another("(違う|別の|ほかの|他の|新しい)(話|物語|ストーリー|展開|内容|バージョン|版|もの)(に|で)(して|変えて|お願|頼|書|$)"), hopeless("(全然|全く|まったく|これじゃ|これでは|ぜんぶ|全部|もう)(ダメ|だめ|駄目)($|。|！|!|だ|です|すぎ|過ぎ)"), not_yet("(直|作|書|変え)(す|る|く|し)(前に|なら|としたら|とすれば|場合)");
+    StoryTalk r; bool on = false, wrote = false, last = false; const size_t n = before.size();
     for (size_t i = 0; i <= n; i++) {
         const std::string& q = i < n ? before[i] : question; r = {}; const bool named = makes_up(q) || (on && any(q, next) && any(q, kept) && !any(q, only)), titled = std::any_of(titles.begin(), titles.end(), [&](const std::string& t) { return q.find("「" + t + "」を") != q.npos || q.find("「" + t + "」の") != q.npos || q.find("「" + t + "」に") != q.npos; });
         r.aside = on && ((!any(q, tells) && any(q, aside)) || ((titled || any(q, beside)) && !any(q, inside))); const bool of_notes = r.aside || (any(q, kept) && (!named || !any(q, tells) || any(q, there))) || any(q, about) || (!any(q, tells) && any(q, aside)) || (any(q, beside) && !any(q, inside));
         if (on && !named && any(q, other)) on = false;
         const bool was = on;
-        r.blames = on && !of_notes && any(q, blame) && !any(q, only); r.anew = r.blames || (on && !of_notes && any(q, anew) && !any(q, only));
+        const bool asked = any(q, only) && !(any(q, pleads) && !any(q, wonders)), later = any(q, not_yet) && !any(q, whole), talks = later || (asked && any(q, rewrite));  // a question, not an order in the form of one
+        r.blames = on && !of_notes && !later && (any(q, blame) || any(q, hopeless)) && !asked; r.anew = r.blames || (on && !of_notes && !later && !asked && (any(q, anew) || any(q, another) || (any(q, pleads) && any(q, rewrite)) || (last && any(q, once_more))));
         const bool rewrites = any(q, rewrite), some = !any(q, whole) && (any(q, alone) || any(q, piece) || (!r.blames && (!rewrites || any(q, length)) && (any(q, part) || (any(q, slight) && any(q, object) && !any(q, all)))));
         if (any(q, further) && !r.blames && !rewrites && !any(q, whole)) r.anew = false;
-        r.amends = on && !of_notes && !(named && !any(q, there)) && some && !any(q, only) && !any(q, further) && (r.anew || any(q, small)); if (r.amends) r.anew = r.blames = false;
+        r.amends = on && !of_notes && !(named && !any(q, there)) && some && !asked && !later && !any(q, further) && (r.anew || any(q, small)); if (r.amends) r.anew = r.blames = false;
         r.manner = (r.anew || r.amends) && (!rewrites || any(q, lines)) && !any(q, whole) && any(q, speech) && !any(q, besides) && (kLinesAlone || q.find("もっと") == q.npos); if (r.manner) r.amends = true, r.anew = r.blames = false;
         const bool goes_on = q.size() < 60 && !named && !r.anew && asks(q);  // "go on" is with what was done last
-        r.invents = named || r.anew || (i && makes_up(before[i - 1])) || (i > 1 && makes_up(before[i - 2])); r.writes = r.anew || r.amends || (asks(q) && !of_notes && (goes_on && on ? wrote || !(i && any(before[i - 1], kept)) : r.invents || (on && wrote))); if (was && !r.writes && !of_notes && !any(q, only) && !any(q, other) && !(i && any(before[i - 1], kept)) && any(q, next)) r.writes = true; r.invents = r.invents || r.writes;
+        r.invents = named || r.anew || (i && makes_up(before[i - 1])) || (i > 1 && makes_up(before[i - 2])); r.writes = r.anew || r.amends || (asks(q) && !of_notes && !(was && talks) && (goes_on && on ? wrote || !(i && any(before[i - 1], kept)) : r.invents || (on && wrote))); if (was && !r.writes && !of_notes && !any(q, only) && !any(q, other) && !(i && any(before[i - 1], kept)) && any(q, next)) r.writes = true; r.invents = r.invents || r.writes;
         on = on || (named && r.writes) || (named && gathers(q)); if (r.writes || !goes_on) wrote = r.writes;
         r.further = was && r.writes && !r.anew && !r.amends && !(named && !any(q, further)) && any(q, onward) && any(q, lays_down) && !any(q, manner_of);
-        r.on = on; r.back = on && !r.anew && any(q, again);
+        r.on = on; r.back = on && !r.anew && any(q, again); last = r.writes;
     }
     return r;
 }
