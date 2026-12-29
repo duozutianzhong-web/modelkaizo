@@ -121,6 +121,7 @@ std::string AgentWork::table() const {
     for (auto& d : demands) s += "\n- " + std::string(d.state == "met" ? "✓ " : d.state == "unmet" ? "✗ " : "？ ") + d.text + (d.state == "unshown" ? ja ? ": できたことを示す実行やファイルがありません" : ": no run and no file shows it" : d.by.empty() ? d.state == "met" ? "" : ja ? ": できていません" : ": not done" : ": " + CodeTools::middle_cut(d.by, 160));
     return s;
 }
+bool AgentWork::of_web(const std::string& goal) { static const std::regex r("(ネット|ウェブ|\\bweb\\b|\\binternet\\b|\\bonline\\b).{0,60}(調べ|検索|探|さが|search|look|find)|(search|look)[^.\n]*\\b(web|online|internet)\\b|出典|検索して", std::regex::icase); return std::regex_search(goal, r); }
 std::vector<std::string> AgentWork::lacks(const std::string& said) const {
     static const std::regex nothing("^[(（]*(ok|なし|問題な|特にな|none)", std::regex::icase), open("^\\[( |　|)\\]\\s*"); std::vector<std::string> r; std::istringstream in(said);
     for (std::string l; std::getline(in, l);) {

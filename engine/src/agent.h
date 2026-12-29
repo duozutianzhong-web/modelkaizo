@@ -62,6 +62,7 @@ public:
     void judge(const std::string& said, const std::vector<std::string>& files);  // fills `demands` from what a check says: a run it names must have ended well, and after the last change
     bool shows(const std::string& by, const std::vector<std::string>& files) const;
     std::string table() const;                     // of them, for the report; empty if nothing is to be said, or something was done since
+    static bool of_web(const std::string& goal);  // it asks for a search
     std::vector<std::string> lacks(const std::string& said) const;  // what a check has found; empty: all is right
     static std::string shorter(const Json& now, size_t i);          // the result of round i, cut if it is an older one
 

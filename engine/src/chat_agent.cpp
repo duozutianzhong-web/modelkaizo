@@ -95,7 +95,7 @@ Json ChatEngine::work_as_agent(Answer& a) {
         if (!w.of_notes.a.empty()) { Json l = w.of_notes; l.a.push_back(Json::object({{"think", ""}, {"text", report.empty() ? AgentWork::summary(shape()) : report}})); r.set("steps", l); }  // so that nothing of the notes goes out later
         return r; };
     const auto save = [&](bool broken) { w.seconds = had + now_s() - begun; if (!w.guard.empty()) chat.set("notes", w.guard); { std::lock_guard<std::mutex> l(queue_); if (!a.gone) files.keep_agent(finished ? "" : w.kept()); } msgs.a.resize(at + 1); msgs.a.push_back(reply(broken)); return keep(a, chat); };
-    bool first_plan = true; const auto tell_plan = [&] { Json j = Json::object({{"type", "plan"}, {"steps", w.shown()}}); if (std::exchange(first_plan, false)) j.set("log", w.log), j.set("sources", w.sources), j.set("searches", w.searches); emit(j);  // the first one tells what was done before
+    bool first_plan = true, sent_out = false; const auto tell_plan = [&] { Json j = Json::object({{"type", "plan"}, {"steps", w.shown()}}); if (std::exchange(first_plan, false)) j.set("log", w.log), j.set("sources", w.sources), j.set("searches", w.searches); emit(j);  // the first one tells what was done before
         std::lock_guard<std::mutex> l(queue_); at_step_ = w.open() + 1; steps_ = (int)w.plan.size(); };
     const auto phase = [&](const char* p) { emit(Json::object({{"type", "phase"}, {"phase", p}, {"round", w.rounds}, {"rounds", may.rounds}, {"seconds", had + now_s() - begun}, {"limit", may.minutes * 60}})); };
     const auto count = [&](const Spoken& s) { made += s.made; gen_s += s.seconds; read_n += s.read; read_s += s.read_s; };
@@ -149,6 +149,7 @@ Json ChatEngine::work_as_agent(Answer& a) {
         for (auto& c : l) {
             const auto arg = [&](const char* k) { const auto i = c.args.find(k); return i == c.args.end() ? std::string() : i->second; };
             if (c.name == "plan") { if (w.lay(arg("steps"))) put("The plan is laid down."), moved = true; else put("There was no step in it. One step per line."); }
+            else if (c.name == "step_done" && web && w.searches.a.empty() && !std::exchange(sent_out, true) && AgentWork::of_web(w.goal)) put("Not yet: this asks for the web, and nothing was searched so far. Call web_search now, with the words to look for.");
             else if (c.name == "step_done") { put(w.step_done(arg("result"))); moved = true; }
             else if (CodeTools::mine(c.name)) { if (!pc_too && CodeTools::runs(c.name)) { put("Code cannot be run now."); continue; } Json d; const std::string r = lab.call(c, d); w.log.a.push_back(entry); w.log.a.back().set("run", d); entry.o.resize(1); if (lab.ran()) w.ran = true, w.good = lab.good(); put(r); }
             else looks.push_back({c, "", "", {}, "", {}});
