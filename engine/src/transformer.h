@@ -1,6 +1,7 @@
 // The common transformer: attention over all earlier tokens (or a sliding window), a gated delta net, Mamba-2
 // or a short convolution, followed by a feed-forward part or a mixture of experts. Which of the variations a model uses is read from its file.
 #pragma once
+#include <cstring>
 #include "block_drafter.h"
 #include "delta_net.h"
 #include "gpu_layers.h"
@@ -16,6 +17,17 @@ struct TransformerState : State {
     std::vector<DeltaState> lin;   // of the layers that are delta nets
     std::vector<Recent> conv;      // of the layers that are short convolutions
     File file; std::unique_ptr<Units> units; int64_t stored = 0, slots = 0;  // the same on disk, one record per token, in a ring of `slots`; tokens before `stored` are there
+    struct Part {  // of k and v, what one head has: most conversations never fill it, and until then it holds experts
+        Lent rest; uint8_t* at; size_t each; int64_t ring;
+        void claim(int64_t tokens, bool over) {
+            const auto w = rest.store.lock(); const size_t had = rest.next; if (!w || had == rest.in.size()) return;
+            const auto lies = [&](size_t i) { return i < rest.in.size() ? size_t(w->slot_memory(rest.in[i]) - at) : each * ring; }; const size_t from = lies(had);
+            rest.claim(at + std::min((int64_t)align_up(tokens, 8), ring) * each, over); if (rest.next > had && !over) std::memset(at + from, 0, lies(rest.next) - from);  // the kernels read eight tokens at once, and what is no token yet must be a number
+        }
+    };
+    std::vector<Part> parts;
+    void reach(int64_t tokens, bool over = false) { for (auto& p : parts) p.claim(tokens, over); }  // so many will be there
+    ~TransformerState() override { reach(INT64_MAX / 2, true); }
     std::shared_ptr<char> alive = std::make_shared<char>();  // for the graphics card, which may have some of it
     bool midway = false;           // a pass has ended in the middle, and what the recurrent layers know cannot be taken back
     std::vector<float> late, last, drafted;  // for guessing: the final vectors of the latest pass, that of the last accepted token, and what the guess before this one leaves to the next
@@ -98,8 +110,8 @@ protected:
     bool card_knows(int l) const;  // whether the card has the steps for this layer; asked before the weights are there
     int with_experts_ = 0;  // so many tokens at most are computed from beginning to end on the card, with the experts
     bool card_knows_experts() const;  // of all layers
-    int64_t card_ring(const Layer& L) const; void settle_on_card(); void guesser_on_card(OnCard& o); bool guess_on_card(TransformerState& s, const float* in, float* normed, float* angles[2]); const QMat* guess_head() const;
-    void card_meets(TransformerState& s);  // at the start of a pass: it gets what it lacks of this conversation
+    int64_t card_ring(const Layer& L) const; void settle_on_card(); void guesser_on_card(OnCard& o, uint64_t ground); bool guess_on_card(TransformerState& s, const float* in, float* normed, float* angles[2]); const QMat* guess_head() const;
+    void card_meets(TransformerState& s, int n);  // at the start of a pass: it gets what it lacks of this conversation, and n more tokens get their room
     // Computes layers from l on if they are there, and returns the first one that is left to do. That one's part before the experts may be done already: half; its feed-forward part is then in `side`. made: the logits too.
     int run_on_card(TransformerState& s, int l, int n, float* x, const float* own, float* side, float* logits, int n_logits, bool& half, bool& made);
     bool recurrent_ = false;

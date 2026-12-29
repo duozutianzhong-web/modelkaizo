@@ -89,6 +89,7 @@ Transformer::Transformer(const Options& o) : Model(o) {
         if (BlockDrafter::is(guess)) { block_ = std::make_shared<BlockDrafter>(guess, dim_, layers_, (int64_t)d.embed.rows); open_weights(work + block_->bytes + uint64_t(opt.max_batch) * dim_ * 4, 0, layers_); }
         else {
         auto s = std::make_shared<Drafter>(guess, dim_); uint64_t all = 0, experts = 0; for (auto& [n, m] : d.mats) all += m.bytes; for (auto& e : d.experts) for (auto& p : e.part) experts += p.bytes * d.count("expert_count");
+        open_card(); if (card) all -= std::min(all, card->left());  // what lies there takes no RAM
         if (!experts || (opt.ram ? opt.ram : usual_ram_bytes()) > work + state_bytes() + s->bytes + all + experts / 6) { draft_ = std::move(s); open_weights(work + draft_->bytes, 0, layers_); }  // with less room for experts each of them is worth more than a guess
         }
     } catch (const std::exception& e) { std::fprintf(stderr, "no guesses: %s\n", e.what()); draft_ = nullptr; block_ = nullptr; }
@@ -188,6 +189,10 @@ std::unique_ptr<State> Transformer::new_state(const std::string& kv_path, const 
     for (int l = 0; l < layers_; l++) {
         const Layer& L = L_[l]; const int64_t r = ring(L); s->ring.push_back(r); if (L.sort == Layer::Delta || L.sort == Layer::Mamba) s->lin.emplace_back(net_);
         for (auto* b : {&s->k, &s->v}) { b->emplace_back(L.from != l || (b == &s->v && latent_) ? 0 : size_t(r) * L.kv_heads * (b == &s->k ? L.key : L.value) * 2); auto& x = b->back(); touch(x); }
+    }
+    for (int l = 0; l < layers_; l++) for (auto* b : {&s->k[l], &s->v[l]}) for (int g = 0; g < L_[l].kv_heads && b->n; g++) {  // until the conversation needs it, it holds experts
+        const size_t each = size_t(b == &s->k[l] ? L_[l].key : L_[l].value) * 2, all = each * s->ring[l]; uint8_t* at = b->p + g * all; const size_t skip = align_up(reinterpret_cast<uintptr_t>(at), kPage) - reinterpret_cast<uintptr_t>(at);
+        s->parts.push_back({{}, at, each, s->ring[l]}); if (skip < all) s->parts.back().rest.lend(ws, at + skip, all - skip);
     }
     if (block_) for (size_t l = layers_; l < L_.size(); l++) { const Layer& L = L_[l]; s->ring.push_back(ring(L)); for (auto* b : {&s->k, &s->v}) { b->emplace_back(size_t(ring(L)) * L.kv_heads * L.key * 2); touch(b->back()); } }
     for (auto [width, reach] : pasts_) s->conv.emplace_back(width, reach);
@@ -350,7 +355,7 @@ void Transformer::forward(State& base, const int* tokens, int n, float* logits, 
     if (n_logits > std::min(n, kChunk)) throw std::runtime_error("too many logits requested at once");
     for (int t = 0; t < n; t++) if (tokens[t] < 0 || (uint64_t)tokens[t] >= ws->dir.embed.rows) throw std::runtime_error("token id out of range");
     if (!s.fresh.empty()) accept(s, (int)s.fresh.size());
-    const int64_t P = s.len(); const int D = dim_;
+    const int64_t P = s.len(); const int D = dim_; s.reach(P + n);
     double t0 = now_s(); auto lap = [&](double& a) { double t = now_s(); a += t - t0; t0 = t; };
     for (Rope* r = rope_; r < rope_ + (window_ > 0 ? 2 : 1); r++) {
         const int half = r->dims / 2; r->at.resize(size_t(opt.max_batch) * r->dims);
@@ -372,7 +377,7 @@ void Transformer::forward(State& base, const int* tokens, int n, float* logits, 
         if (L.scale != 1) for (size_t i = 0; i < size_t(m) * D; i++) res[i] *= L.scale;
     };
     if (embed_norm_) norm(ones_.data(), all, n, all, eps_);
-    if (on_card_) card_meets(s);
+    if (on_card_) card_meets(s, n);
     s.midway = recurrent_;
     bool made = false;  // the logits, by the card
     for (int l = 0; l < layers_; l++) {
@@ -457,7 +462,7 @@ void Transformer::load(State& base, const std::string& path, const Vault& v) {
     for (auto& c : s.conv) c.file(i);
     i.done(); s.mem_len = std::min(s.len(), capacity_); s.stored = s.block.from = s.len(); const int64_t from = s.len() - s.mem_len; s.sums.assign(s.slots, 0);
     const auto sums = i.more(); if (!sums.empty() && (int64_t)sums.size() != s.mem_len) throw std::runtime_error("saved conversation is damaged"); for (size_t t = 0; t < sums.size(); t++) s.sums[(from + t) % s.slots] = sums[t];
-    records(s, from, s.len(), false, !sums.empty());
+    s.reach(s.len()); records(s, from, s.len(), false, !sums.empty());
 }
 
 }  // namespace mk

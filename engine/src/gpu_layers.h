@@ -19,7 +19,8 @@ public:
     struct Matrix { int at = -1; Fmt fmt{}; int nr = 0, nc = 0, pad = 0; explicit operator bool() const { return at >= 0; } };
     // Weights of norms and biases: words from the beginning of the layer's own room on, or kNone. keys, values: the same for the attention memory, [head][ring][length] half floats; ring here, `home` in RAM.
     struct Layer {
-        Matrix q, k, v, qkv, o, pass, gate, up, down, own_gate, own, router; Gpu::Block room;
+        Matrix q, k, v, qkv, o, pass, gate, up, down, own_gate, own, router; Gpu::Block room{-1, 0}; uint64_t bytes = 0;  // of the room
+       
         uint32_t before = kNone, after = kNone, ffn_before = kNone, ffn_after = kNone, q_norm = kNone, k_norm = kNone, v_norm = kNone, q_bias = kNone, k_bias = kNone, v_bias = kNone, bias = kNone, sinks = kNone, own_after = kNone, route_norm = kNone, expert_norm = kNone, expert_after = kNone, sum_after = kNone, factor = kNone, tilt = kNone, gate_bias = kNone, up_bias = kNone, down_bias = kNone, keys = 0, values = 0;
         int heads = 0, kv_heads = 0, len = 0, from = 0, rope = 0; uint32_t ring = 0, home = 0, window = 0; float scale = 1;
         bool rotate = false, feeds = false, aside = false, experts = false;  // feeds: there is a feed-forward part; aside: whose result is not added at once, as that of the experts belongs to it; experts: a run has them if Tokens::experts
@@ -34,7 +35,7 @@ public:
 
     std::vector<Layer> layer;
     static constexpr int kFew = ExpertProducts::kTokens;  // tokens at once in a run with experts
-    void take_experts(WeightStore& ws, uint64_t bytes, ThreadPool* pool);  // with so much of the card's memory; throws GpuError if that is too little. After the layers have their rooms
+    void take_experts(WeightStore& ws, uint64_t bytes, ThreadPool* pool, uint64_t ground);  // with so much of the card's memory; throws GpuError if that is too little. ground: see CardExperts
     std::unique_ptr<CardExperts> store;  // or null
     struct Tokens {
         int64_t P; int n; float* x;             // tokens before these; [n][dim], in and out
@@ -44,6 +45,7 @@ public:
     };
     struct End { Matrix head; Gpu::Block norm; } end;  // what makes logits of the vectors
     using Memory = std::function<uint8_t*(int layer, bool values)>;  // the processor's, as it lies there
+    void reach(Gpu::Block ground, int64_t tokens);  // so many will be in the attention memory; the rest of the rooms, which begin there, can hold experts
     void run(int first, int last, const Tokens& t, const Memory& m);  // layers [first, last), at most kTokens tokens
     // For a small model whose layers look at the memory of others: from its input to what its last norm gives, and that times `next`. angles: of place P, before which it looks.
     struct Ends { Matrix in, next; Gpu::Block norm; } ends;

@@ -152,4 +152,11 @@ private:
     AsyncReader io_;
 };
 
+// Memory that is filled from its beginning, and holds experts where it is not needed yet.
+struct Lent {
+    std::weak_ptr<WeightStore> store; std::vector<int> in; size_t next = 0;  // weak: the model may be gone before its last conversation
+    void lend(const std::shared_ptr<WeightStore>& ws, uint8_t* p, uint64_t bytes) { store = ws; in = ws->move_in(p, bytes); }
+    void claim(const uint8_t* end, bool over) { if (next < in.size()) if (auto w = store.lock()) for (; next < in.size() && w->slot_memory(in[next]) < end; next++) w->move_out(in[next], over); }
+};
+
 }  // namespace mk

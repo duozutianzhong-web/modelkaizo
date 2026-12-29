@@ -237,6 +237,16 @@ int main(int argc, char** argv) try {
             std::printf("  %d experts in the memory of a long conversation, %d after the first tokens, then %d\n", before, some, after); check("lending the memory of the index leaves no trace", some > after && got == wanted);
             small.reset(); x.reset();  // in this order too
         }
+        if (m.ws->slots() && !s->disk()) {  // the same for attention memory that lies in RAM as a whole, and on the card: as little room for experts as there can be, and conversations that grow past the end of theirs
+            Options q = o; q.context = 512; auto large = open_model(q); std::unique_ptr<Model> small; const auto least = [&](uint64_t& what, uint64_t yes, uint64_t step, auto&& good) { for (uint64_t no = 0; yes - no > step;) { what = (no + yes) / 2; bool ok = false; try { small.reset(); small = open_model(q); ok = good(); } catch (const std::exception&) {} (ok ? yes : no) = what; } what = yes; };
+            least(q.cache, m.ws->cache_bytes(), 4096, [] { return true; }); const bool there = m.card && m.card_experts > 0;
+            if (there) { least(q.card_memory, large->card->used(), 65536, [&] { return small->card_experts > 0; }); for (int i = 0; i < 16 && !(small && small->card_lent); i++) { q.card_memory += 65536; small.reset(); try { small = open_model(q); } catch (const std::exception&) {} } }
+            small.reset(); small = open_model(q); std::vector<float> got; const auto run = [&](Model& w, State& r, int from, int to) { for (int i = from, k; i < to; i += k) {  // long passes compute experts on the processor, which has other bits than the card
+                k = std::min(there && std::string(m.K.name) != "card" ? 13 : i % 5 ? 23 : 70, to - i); std::vector<int> t; for (int j = i; j < i + k; j++) t.push_back(ids[size_t(j) % ids.size()]); w.forward(r, t.data(), k, lg.data(), 1); got.insert(got.end(), lg.begin(), lg.begin() + m.vocab); } };
+            const auto both = [&](Model& w) { got.clear(); auto x = w.new_state(dir + "/x", Vault()), y = w.new_state(dir + "/y", Vault()); const int first = w.ws->guests(); run(w, *x, 0, 200); const int some = w.ws->guests(); run(w, *x, 200, 2700); run(w, *y, 0, 100); run(w, *x, 2700, 2800); run(w, *y, 100, 700); const int last = w.ws->guests(); return std::array<int, 3>{first, some, last}; };
+            both(*large); const auto wanted = got; const auto held = both(*small); std::printf("  %d experts in the memory of two conversations, %d after the first tokens, then %d; on the card places for %d, and %d in it\n", held[0], held[1], held[2], small->card_experts, small->card_lent);
+            check("lending attention memory leaves no trace", got == wanted && held[0] >= held[1] && held[0] > held[2] && (!there || small->card_lent > 0));
+        }
         if (m.card) {  // which then breaks: no wrong state may be written, whether a conversation is in a pass there or not
             const auto fails = [](auto f) { try { f(); return false; } catch (const std::exception&) { return true; } };
             for (const bool idle : {false, true}) {

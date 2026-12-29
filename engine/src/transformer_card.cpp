@@ -3,6 +3,7 @@
 // pass, and what the new tokens leave comes back after it. So nothing has to be fetched when another conversation takes its place, or when it fails.
 #include <algorithm>
 #include <cstring>
+#include <optional>
 #include <utility>
 
 #include "drafter.h"
@@ -14,6 +15,7 @@ struct Transformer::OnCard {
     GpuLayers steps; std::vector<char> whole; const TransformerState* at = nullptr; std::weak_ptr<char> alive; int64_t held = 0, top = 0;  // whose tokens it has, how many, and the end of the last ones that were written
     // The small model that guesses: behind the memories its layers look at, those of which `lent` lie there for it alone.
     std::unique_ptr<GpuLayers> guess; std::vector<int> looked; std::vector<char> lent; int64_t lent_held = 0, lent_top = 0; QMat guess_head;
+    Gpu::Block ground{}; bool lends = false;  // where the rooms of the layers lie, and whether they hold experts until the conversation needs them
     OnCard(Gpu& g, const GpuLayers::Shape& s) : steps(g, s) {}
 };
 void Transformer::Drop::operator()(OnCard* p) const { delete p; }
@@ -61,11 +63,12 @@ void Transformer::settle_on_card() {
     try {
         std::unique_ptr<OnCard, Drop> on(new OnCard(*card, card_shape())); auto& g = *card; const auto put = [&](const QMat& m) { return GpuLayers::Matrix{!m.data ? -1 : m.card >= 0 ? m.card : g.put(m), m.fmt, m.nr, m.nc, m.pad}; };
         bool experts = card_knows_experts(); for (int l = 0; l < layers_; l++) experts &= !L_[l].experts || (whole[l] && held(L_[l].moe.router));
+        struct Vector { int layer; uint32_t at; const float* from; int n; }; std::vector<Vector> vectors; uint64_t ground = 0;  // all rooms lie one behind the other
         for (int l = 0; l < layers_; l++) {
             const Layer& L = L_[l]; GpuLayers::Layer y; y.from = L.from; if (!whole[l]) { on->steps.layer.push_back(y); continue; }
             y.q = put(L.q); y.k = put(L.k); y.v = put(L.v); y.qkv = put(L.qkv); y.o = put(L.o); y.pass = put(L.og); y.gate = put(L.gate); y.up = put(L.up); y.down = put(L.down); y.own_gate = put(L.lgate); y.own = put(L.lproj);
             y.heads = L.heads; y.kv_heads = L.kv_heads; y.len = L.key; y.rope = L.local; y.ring = uint32_t(card_ring(L)); y.home = uint32_t(ring(L)); y.window = uint32_t(window(L)); y.scale = L.scale; y.rotate = L.rotate; y.aside = L.router && L.experts; y.feeds = L.up.data && (y.aside || !L.experts);
-            uint32_t at = 0; std::vector<std::pair<uint32_t, std::pair<const float*, int>>> vectors; const auto vec = [&](uint32_t& to, const float* v, int n) { if (v) vectors.push_back({to = at, {v, n}}), at += uint32_t(n); };
+            uint32_t at = 0; const auto vec = [&](uint32_t& to, const float* v, int n) { if (v) vectors.push_back({l, to = at, v, n}), at += uint32_t(n); };
             if (L.from == l) { const uint32_t each = uint32_t(uint64_t(y.ring) * L.kv_heads * L.key / 2); y.values = each; at = 2 * each; }
             const int H = L.heads * L.key, G = L.kv_heads * L.key; vec(y.before, L.an, dim_); vec(y.after, L.pan, dim_); vec(y.ffn_before, L.fn, dim_); vec(y.ffn_after, y.aside ? L.pdn : L.pfn, dim_); vec(y.own_after, L.lpn, dim_);
             vec(y.q_norm, L.qn, L.key); vec(y.k_norm, L.kn, L.key); vec(y.v_norm, norm_values_ ? ones_.data() : nullptr, L.key); vec(y.q_bias, L.qb, H); vec(y.k_bias, L.kb, G); vec(y.v_bias, L.vb, G); vec(y.bias, L.ob, dim_); vec(y.sinks, L.sinks, L.heads);
@@ -74,20 +77,26 @@ void Transformer::settle_on_card() {
                 const int E = rule_.experts; vec(y.factor, m.factor, E); vec(y.tilt, m.tilt, E); vec(y.gate_bias, m.gb, E * rule_.ff); vec(y.up_bias, m.ub, E * rule_.ff); vec(y.down_bias, m.db, E * dim_);
                 if (y.aside) vec(y.sum_after, L.pfn, dim_);
             }
-            y.room = g.room(size_t(std::max(at, 1u)) * 4, false); for (auto& [to, v] : vectors) g.write({y.room.arena, y.room.at + to}, v.first, size_t(v.second) * 4);
+            y.bytes = uint64_t(std::max(at, 1u)) * 4; y.room = {0, uint32_t(ground / 4)}; ground += y.bytes;
             on->steps.layer.push_back(y);
         }
         if (whole.back() && head_.card >= 0) { on->steps.end = {put(head_), g.room(size_t(dim_) * 4, false)}; g.write(on->steps.end.norm, out_norm_, size_t(dim_) * 4); }
-        on->whole = std::move(whole); guesser_on_card(*on);
-        if (experts) try { on->steps.take_experts(*ws, g.left() - std::min(g.left(), opt.card_besides), &pool); for (int p : on->steps.store->pools()) card_experts += p; with_experts_ = card_experts == rule_.experts * std::count_if(L_.begin(), L_.begin() + layers_, [](const Layer& L) { return L.experts; }) ? opt.max_batch : GpuLayers::kFew; }  // a long pass is better off here, layer by layer, if experts have to take turns there
-        catch (const GpuError&) {}  // else they are computed here
+        on->whole = std::move(whole); guesser_on_card(*on, ground); std::optional<Gpu::Block> at;
+        if (experts) try {
+            const uint64_t taken = opt.card_besides + ground; on->steps.take_experts(*ws, g.left() - std::min(g.left(), taken), &pool, ground); const auto& s = *on->steps.store; at = s.ground();
+            for (int p : s.pools()) card_experts += p; card_experts -= card_lent = s.lent(); with_experts_ = card_experts == rule_.experts * std::count_if(L_.begin(), L_.begin() + layers_, [](const Layer& L) { return L.experts; }) ? opt.max_batch : GpuLayers::kFew;  // a long pass is better off here, layer by layer, if experts have to take turns there
+        } catch (const GpuError&) {}  // else they are computed here
+        on->lends = at.has_value(); if (!at) at = g.room(ground, false); on->ground = *at;
+        const auto settle = [&](GpuLayers::Layer& y) { y.room = {at->arena, at->at + y.room.at}; }; for (int l = 0; l < layers_; l++) if (on->whole[l]) settle(on->steps.layer[l]);
+        if (on->guess) for (size_t i = 0; i < on->looked.size(); i++) if (!on->lent[i]) on->guess->layer[i].room = on->steps.layer[on->looked[i]].room;
+        for (auto& v : vectors) g.write({at->arena, on->steps.layer[v.layer].room.at + v.at}, v.from, size_t(v.n) * 4);
         on_card_ = std::move(on);
     } catch (const GpuError&) {}  // else only its matrices are there
 }
 
 // The small model that the makers publish beside theirs, if it looks through all words: reading it for every guess would cost more here than a pass there.
-void Transformer::guesser_on_card(OnCard& o) {
-    if (!draft_ || !draft_->order.empty()) return;
+void Transformer::guesser_on_card(OnCard& o, uint64_t ground) {
+    if (!draft_ || !draft_->order.empty() || card->left() < ground + draft_->bytes) return;
     const Drafter& d = *draft_; auto& g = *card; const auto put = [&](const QMat& m) { return GpuLayers::Matrix{g.put(m), m.fmt, m.nr, m.nc, m.pad}; };
     GpuLayers::Shape s; s.dim = d.dim; s.layers = layers_; s.experts = rule_.experts; for (int i = 0; i < (window_ > 0 ? 2 : 1); i++) s.dims[i] = rope_[i].dims; s.pairs = pairs_; s.gelu = true; s.eps = eps_; s.after_eps = post_eps_; s.pads = std::max(d.in.nc, d.dim);
     for (size_t j = 0; j < d.layers.size(); j++) { const Layer& L = L_[layers_ + j]; if (!card_knows(L.from)) return; const auto& y = d.layers[j]; s.pads = std::max({s.pads, y.o.nc, y.down.nc}); s.q = std::max(s.q, y.q.nr); s.inner = std::max(s.inner, y.up.nr); s.seen = std::max<uint64_t>(s.seen, uint64_t(y.heads) * align_up(window(L) + 1, 16)); }
@@ -120,8 +129,8 @@ bool Transformer::guess_on_card(TransformerState& s, const float* in, float* nor
 }
 
 static GpuLayers::Memory memory_of(TransformerState& s) { return [&s](int l, bool values) { return (values ? s.v : s.k)[l].p; }; }
-void Transformer::card_meets(TransformerState& s) {
-    auto& o = *on_card_; card_sound(); if (o.alive.expired() || o.at != &s) o.held = o.lent_held = 0;
+void Transformer::card_meets(TransformerState& s, int n) {
+    auto& o = *on_card_; card_sound(); if (o.lends) o.steps.reach(o.ground, s.len() + n); if (o.alive.expired() || o.at != &s) o.held = o.lent_held = 0;
     o.at = &s; o.alive = s.alive; int64_t from = std::exchange(o.held, 0); if (o.top - s.len() > GpuLayers::kTokens) from = 0;  // the last ones lie where tokens were that are looked at again
     if (!from) o.top = s.len();
     o.lent_held = std::min(o.lent_held, s.len());

@@ -84,8 +84,8 @@ void GpuLayers::finish(const Layer& L, int l) {
     stage([=, this, &L] { add(L, kNone, L.own_after, L.scale); });
 }
 
-void GpuLayers::take_experts(WeightStore& ws, uint64_t bytes, ThreadPool* pool) {
-    auto s = std::make_unique<CardExperts>(g_, ws, int(layer.size()), bytes, pool); auto p = std::make_unique<ExpertProducts>(g_); pack_ = &ws.dir;
+void GpuLayers::take_experts(WeightStore& ws, uint64_t bytes, ThreadPool* pool, uint64_t ground) {
+    auto s = std::make_unique<CardExperts>(g_, ws, int(layer.size()), bytes, pool, ground); auto p = std::make_unique<ExpertProducts>(g_); pack_ = &ws.dir;
     for (int l = 0; l < int(layer.size()); l++) if (layer[l].experts) { std::vector<ExpertProducts::Shelf> at; for (auto& x : s->shelves(l)) at.push_back({x.at, x.first, x.end}); p->lie(l, std::move(at), pack_->expert_size(l)); }
     products_ = std::move(p); store = std::move(s);
 }
@@ -111,6 +111,15 @@ void GpuLayers::moe(const Layer& L, int l) {
 void GpuLayers::spans(const Layer& L, int64_t from, int64_t to, const std::function<void(size_t, size_t, size_t)>& f) const {  // f: where a piece lies here, where in RAM, its bytes
     const int64_t R = L.ring, M = L.home; const size_t one = size_t(L.len) * 2; from = std::max(from, to - std::min(R, M));
     for (int g = 0; g < L.kv_heads; g++) for (int64_t a = from; a < to;) { const int64_t at = a % R, there = a % M, c = std::min({to - a, R - at, M - there}); f((size_t(g) * R + at) * one, (size_t(g) * M + there) * one, size_t(c) * one); a += c; }
+}
+void GpuLayers::reach(Gpu::Block ground, int64_t tokens) {
+    std::vector<std::pair<uint64_t, uint64_t>> used;
+    for (int l = 0; l < int(layer.size()); l++) if (const Layer& L = layer[l]; L.room.arena >= 0) {
+        const uint64_t at = uint64_t(L.room.at - ground.at) * 4, one = size_t(L.len) * 2; uint64_t end = 0;
+        if (L.from == l) for (const uint32_t part : {L.keys, L.values}) for (int g = 0; g < L.kv_heads; g++) { const uint64_t from = at + uint64_t(part) * 4 + g * L.ring * one; used.push_back({from, from + std::min<uint64_t>(tokens, L.ring) * one}); end = from + L.ring * one; }
+        used.push_back({std::max(at, end), at + L.bytes});
+    }
+    store->need(used);
 }
 void GpuLayers::bring(int l, int64_t from, int64_t to, const Memory& m) {
     const Layer& L = layer[l]; if (L.from != l) return;
