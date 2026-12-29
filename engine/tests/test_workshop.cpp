@@ -64,7 +64,7 @@ int main(int argc, char** argv) {
     good = true; for (const char* h : {"192.168.1.1", "localhost", "a b.test", "http://x.test", "x.test:0", "x.test:99999", "-x.test", "x..test"}) { Json l = Json::array(); l.a.push_back(h); good = good && refused(w, Json::object({{"hosts", l}})); } check("hosts that are no names are refused", good);
     {
         const std::string f = at + "/theirs"; fs::remove_all(f); fs::create_directories(f + "/in"); std::ofstream(f + "/in/x") << "1"; std::ofstream(f + "/y") << "2"; std::ofstream(at + "/secret") << "s"; std::error_code e; fs::create_symlink(at + "/secret", f + "/link", e); fs::create_directory_symlink(at, f + "/up", e);
-        const auto is = [&](const std::string& p) { std::ifstream i(f + p); return std::string(std::istreambuf_iterator<char>(i), {}); };
+        const auto is = [&](const std::string& p) { std::ifstream i(fs_path(f + p)); return std::string(std::istreambuf_iterator<char>(i), {}); };
         w.change(Json::object({{"at", f}, {"folder", "read"}})); o = w.run({{}, "cd /folder; find . -type f | sort | tr '\\n' ' '; echo 3 > y; echo 4 > z"}, {}, no); check("a folder of the PC, to be read, without what links lead to", o.out == "./in/x ./y " && is("/y") == "2" && is("/z").empty() && o.made.empty(), shown(o));
         w.change(Json::object({{"folder", "write"}})); o = w.run({{}, "cd /folder; printf 3 > y; mkdir n; printf 4 > n/z; rm in/x; mkdir up; echo bad > up/secret; rm -f link; echo bad > link"}, {}, no);
         check("and to be written to: nothing outside, nothing deleted", is("/y") == "3" && is("/n/z") == "4" && is("/in/x") == "1" && is("/../secret") == "s" && o.made.empty() && o.gone.empty(), shown(o));
