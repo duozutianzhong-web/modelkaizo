@@ -362,3 +362,22 @@ Measured with the pack of 2 bits, `--ram 5`, 4 cores with AVX-512, a server with
 
   PCIe 4, today / 0.3 / 0.4: story 60.4 / 61.6 / 60.9, talk 76.1 / 76.3 / 75.4, code 65.8 / 69.8 / 70.2. With other costs (0.2 to 0.8 ms a guess, 0.05 to 0.5 a token) 0.3 changes stories and talk by -1 to +2%, code by +2 to +13%: only for code does today's choice go too far, as the line through the timed passes makes a further token look cheaper than the experts it brings. Not built: the gain is in one kind of three.
 - An expert that lies in RAM and is rarely needed is not worth computing on the processor instead of sending it. AVX2, 4 threads: 0.07 ms each (1.32 MB, one input, 19 GB/s) [M] against 0.11 ms over PCIe [C]; but it is missing again the next time. Replay of the two texts, those less useful than what they would push off the card (or than 0.7 to 4 times that) computed, 0.05 ms for each layer with one [R, C]: 2,670 places 37.7 -> 37.8-38.6 ms a pass, 4,400 places 26.0 -> 26.6-27.3, 1,622 places 56.0 -> 52.8-54.0. The kernel with the card's bits would be slower than the one measured.
+
+## 11. How many bits the experts of the main model need (29 December)
+
+One pass over 8,192 tokens the publisher has not tuned with (32 documents of 256: Japanese, code, English, talk), layer by layer, the experts of the publisher's files fetched for their turn, all fixed weights always those of the 8-bit file, the n-gram table in 4 bits for all. Against the 8-bit experts at 7,648 places [M]; tok/s calculated for an RTX 5060 Laptop, `--ram 5`, SSD of 2.6 GB/s, text / code, without and with `--spare on` and 19 GB free [C]:
+
+| experts, bits as stored | MB each | KL | same best word | loss | next word right | tok/s | with `--spare on` |
+|---|---|---|---|---|---|---|---|
+| 8.5, on AVX2 instead of AVX-512: the floor | 3.34 | .018 +- .002 | 94.5% | +.004 +- .002 | 4,800 | 19 / 10 | 31 / 20 |
+| 6.6 | 2.58 | .020 +- .003 | 94.1% | -.001 +- .003 | 4,828 | 30 / 16 | 44 / 31 |
+| 6.0 | 2.36 | .023 +- .003 | 94.1% | -.005 +- .003 | 4,818 | 35 / 19 | 49 / 35 |
+| 5.3 | 2.09 | .029 +- .003 | 92.9% | +.006 +- .004 | 4,804 | 43 / 24 | 55 / 42 |
+| 4.3 | 1.70 | .042 +- .005 | 91.4% | +.006 +- .005 | 4,782 | 57 / 36 | 66 / 56 |
+| 4.0 | 1.56 | .054 +- .005 | 90.4% | +.014 +- .006 | 4,812 | 63 / 43 | 71 / 62 |
+| 3.2, those of the small version | 1.25 | .094 +- .010 | 87.6% | +.027 +- .008 | 4,772 | 77 / 65 | 81 / 80 |
+| 2.4 | .94 | .182 +- .018 | 83.6% | +.065 +- .008 | 4,721 | 93 / 98 | 95 / 103 |
+
+- The 8-bit experts themselves had 4,825 right. The small version is measurably worse than they are; an earlier test with 3,556 against 3,559 was too coarse to see it.
+- **Many bits for experts that are used often, few for the others: does not work.** Within one text 30% of the experts take 83% of the uses, but which ones depends on the subject: those chosen on other texts take 41%. 6.6 bits for these and 3.2 for the rest: KL .062, loss +.014 +- .005 at 4.3 bits on average, worse than 4.3 bits for all [M].
+- **Our own layout with feedback:** error of the output on new words, 64 experts of layer 20 [M]: R4 (4.1 bits) .0124, the publisher's 4.3 bits .0116, 5.3 bits .0059; R3-R3-R4 (3.4) .0285, the publisher's 4.0 .0278. So 6 to 14% fewer bytes for the same error, for 9 seconds of a core an expert: not built.
