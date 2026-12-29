@@ -43,11 +43,13 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
         go = {'agent': True, 'temperature': 0}; a = send(s, text='xを出して。', new=True, **go); m = s.get('/api/chats/' + a.id)['messages'][-1]
         check(s.get('/api/chats')[0].get('agent') == 'ask' and a.done['agent'] == 'ask' and a.done['more'] and [x['text'] for x in m['agent']['plan']] == ['一つ目', '二つ目'] and not runs(a, 'run'), 'its plan is shown first', a.events)
         s.ask('POST', '/api/agent', {'chat': a.id, 'do': 'steer', 'text': 'yも出して'}); s.end(); s.start(); on = lambda: Answer(list(s.listen('/api/send', {'chat': a.id, 'more': True, 'options': go}))); b = on(); m = s.get('/api/chats/' + a.id)['messages'][-1]
+        check([len(x.get('log', [])) >= 0 and 'sources' in x for x in runs(b, 'plan')][:2] == [True, False] and 'agent' not in s.get('/api/status'), 'the first plan tells what was done before', runs(b, 'plan')[:2])
         check(b.done['agent'] == 'done' and m['agent']['state'] == 'done' and not m.get('more') and len(runs(b)) == 5, 'after a new start it goes on, and what goes round in circles comes to an end', (b.done, m)); check([x['text'] for x in runs(b, 'steered')] == [] and '最後の実行は' in m['text'], 'the report is held against the record', m['text'])
         c = send(s, a.id, 'ありがとう', max_tokens=5); check(c.done['type'] == 'done', 'and the conversation goes on', c.done); quiet(s); check(not odd(tree(os.path.join(d, 'e')), CHATS), 'nothing else is left', tree(os.path.join(d, 'e')))
         a = send(s, text='もう一つ。', new=True, **go); l = []
         for x in s.listen('/api/send', {'chat': a.id, 'more': True, 'options': go}):
             l.append(x)
+            if x['type'] == 'run': at = s.get('/api/status').get('agent'); check(at is None or at['chat'] == a.id and at['steps'] == 2, 'the status tells its step', at)
             if x['type'] == 'run' and len([y for y in l if y['type'] == 'run']) == 1: s.ask('POST', '/api/agent', {'chat': a.id, 'do': 'steer', 'text': '赤で'}); s.ask('POST', '/api/agent', {'chat': a.id, 'do': 'pause'})
         check(l[-1].get('agent') == 'paused' and [x['text'] for x in l if x['type'] == 'steered'] == ['赤で'], 'it is told something, and pauses', l[-3:]); b = Answer(list(s.listen('/api/send', {'chat': a.id, 'more': True, 'options': go}))); check(b.done.get('agent') == 'done', 'and goes on', b.done)
 sys.exit(check.bad != 0)

@@ -83,5 +83,30 @@ int main() {
         next = {}; next.code = 0; next.gone = {"a.o"}; run("./sort"); check("but it is there for the next run", got.files.size() == 4); run("ls"); check("until it is deleted", got.files.size() == 3 && !t.over());
         next = {}; next.code = 1; next.out = "case 1 ok\n"; s = run("sh test.sh"); check("a last run that fails", t.over() && s.find("NOT tried") != s.npos && s.find("last run") != s.npos); check("and a claim after it", t.closing("すべてテストしました。", true).find("終わりまで動いていません") != s.npos);
     }
+    {
+        const auto wrote = [](const char* path, const char* text) { Json m = Json::array(); m.a.push_back(path); return Json::object({{"tool", "write_file"}, {"path", path}, {"text", text}, {"code", 0}, {"made", m}}); }; const auto ran = [](const char* c, int code = 0) { return Json::object({{"tool", "run_command"}, {"text", c}, {"code", code}}); };
+        const Json temp = wrote("temp.py", "def f(): pass"), main = wrote("main.py", "from temp import f"), test = wrote("test_temp.py", "import subprocess"), note = wrote("a.md", "x"); using L = std::vector<std::string>;
+        check("written, not run", CodeTools::untried({temp, main, test, note}) == L{"temp.py", "main.py", "test_temp.py"}); check("what it brings along ran, too", CodeTools::untried({temp, main, test, ran("python3 main.py 3")}) == L{"test_temp.py"});
+        check("tests run all", CodeTools::untried({temp, main, test, ran("python3 -m pytest -q", 1)}).empty()); check("not found is not run", CodeTools::untried({temp, ran("pyhton temp.py", 127)}).size() == 1); check("changed since", CodeTools::untried({temp, ran("python3 temp.py"), temp}).size() == 1);
+        Workshop::State s; const std::string bare = CodeTools::use(true, s); check("what the PC has", bare.find("%p") == bare.npos && bare.find("QuickJS") != bare.npos && bare.find("settings of the virtual PC: numpy, matplotlib, C++, Node.js, git") != bare.npos);
+        for (const char* id : {"cpp", "node", "science", "git"}) s.parts.push_back({id, "", "", 0, true}); const std::string full = CodeTools::use(false, s); check("and with all additions", full.find("QuickJS") == full.npos && full.find("g++") != full.npos && full.find("Only if") == full.npos && full.find("by hand") == full.npos);
+    }
+    {
+        work = {{"a.csv", "日付,店\n4/1,東\n4/2,西\n4/3,南\n"}, {"b.txt", "secret"}, {"c.json", "{}"}}; CodeTools t(host); Json done; check("tables show how they begin", t.there() == "In /work there are now: a.csv (35 bytes), b.txt (6 bytes), c.json (2 bytes).\na.csv begins:\n日付,店\n4/1,東\n4/2,西\nc.json begins:\n{}");
+        next = {}; next.code = 1; next.err = "ModuleNotFoundError: No module named 'svg'\n"; check("a module that is not there", t.call(call("run_code", {{"language", "python"}, {"input", "-"}, {"code", "import svg"}}), done).find("There is no svg in this PC") != std::string::npos);
+    }
+    {
+        CodeTools::Host h = host; h.allowed = [](const Json&) { return std::optional<bool>(); }; CodeTools t(h); Json done; got = {}; check("nobody answers", t.call(call("run_command", {{"command", "ls"}}), done).find("nobody answered") != std::string::npos && got.command.empty() && t.over());
+        h = host; h.built = true; work.clear(); next = {}; next.code = 0; next.made = {{"sort", "\x7f" "ELF.."}}; CodeTools u(h); u.call(call("run_command", {{"command", "make"}}), done); check("a program that was asked for as such is kept", work.size() == 1);
+    }
+    {
+        const auto files = [](const std::string& in, int n) { std::vector<Workshop::File> r; for (int i = 0; i < n; i++) r.push_back({in + "f" + std::to_string(i) + ".txt", "x"}); return r; }; Json done; work.clear();
+        CodeTools t(host); next = {}; next.code = 0; next.made = files("out/", 1000); std::string s = t.call(call("run_command", {{"command", "a"}}), done); check("a thousand files are not kept", work.empty() && s.size() < 600 && s.find("1000 files") != s.npos && done.dump().size() < 1000);
+        next.made = files("env/lib/", 700); next.made.push_back({"env/pyvenv.cfg", "x"}); for (const char* p : {"node_modules/a/b.js", ".git/HEAD", "x/.pytest_cache/c", "a-1.0.dist-info/METADATA", "dist/index.html", "main.py"}) next.made.push_back({p, "x"});
+        s = t.call(call("run_command", {{"command", "a"}}), done); check("nor what tools make for themselves", work.size() == 2 && work[0].path == "dist/index.html" && work[1].path == "main.py" && s.size() < 600);
+        next.made = files("p/", 150); s = t.call(call("run_command", {{"command", "a"}}), done); check("twenty names at most", work.size() == 152 && s.find("and 130 more") != s.npos && t.there().find("and 132 more") != std::string::npos);
+        CodeTools::Host h = host; h.many = true; CodeTools u(h); work.clear(); next.made = files("", 500); u.call(call("run_command", {{"command", "a"}}), done); check("but if he asked for them", work.size() == 500 && done.find("made")->a.size() == 200);
+        next = {}; next.code = 1; next.err = "error: externally-managed-environment"; check("nothing can be installed", u.call(call("run_command", {{"command", "pip install a"}}), done).find("Nothing can be installed") != std::string::npos); work.clear();
+    }
     std::printf(bad ? "%d wrong\n" : "all passed\n", bad); return bad != 0;
 }

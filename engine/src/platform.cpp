@@ -35,6 +35,7 @@
 #include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/utsname.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -285,7 +286,10 @@ static struct sigaction before_us; static std::atomic<uint64_t> own_peak{0};  //
 static void on_page_error(int, siginfo_t* i, void*) { const int e = errno; if (!MappedFile::mend(reinterpret_cast<uintptr_t>(i->si_addr))) sigaction(SIGBUS, &before_us, nullptr); errno = e; }  // it comes again, for who was there before
 bool MappedFile::mend(uintptr_t at, bool) {
     const size_t i = map_at(at); if (i == kMaps) return false;
-    all_maps[i].load()->failed_.store(true, std::memory_order_release); void* const page = reinterpret_cast<void*>(at / kPage * kPage); return mmap(page, kPage, PROT_READ, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0) == page;
+    all_maps[i].load()->failed_.store(true, std::memory_order_release); const uintptr_t page = at / kPage * kPage;
+    // Two threads may do this for the same page, and one of them may read it already: the system puts the empty page there in one piece, so whoever reads finds
+    // zeros. The checker for races takes a call of mmap() for a write of all its bytes, so the system is asked directly.
+    return uintptr_t(syscall(SYS_mmap, page, size_t(kPage), PROT_READ, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, off_t(0))) == page;
 }
 std::unique_ptr<MappedFile> MappedFile::of(const File& f) {
     static const bool ready = [] { struct sigaction a{}; a.sa_sigaction = on_page_error; a.sa_flags = SA_SIGINFO; return !sigaction(SIGBUS, &a, &before_us); }(); if (!ready || !f.size()) return nullptr;

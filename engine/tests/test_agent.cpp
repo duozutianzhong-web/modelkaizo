@@ -23,13 +23,20 @@ int main() {
     std::string many; for (int i = 0; i < 40; i++) many += "step " + std::to_string(i) + "\n"; AgentWork x("a"); x.lay(many); check("twelve at most", x.plan.size() == 12);
 
     check("the same again", x.same("ls", "a (0.1 s)") == 1 && x.same("ls", "b") == 1 && x.same("ls", "a (0.3 s)") == 2); x.step_done(""); check("a new step", x.same("ls", "a (0.1 s)") == 1);
-    check("what a check says", x.lacks("OK").empty() && x.lacks("OK. All of it is there.").empty() && x.lacks("- なし").empty() && x.lacks("気になる点:\n- 合計の行がない -> 足す\n- 日付が違う → 直す\n- よくできている").size() == 2);
+    check("what a check says", x.lacks("OK").empty() && x.lacks("OK. All of it is there.").empty() && x.lacks("- なし").empty() && x.lacks("気になる点:\n- 合計の行がない -> 足す\n- 日付が違う → 直す\n- よくできている").size() == 2 && x.lacks("[x] 摂氏から華氏 -> temp.py\n- [x] テスト: test.py\n[ ] 華氏から摂氏: 関数がない\n- [ ] 表: ない").size() == 2 && x.lacks("[ ] 華氏から摂氏: 関数がない")[0] == "華氏から摂氏: 関数がない");
     for (int i = 0; i < 6; i++) x.now.a.push_back(Json::object({{"result", std::string(3000, 'x')}})); check("older results are cut", AgentWork::shorter(x.now, 0).size() < 600 && AgentWork::shorter(x.now, 5).size() == 3000);
 
+    check("asks for the web", AgentWork::of_web("RISC-Vとは何かをネットで調べて") && AgentWork::of_web("look it up on the web") && !AgentWork::of_web("ネットワーク図を作って") && !AgentWork::of_web("make a web page"));
     check("nothing was run", has(w.closing("テストしました。すべて通りました。", {}), "実行されていません")); w.ran = true; check("it was run", w.closing("テストしました。すべて通りました。", {}).empty()); w.good = false; check("but not well", has(w.closing("実行して確認しました。", {}), "最後の実行"));
     check("no search", has(w.closing("ネットで調べた結果です。", {}), "ネットは調べていません") && w.closing("ネットは調べていません。", {}).empty()); w.searches.a.push_back("x"); check("a search", w.closing("ネットで調べた結果です。", {}).empty());
     check("files", has(w.closing("`a.py` と `b.csv` を作りました。", {"src/a.py"}), "b.csv") && !has(w.closing("`a.py` と `b.csv` を作りました。", {"src/a.py"}), "a.py") && w.closing("`list.sort()` を使う。", {}).empty());
 
+    { AgentWork u("a を作って"); Json m = Json::array(); m.a.push_back("a.py"); u.log.a.push_back(Json::object({{"step", 1}, {"run", Json::object({{"tool", "write_file"}, {"path", "a.py"}, {"text", "x = 1"}, {"code", 0}, {"made", m}})}})); u.urged = true; check("never run", u.untried().size() == 1 && has(u.closing("作りました。", {"a.py"}), "一度も実行していません: a.py") && AgentWork::from(u.kept()).urged); }
+    {
+        AgentWork u("温度を両方向に変換して"); const auto did = [&](const char* tool, const char* path, const char* text, int code = 0) { Json m = Json::array(); if (*path) m.a.push_back(path); u.log.a.push_back(Json::object({{"step", 1}, {"run", Json::object({{"tool", tool}, {"path", path}, {"text", text}, {"code", code}, {"made", m}})}})); };
+        { AgentWork t("テストを作って"); u = t; did("write_file", "test_a.py", "x"); did("run_command", "", "python3 test_a.py", 1); did("run_command", "", "python3 main.py 25"); u.ran = u.good = true; const char* all = "テストも成功しました。"; check("a test that failed", has(u.closing(all, {"test_a.py"}), "最後に実行したときエラーか時間切れで終わっています: test_a.py")); did("run_command", "", "cd /work && python3 -m unittest test_a.py"); check("until it runs well", u.closing(all, {"test_a.py"}).empty()); check("no fault", u.lacks("[ ] (なし)").empty()); }
+        AgentWork v("a"); v.lay("[done] ab\n[open now] cd\n[later] ef"); check("marks of the plan", v.plan.size() == 3 && v.plan[1].text == "cd" && v.plan[2].text == "ef");
+    }
     w.wishes.push_back("赤字は赤で"); w.rounds = 7; w.guard = "read"; w.wait = "paused"; w.phase = AgentWork::WORK; w.same("k", "o"); AgentWork y = AgentWork::from(w.kept()); check("kept", y.kept() == w.kept() && y.open() == w.open() && y.rounds == 7 && y.wishes == w.wishes && has(y.to_work(""), "赤字は赤で") && y.same("k", "o") == 2);
     for (const char* s : {"", "{}", "{\"goal\":\"a\",\"phase\":\"x\"}"}) { bool no = false; try { AgentWork::from(s); } catch (const std::exception&) { no = true; } check("no work", no); }
 

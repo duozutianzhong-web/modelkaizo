@@ -3,6 +3,7 @@
 #pragma once
 #include <atomic>
 #include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -15,6 +16,7 @@ namespace mk {
 class CodeTools {
 public:
     static const std::vector<Function> kFunctions; static const char* const kUse;
+    static std::string use(bool tools, const Workshop::State& s);  // one of these two, with what the PC has
     static const char* const kUseBlocks;  // for a model that knows no functions: it marks a code block that is to be run
     static constexpr int kRuns = 5, kCalls = 12, kSlips = 3;  // in one answer. kSlips: runs whose program never began, which do not count
     static bool mine(const std::string& function);
@@ -28,9 +30,9 @@ public:
         std::function<std::vector<Workshop::File>()> files;  // all that lies in /work
         std::function<void(const std::vector<Workshop::File>& made, const std::vector<std::string>& gone)> change;  // throws, for people
         std::function<std::vector<std::string>(const Workshop::Outcome&)> keep;  // what a run has left behind; returns the paths of what cannot be kept
-        std::function<bool(const Json& what)> allowed;       // {tool, text, files}: asks the person if that is the rule
+        std::function<std::optional<bool>(const Json& what)> allowed;  // {tool, text, files}: asks the person if that is the rule. Nothing: nobody answered
         std::function<void(const Json&)> tell;               // the page: {type: "run"}, {type: "ran"}, {type: "outcome"}
-        bool far = false, asks = false, bounded = true; int shown = 0;  // bounded: kRuns and kCalls hold; asks: the person is asked before a run; shown: how many of them the page has of this answer already
+        bool far = false, asks = false, bounded = true, built = false, many = false, net = false; int shown = 0;  // bounded: kRuns and kCalls hold; asks: the person is asked before a run; built: what a compiler makes is kept, too, as it was asked for; many: and hundreds of files from one run; net: the PC reaches the network; shown: how many of them the page has of this answer already
     };
     explicit CodeTools(Host host) : host_(std::move(host)), shown_(host_.shown) {}
     std::vector<Workshop::File> files() const { return host_.files(); }
@@ -48,12 +50,16 @@ public:
 
     // --- For themselves
     static std::string middle_cut(const std::string& s, size_t most);  // the first and the last half of `most` letters, whole letters, with what is missing between them
+    static std::string has(const Workshop::State& s);  // the languages that are there and those that are not, for the model
+    static std::vector<std::string> untried(const std::vector<Json>& runs);  // programs that were written and then not run once, by the `done` of all calls
+    static std::vector<std::string> failing(const std::vector<Json>& runs);  // programs that ended with an error or for their time when they were last started by name
     static bool claims_run(const std::string& answer);
     static std::string told(const Workshop::Outcome& r);  // for the model
 
 private:
+    std::string work(const ChatFormat::Call& c, Json& done);
     bool shown_above(const Json& done) const;
-    Host host_; std::string said_; bool wrote_ = false; int runs_ = 0, calls_ = 0, shown_; bool refused_ = false, last_ = false, ran_ = false, last_good_ = true; int last_code_ = 0; std::string good_; int slips_ = 0; std::vector<Workshop::File> built_;  // good_: the code of all runs that ended well, with the files that lay beside it
+    Host host_; std::string said_; bool wrote_ = false; int runs_ = 0, calls_ = 0, shown_; bool refused_ = false, last_ = false, ran_ = false, last_good_ = true; int last_code_ = 0; std::string good_; int slips_ = 0; std::vector<Json> done_; std::vector<Workshop::File> built_;  // good_: the code of all runs that ended well, with the files that lay beside it
 };
 
 }  // namespace mk
