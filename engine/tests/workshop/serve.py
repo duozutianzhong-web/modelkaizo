@@ -84,6 +84,8 @@ def runs(pack, d):
         e = [s.post('/api/agent', {'chat': id, **q})[0] for q in ({}, {'do': 'x'}, {'do': 'steer'}, {'do': 'steer', 'text': ''}, {'do': 'steer', 'text': 'x'}, {'do': 'pause'})]; check(e == [400] * 5 + [200], 'orders to the agent that are none, or where there is none; a pause does no harm', e)
         check(s.post('/api/run/allow', {'chat': id, 'id': '', 'yes': False}) == (200, {}), 'to be asked again')
 
+        before = s.files(id); s.say(text='y'); code = s.post('/api/place', {})[0]; check(code == 200 and s.files(id) == before != {}, 'they stay when what can be made again is deleted', [before, s.files(id)])
+
         # On the disk, after a new start, in the plain copy, and when the conversation goes
         quiet(s); folder = next(a for a, _, f in os.walk(s.at + '/chats') if a.endswith(id) and 'work' in f); check(os.path.exists(os.path.join(folder, 'work')) and not odd(tree(s.at + '/chats'), CHATS) and '結果'.encode() not in open(os.path.join(folder, 'work'), 'rb').read(), 'sealed, in one file with a name that is known', tree(s.at + '/chats'))
         before = s.files(id); s.end(); open(os.path.join(folder, 'work.tmp'), 'w').write('x'); s.start(); check(s.files(id) == before != {} and not os.path.exists(os.path.join(folder, 'work.tmp')), 'there after a new start, without remains', before)

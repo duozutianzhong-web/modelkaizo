@@ -282,7 +282,7 @@ void clear_again(const std::string& folder, Bin& bin, const std::string& owner, 
     const auto person = [&](const fs::path& p) {
         for (auto& e : list(p)) if (!e.folder || e.path == fs_path(open)) continue; else if (e.name.starts_with(kStart)) bin.take(e.path); else if (e.name == ".files") files(e.path); else if (is_id(e.name) && there(e.path / "chat.json")) {
             files(e.path / "files"); std::error_code ec; const uint64_t log = fs::file_size(e.path / "tokens", ec); if (ec || log / 4 > uint64_t(most)) continue;
-            for (auto& x : list(e.path)) if (!x.folder && of_chat(x.name) && x.name != "chat.json" && x.name != "tokens" && !x.name.ends_with(".tmp")) drop(x.path);
+            for (auto& x : list(e.path)) if (!x.folder && (x.name.starts_with("state") || x.name.starts_with("memory.")) && of_chat(x.name) && !x.name.ends_with(".tmp")) drop(x.path);  // as taken() counts them; nothing else can be made again
         }
     };
     if (owner.empty()) { person(fs_path(folder)); for (auto& e : list(fs_path(folder))) if (e.folder && is_owner(e.name)) person(e.path); } else person(fs_path(folder) / owner);
