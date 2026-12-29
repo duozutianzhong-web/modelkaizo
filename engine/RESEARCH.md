@@ -135,6 +135,7 @@ Do not repeat these unless the last column has come true.
 | Compute words twice, with fewer bits first | saves 6.4 ms per pass and costs 7 [C] | nothing known |
 | Use the small state of the linear layers | saves no bytes: 804 MB are matrices, not state | - |
 | First layer from a table | 22 of 2,092 MB [C] | - |
+| Bits by the router's weight of this use: an expert lies in a base (4.3 bits) and a refinement, read only where the weight counts | Quality holds, speed does not. The 8 weights are flat: .226 .160 .131 .114 .102 .094 .089 .084, so the small ones that make 20% of the squares are only 38% of the uses, and every use still needs the base. Calculated at its best +14 / +18% over the file with 6.0 bits (gate: +25%), section 11 | Weights that fall off steeply (two of eight carrying nearly all), or a base of 2 to 3 bits as good as one of 4.3 |
 
 What simple packing consists of, all lossless, MB per pass: bf16 in 12 bits (sign, 4 bits of exponent below the largest of 16 rows, 7 bits, and a list of the 0.01-0.04% that do not fit) 27.4; scales and minima of the 5-bit blocks in 6 bits 13.8; a last group of 4 instead of 16 rows in the mixing matrices 8.4; scales of the 8-bit blocks in 13 or 14 bits 7.4. Only the first was timed.
 
@@ -390,3 +391,19 @@ One pass over 8,192 tokens the publisher has not tuned with (32 documents of 256
 - Real speed without a card, 4 cores, `--ram 5`, an SSD that gave 4.2 GB/s, no guesses, text / code [M]: 8 bits 6.8 / 5.2 tok/s (a sixth of its experts lay in RAM, for want of disk), 6.0 bits 7.1-7.4 / 6.5-7.3. Of 135 ms a token, 49 wait for the SSD; what the fixed weights cost stays the same.
 - **The cache of the system is for experts that are asked for again and again.** With `--spare on` all of them went through it at first; that was slower than without: 5.9-6.2 / 4.8-5.3 tok/s against 6.9-7.3 / 6.6-7.1. Reads through it come more slowly, and the rare ones drove out the others. Now only an expert whose uses within the last 128 tokens or so add up to more than 1.5 goes through it; the rest is read past it. 6.0 bits, about 8 GB free, text / code [M, single runs that scatter by 5 to 10%]: 400 tokens from an empty cache 8.6 / 5.84 against 6.9 / 5.79; the first 120 from an empty one 7.0 / 5.9 against 7.7 / 6.1; 120 with a full one 9.9 / 7.0 against 6.9 / 6.7. Limits of 0.6 and 2.5 were no better.
 - **6.0 against 8 bits, written answers** [M]: 20 short problems with one right number, temperature 0: 19 against 18 right. The six orders, seed 1, one reader who did not know which was which (`tests/six/blind/qwen4-6-8.md`; A is the one with 8 bits in 1, 2, 4 and 6, with 6 bits in 3 and 5): 8 bits better in three (1; 2 and 5 by a little), 6 bits in one (3, where the other had a fact the wrong way round), two equal. That leans towards 8 bits, but one text each with one seed cannot tell it from chance; the 7,648 places above show no loss. The 8-bit side wrote with the 4-bit n-gram table for want of disk, the other with its own.
+- **Bits by the router's weight of this use: quality holds, too slow.** The uses with the smallest weights, whose squares make at most s of the sum of the 8, get few bits, the others all. Fixed weights and n-gram table (Q5_1) from the file with 6.0 bits for all, 30 of the 32 documents, 7,170 places, against the 8-bit experts, which have 4,556 next words right [M]. tok/s as in the table above, text / code [C], at the very best: base and refinement together as large as the whole, not one request more, which uses are small drawn by layer from the measured share. The publisher's own files with 4.3, 3.2 and 2.4 bits stand in for the base.
+
+| full + few bits, s | uses with few bits | KL | loss | next word right | card | card, `--spare on` | no card |
+|---|---|---|---|---|---|---|---|
+| 6.0 for all | 0 | .0237 +- .0027 | +.002 +- .003 | 4,530 | 35 / 18 | 48 / 35 | 8.9 / 6.5 |
+| 8.5 + 4.3, 5% | 8% | .0186 | +.003 | 4,548 | 20 / 10 | 32 / 21 | 6.1 / 4.3 |
+| 8.5 + 4.3, 10% | 21% | .0197 | +.005 | 4,543 | 22 / 11 | 35 / 22 | 6.7 / 4.7 |
+| 8.5 + 4.3, 20% | 38% | .0223 | +.003 | 4,530 | 25 / 13 | 39 / 25 | 7.5 / 5.3 |
+| 6.0 + 4.3, 5% | 8% | .0236 | +.003 | 4,533 | 35 / 19 | 49 / 35 | 9.1 / 6.6 |
+| 6.0 + 4.3, 10% | 21% | .0239 | +.000 | 4,553 | 37 / 20 | 50 / 37 | 9.5 / 6.9 |
+| 6.0 + 4.3, 20% | 38% | .0251 | +.004 | 4,533 | 39 / 21 | 53 / 39 | 9.9 / 7.3 |
+| 6.0 + 4.3, 40% | 62% | .0276 | -.001 | 4,544 | 43 / 24 | 56 / 43 | 10.7 / 7.9 |
+| 6.0 + 3.2, 20% | 38% | .0331 | +.002 | 4,540 | 43 / 24 | 56 / 43 | 10.7 / 7.9 |
+| 6.0 + 2.4, 20% | 38% | .0479 | +.004 | 4,531 | 46 / 26 | 58 / 45 | 11.3 / 8.4 |
+
+  The errors of the losses are +-.003 to .005. What reaches the speed of 5.3 bits for all (42 / 23 here) also has its KL (.029), and that is one plain file.
