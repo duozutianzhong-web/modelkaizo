@@ -17,14 +17,14 @@ constexpr uint64_t kSInterrupts = SSIP | STIP | SEIP;
 inline int64_t bits(uint32_t i, int hi, int lo) { return int64_t(i >> lo & ((1u << (hi - lo + 1)) - 1)); }
 }  // namespace
 
-Cpu::Cpu(uint8_t* ram, uint64_t bytes, Bus& bus) : ram_(ram), size_(bytes), bus_(bus), pages_(new Page[4 * 3 * kPages]), jumps_(new Jump[kJumps]()), blocks_(kBlocks), made_(bytes >> 12), code_(bytes >> 12) { status_ = kXL; known_ = jumps_.get(); start_translating(); forget(); }
+Cpu::Cpu(uint8_t* ram, uint64_t bytes, Bus& bus) : ram_(ram), size_(bytes), bus_(bus), pages_(new Page[4 * 3 * kPages]), jumps_(new Jump[3 * kJumps]()), blocks_(kBlocks), made_(bytes >> 12), code_(bytes >> 12) { status_ = kXL; start_translating(); forget(); }
 
 void Cpu::forget() { flush(0, true); std::fill(blocks_.begin(), blocks_.end(), nullptr); std::fill(code_.begin(), code_.end(), 0); shelf_ = used_ = 0; code_at_ = code_begin_; goals_ = code_all_; views(); }
 void Cpu::views() {
     const int m = data_mode(); view_ = m == M || !(satp_ >> 60) ? 3 : m == U ? 0 : status_ & kSUM ? 2 : 1;
-    r_ = &pages_[view_ * 3 * kPages]; w_ = r_ + kPages; mark_ = uint64_t(mode + 1) << 60;
+    r_ = &pages_[view_ * 3 * kPages]; w_ = r_ + kPages; known_ = &jumps_[(mode == M ? 2 : mode) * kJumps];
 }
-void Cpu::forget_jumps() { age_++; std::memset(ran_, 0, sizeof ran_); }
+void Cpu::forget_jumps() { if (!++age_) { std::fill_n(jumps_.get(), 3 * kJumps, Jump{}); age_ = 1; } std::memset(ran_, 0, sizeof ran_); }
 void Cpu::flush(uint64_t va, bool all) {
     if (all || large_ || int64_t(va) < 0) { forget_jumps(); for (int i = 0; i < 4 * 3 * kPages; i++) pages_[i].tag = kNone; large_ = false; return; }  // one address stands for all of a large page
     if (ran_[va >> 18 & 1023] >> (va >> 12 & 63) & 1) forget_jumps();  // a program that fills its memory flushes page after page: those that were never run cost nothing
@@ -52,7 +52,7 @@ bool Cpu::walk(uint64_t va, int access, int mode, uint64_t& pa) {
         if (access == 0 ? !(r || (x && (status_ & kMXR))) : access == 1 ? !w : !x) return bad();
         const uint64_t page = e >> 10 & ((1ull << 44) - 1), low = (1ull << (9 * level)) - 1; if (page & low) return bad();
         if (!(e & 0x40) || (access == 1 && !(e & 0x80))) return bad();  // the guest notes itself what was used and written
-        large_ |= level && user; pa = (page | (va >> 12 & low)) << 12 | (va & 4095); return true;
+        large_ |= level && int64_t(va) >= 0; pa = (page | (va >> 12 & low)) << 12 | (va & 4095); return true;
     }
     return bad();
 }
@@ -231,7 +231,7 @@ void Cpu::run(int64_t n) {
     uint64_t* const x = x_; const Op* o; Block* b; uint64_t at, target = 0; int way = 0; bool near = false; uint64_t v = 0;
     left_ = n; retired += uint64_t(n); waits_ = false; interrupt(); at = pc; host_floats();  // instructions done: retired - left_
     uint64_t* site = nullptr; uint32_t site_age = 0;  // the jump of a translated block that led here
-    const auto look = [&](uint64_t a) -> Block* { Jump& j = jumps_[(a >> 1) % kJumps]; if (j.tag == (a ^ mark_) && j.age == age_) { j.code = j.b->code; return j.b; } Block* f = find(a); if (f && !f->pa2) { j = {a ^ mark_, age_, f, f->code}; ran_[a >> 18 & 1023] |= 1ull << (a >> 12 & 63); } return f; };
+    const auto look = [&](uint64_t a) -> Block* { Jump& j = known_[(a >> 1) % kJumps]; if (j.tag == a && j.age == age_) { j.code = j.b->code; return j.b; } Block* f = find(a); if (f && !f->pa2) { j = {a, age_, f, f->code}; ran_[a >> 18 & 1023] |= 1ull << (a >> 12 & 63); } return f; };
 #define VA (x[o->a] + uint64_t(int64_t(o->imm)))
 #define HERE (at + 2 * uint64_t(o->at))
 #ifdef MK_JUMPS

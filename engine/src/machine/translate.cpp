@@ -118,8 +118,8 @@ void Cpu::translate(Block* block) {
     const auto leave = [&](int way, uint8_t* site, int index) { later.push_back({way, site, nullptr, index}); };
     // To the address in rax, if it is known; else kJump.
     const auto look = [&] {
-        c.load(CX, reg(AX)); c.op(1, 0x33, CX, FIELD(mark_)); c.op(0, 0x8b, DX, reg(AX)); c.shift(4, 0, DX, 4); c.imm(4, 0, reg(DX), (kJumps - 1) * 32); static_assert(sizeof(Jump) == 32); c.op(1, 0x03, DX, FIELD(known_));
-        c.op(1, 0x3b, CX, mem(DX, offsetof(Jump, tag))); leave(kJump, c.jump(NE_), 0); c.op(0, 0x8b, CX, FIELD(age_)); c.op(0, 0x3b, CX, mem(DX, offsetof(Jump, age))); leave(kJump, c.jump(NE_), 0);
+        c.op(0, 0x8b, DX, reg(AX)); c.shift(4, 0, DX, 4); c.imm(4, 0, reg(DX), (kJumps - 1) * 32); static_assert(sizeof(Jump) == 32); c.op(1, 0x03, DX, FIELD(known_));
+        c.op(1, 0x3b, AX, mem(DX, offsetof(Jump, tag))); leave(kJump, c.jump(NE_), 0); c.op(0, 0x8b, CX, FIELD(age_)); c.op(0, 0x3b, CX, mem(DX, offsetof(Jump, age))); leave(kJump, c.jump(NE_), 0);
         c.load(CX, mem(DX, offsetof(Jump, code))); c.op(1, 0x85, CX, reg(CX)); leave(kJump, c.jump(E_), 0); c.imm(4, 1, reg(AX), -4096); c.store(FIELD(page_), AX); c.op(0, 0xff, 4, reg(CX));
     };
     // To a place at a fixed distance from the page of this block.
