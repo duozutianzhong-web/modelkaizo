@@ -41,7 +41,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
         a = send(s, text=ORDER, new=True, max_tokens=2000); check('NameError' in s.get('/api/chats/' + a.id)['messages'][-1]['steps'][0]['result'] and '最後の実行は' in a.text, 'an error is read, and a claim against it put right', a.text)
         # The agent, with a model that goes round in circles
         go = {'agent': True, 'temperature': 0}; a = send(s, text='xを出して。', new=True, **go); m = s.get('/api/chats/' + a.id)['messages'][-1]
-        check(a.done['agent'] == 'ask' and a.done['more'] and [x['text'] for x in m['agent']['plan']] == ['一つ目', '二つ目'] and not runs(a, 'run'), 'its plan is shown first', a.events)
+        check(s.get('/api/chats')[0].get('agent') == 'ask' and a.done['agent'] == 'ask' and a.done['more'] and [x['text'] for x in m['agent']['plan']] == ['一つ目', '二つ目'] and not runs(a, 'run'), 'its plan is shown first', a.events)
         s.ask('POST', '/api/agent', {'chat': a.id, 'do': 'steer', 'text': 'yも出して'}); s.end(); s.start(); on = lambda: Answer(list(s.listen('/api/send', {'chat': a.id, 'more': True, 'options': go}))); b = on(); m = s.get('/api/chats/' + a.id)['messages'][-1]
         check(b.done['agent'] == 'done' and m['agent']['state'] == 'done' and not m.get('more') and len(runs(b)) == 5, 'after a new start it goes on, and what goes round in circles comes to an end', (b.done, m)); check([x['text'] for x in runs(b, 'steered')] == [] and '最後の実行は' in m['text'], 'the report is held against the record', m['text'])
         c = send(s, a.id, 'ありがとう', max_tokens=5); check(c.done['type'] == 'done', 'and the conversation goes on', c.done); quiet(s); check(not odd(tree(os.path.join(d, 'e')), CHATS), 'nothing else is left', tree(os.path.join(d, 'e')))

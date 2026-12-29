@@ -102,7 +102,7 @@ public:
     bool within() const { return !heading_ && held_.empty(); }  // a part, not between two of them
     bool over() const { return over_; }              // the last token was the end of the reply
 private:
-    const ChatFormat& f_; Part part_; bool calls_, said_, heading_, last_ = true, over_ = false;
+    const ChatFormat& f_; Part part_; bool calls_, said_, heading_, last_ = true, over_ = false, at_line_ = true;
     std::string held_, open_, close_, after_, skip_; std::vector<std::string> starts_; std::vector<Bit> head_;
 };
 

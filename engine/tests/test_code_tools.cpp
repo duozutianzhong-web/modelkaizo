@@ -19,8 +19,10 @@ int main() {
     std::string many; for (int i = 0; i < 3000; i++) many += "あ"; const std::string half = CodeTools::middle_cut(many, 100); check("cut in the middle", valid_utf8(half) && half.starts_with(many.substr(0, 150)) && half.ends_with(many.substr(0, 150)) && half.find("2900 letters") != half.npos); check("short enough", CodeTools::middle_cut("abc", 3) == "abc");
 
     std::vector<Workshop::File> work; Workshop::Outcome next; Workshop::Job got; std::vector<Json> page; bool yes = true; int asked = 0;
+    const auto put = [&](const Workshop::File& f) { std::erase_if(work, [&](auto& x) { return x.path == f.path; }); work.push_back(f); };
     const CodeTools::Host host{[&](const Workshop::Job& j, const Workshop::Live& live) { got = j; live(false, "\xE3\x81"); live(false, "\x82"); live(true, next.err); return next; }, [&] { return work; },
-        [&](auto& made, auto& gone) { for (auto& f : made) { if (f.path.find("..") != f.path.npos) throw std::runtime_error("bad path"); std::erase_if(work, [&](auto& x) { return x.path == f.path; }); work.push_back(f); } for (auto& g : gone) std::erase_if(work, [&](auto& x) { return x.path == g; }); },
+        [&](auto& made, auto& gone) { for (auto& f : made) { if (f.path.find("..") != f.path.npos) throw std::runtime_error("bad path"); put(f); } for (auto& g : gone) std::erase_if(work, [&](auto& x) { return x.path == g; }); },
+        [&](const Workshop::Outcome& r) { std::vector<std::string> left; for (auto& f : r.made) if (f.path.find(':') != f.path.npos) left.push_back(f.path); else put(f); for (auto& g : r.gone) std::erase_if(work, [&](auto& x) { return x.path == g; }); return left; },
         [&](const Json&) { asked++; return yes; }, [&](const Json& j) { page.push_back(j); }, true};
     const auto call = [](const char* name, std::map<std::string, std::string> args) { ChatFormat::Call c; c.name = name; c.args = std::move(args); return c; };
     {
@@ -50,5 +52,10 @@ int main() {
     next = {}; next.code = 124; next.late = true; next.out = "\xFF\xE3"; check("too long, and bytes that are no letters", valid_utf8(CodeTools::told(next)) && CodeTools::told(next).find("did not end") != std::string::npos);
     for (const char* s : {"実行して確認しました。", "このコードは実行済みです。", "テストはすべて通りました。", "正しく動作することを確認しました。", "実行結果:", "I tested it with three inputs.", "All tests pass."}) check(std::string("claims: ") + s, CodeTools::claims_run(s));
     for (const char* s : {"実行してください。", "次のコマンドで実行します。", "このコードは実行していません。", "実行結果の例:", "I have not run this.", "Run it with python3 a.py.", "```\n実行しました\n```", "動作確認はしていません。"}) check(std::string("claims nothing: ") + s, !CodeTools::claims_run(s));
+    {
+        CodeTools t(host); Json done; work.clear(); next = {}; next.code = 0; next.made = {{"a.txt", "1"}, {"b:c", "2"}}; const std::string s = t.call(call("run_code", {{"language", "python"}, {"input", "-"}, {"code", "x"}}), done);
+        check("what can be kept is kept, and the rest is told", work.size() == 1 && work[0].path == "a.txt" && s.find("Not kept") != s.npos && s.find("b:c") != s.npos && done.find("made")->a.size() == 1);
+        next.made.clear(); next.code = 1; check("a program that wants arguments", t.call(call("run_code", {{"language", "python"}, {"input", "-"}, {"code", "import sys\nprint(sys.argv[1])"}}), done).find("run_command") != s.npos);
+    }
     std::printf(bad ? "%d wrong\n" : "all passed\n", bad); return bad != 0;
 }
