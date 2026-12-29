@@ -2,6 +2,7 @@
 # Tiny models that write what a script tells them: after one text always the same next one.
 import os, sys, tempfile, threading, time
 from tools import *
+import notes
 program = os.path.abspath(sys.argv[1]); check = Checks()
 if sys.platform == 'win32' or not os.path.exists(program): print('needs modelkaizo_bench, which there is only on Linux'); sys.exit(77)
 def calls(name, answer='できました。', **args):  # one call again and again, and `answer` once no more are possible
@@ -31,6 +32,10 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
         a = answers(False); check(len(runs(a, 'ask')) == 1 and not runs(a, 'run') and 'print(1 + 2' in runs(a, 'ask')[0]['text'], 'he does not allow it: nothing is run, and he is not asked again', a.events); check('実行されていません' in a.text, 'an answer that claims a run is put right', a.text)
         a = answers(True); check(len(runs(a, 'ask')) == 5 == len(runs(a)), 'he is asked before every run', a.events); a = answers(True, always=True); check(len(runs(a, 'ask')) == 1 and len(runs(a)) == 5, 'or once for the whole conversation', a.events)
         b = send(s, a.id, 'もう一度実行して。', max_tokens=2000); check(not runs(b, 'ask') and len(runs(b)) == 5, 'which holds for its next question', b.events)
+    apart = pack('apart', calls('run_code', language='python', input='-', code="import os; print('apart' if os.environ.get('APART') else 'free')")); vault = os.path.join(d, 'vault'); os.makedirs(os.path.join(vault, '.obsidian')); open(os.path.join(vault, '鯨.md'), 'w', encoding='utf-8').write('# 鯨\n鯨の好物はイカ。\n')
+    with Server(program, apart, os.path.join(d, 'n')) as s:
+        notes.own(s); s.ask('POST', '/api/notes', {'path': vault, 'folder': ''}); go = {'notes': True, 'max_tokens': 2000}; a = send(s, text='鯨の好物は？', new=True, **go); check(s.get('/api/chats/' + a.id).get('notes') == 'read', 'the notes were read', a.events)
+        a = send(s, a.id, ORDER, **go); check({x['delta'] for x in runs(a, 'ran')} == {'apart\n'}, 'what runs after that reaches no network', a.events); a = send(s, text=ORDER, new=True, **go); check({x['delta'] for x in runs(a, 'ran')} == {'free\n'}, 'in another conversation it may', a.events)
     waits = pack('waits', calls('run_code', language='python', input='-', code='import time; print("a", flush=True); time.sleep(60)'))
     with Server(program, waits, os.path.join(d, 'd')) as s:
         t = time.time(); l = []

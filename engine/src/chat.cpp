@@ -1702,7 +1702,7 @@ Json ChatEngine::answer(Answer& a) {
         }
         return notes->leaves(tale, text, after); };
     const bool in_tale = Notes::in_story(his_words, text), kept_some = std::any_of(msgs.a.begin(), msgs.a.end(), [](const Json& m) { const Json* l = m.find("changes"); return l && std::any_of(l->a.begin(), l->a.end(), [](const Json& c) { return c.str("state") == "made"; }); }), notes_first = (may & NOTES) && (!in_tale || (talk.aside && kept_some) || leaves()); const int given = notes_first ? may : may & ~NOTES;  // for a story the model is not told of the notes: else it looks for the story in them, and says that it is not there
-    std::optional<CodeTools> lab; if (may & CODE) { int n = 0; for (const Json& x : list("steps").a) if (const Json* l = x.find("run")) n += (int)l->a.size(); lab.emplace(code_tools(a, here, texts, n, emit)); }
+    std::optional<CodeTools> lab; if (may & CODE) { int n = 0; for (const Json& x : list("steps").a) if (const Json* l = x.find("run")) n += (int)l->a.size(); lab.emplace(code_tools(a, here, texts, n, emit, [&guard] { return guard == "read"; })); }
     const bool opened = !ask_first || (!think && !fmt_.call_alone);  // whether to search is asked before the reply is begun if it would begin differently
     std::vector<int> t = pending_;
     if (!goes_on) {

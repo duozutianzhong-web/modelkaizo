@@ -351,6 +351,7 @@ Workshop::Outcome Workshop::run(const Job& job, const Live& live, const std::ato
         i.s.is = "running"; i.typing = true; rules = i.s.rules;
     }
     if (job.far) rules.folder = WorkshopRules::No, rules.net = WorkshopRules::None;  // whatever the PC then says
+    if (job.apart) rules.net = WorkshopRules::None;
     struct Over { Inside& i; ~Over() { std::lock_guard l(i.m); if (i.s.is == "running") i.s.is = "ready"; i.now = nullptr; i.typing = i.ended = false; i.typed.clear(); i.rows = i.columns = 0; i.used = now_s(); } } over{i};
     const bool folder = rules.folder != WorkshopRules::No, net = rules.net != WorkshopRules::None; const int resets = i.resets;
     try {

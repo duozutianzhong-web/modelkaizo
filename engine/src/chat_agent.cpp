@@ -77,7 +77,7 @@ Json ChatEngine::work_as_agent(Answer& a) {
     int day = 0; const std::tm date = local_day(day); told += (told.empty() ? "" : "\n\n") + today(date) + in_force(rules);
     const int effort = fmt_.thinking == ChatFormat::NEVER ? 0 : std::max(effort_of(opt), int(fmt_.thinking == ChatFormat::ALWAYS)); const bool think = effort > 0;
     if (own) { Json kept = Json::array(); if (const Json* l = old.find("changes")) kept = *l; vault->begin(a.id, w.goal, msgs, kept, {}, 0); notes->refresh(); }
-    CodeTools lab(code_tools(a, here, brought, (int)w.log.a.size(), emit, false)); const double begun = now_s(), had = w.seconds; int made = (int)old.num("tokens"), read_n = 0, number = 0; double gen_s = old.num("seconds"), read_s = 0; std::string report; bool finished = false;
+    CodeTools lab(code_tools(a, here, brought, (int)w.log.a.size(), emit, [&w, before = chat.str("notes") == "read"] { return before || w.guard == "read"; }, false)); const double begun = now_s(), had = w.seconds; int made = (int)old.num("tokens"), read_n = 0, number = 0; double gen_s = old.num("seconds"), read_s = 0; std::string report; bool finished = false;
 
     // The conversation's own memory makes room: one of the two at a time. What was said in it is read again with its next question.
     close(); forget(here.dir); { std::error_code ec; std::filesystem::remove(fs_path(here.dir + "/tokens"), ec); }
@@ -111,6 +111,7 @@ Json ChatEngine::work_as_agent(Answer& a) {
     { std::lock_guard<std::mutex> l(ask_m_); pause_ = false; } if (!w.plan.empty()) tell_plan(); std::string hint; int idle = 0; bool told_more = false, anew = true;  // anew: the memory has to be filled for this step
 
     while (w.phase != AgentWork::DONE) {
+        w.shut = web ? web_.minutes() : 0;
         { std::lock_guard<std::mutex> l(ask_m_); for (auto& s : steer_[a.id]) { w.wish(s); if (w.open() >= 0 && !w.over) w.phase = AgentWork::WORK; anew = told_more = true; emit(Json::object({{"type", "steered"}, {"text", s}})); } steer_.erase(a.id); if (std::exchange(pause_, false)) w.wait = "paused"; }
         if (std::exchange(told_more, false) && !w.plan.empty()) tell_plan();
         if (stop_) w.wait = "stopped"; if (!w.wait.empty()) break;
@@ -162,7 +163,10 @@ Json ChatEngine::work_as_agent(Answer& a) {
         if (!looks.empty() && !stop_ && !moved) {
             const auto of = calls(fmt_, asked); std::vector<Call> c; for (auto& x : of) if (!CodeTools::mine(x.name) && x.name != "plan" && x.name != "step_done") c.push_back(x);
             const std::string r = agent_looks(w, std::move(c), msgs, brought, (web ? WEB : 0) | (own ? NOTES : 0), may.write, tell); put(r); if (r.find("From the user's notes.") != r.npos || r.find("Done: ") != r.npos) { Json call = Json::array(); for (auto& [mark, x] : s.call) { Json y = Json::array(); y.a = {mark, x}; call.a.push_back(y); } w.of_notes.a.push_back(Json::object({{"think", ""}, {"text", ""}, {"call", call}, {"result", r}, {"notes", true}})); }
-            Json q = Json::array(); q.a.assign(w.searches.a.begin() + searched, w.searches.a.end()); entry.set("search", q); if (w.sources.a.size() != sourced) cite(); }
+            Json q = Json::array(); q.a.assign(w.searches.a.begin() + searched, w.searches.a.end()); entry.set("search", q); if (w.sources.a.size() != sourced) cite();
+            if (const int m = web ? web_.minutes() : 0; m && w.needs_web()) {  // it went on trying for twenty minutes, and wrote from memory in the end
+                const std::string x = in_japanese(w.goal) ? "検索サービスの使える量の上限になりました。約" + std::to_string(m) + "分後に、また使えます。" : "The search service refuses more for now. It can be used again in about " + std::to_string(m) + " minutes.";
+                w.log.a.push_back(entry); w.log.a.push_back(Json::object({{"step", step + 1}, {"say", x}})); emit(Json::object({{"type", "say"}, {"step", step + 1}, {"delta", x}})); w.wait = "search"; continue; } }
         if (entry.o.size() > 1) w.log.a.push_back(entry); if (w.log.a.size() > 400) w.log.a.erase(w.log.a.begin());
         if (stop_) { anew = true; continue; }
         const auto next_step = [&] {  // whether it goes on in the same memory

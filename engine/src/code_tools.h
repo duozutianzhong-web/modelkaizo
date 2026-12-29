@@ -33,7 +33,7 @@ public:
         std::function<std::vector<std::string>(const Workshop::Outcome&)> keep;  // what a run has left behind; returns the paths of what cannot be kept
         std::function<std::optional<bool>(const Json& what)> allowed;  // {tool, text, files}: asks the person if that is the rule. Nothing: nobody answered
         std::function<void(const Json&)> tell;               // the page: {type: "run"}, {type: "ran"}, {type: "outcome"}
-        bool far = false, asks = false, bounded = true, built = false, many = false, net = false; int shown = 0;  // bounded: kRuns and kCalls hold; asks: the person is asked before a run; built: what a compiler makes is kept, too, as it was asked for; many: and hundreds of files from one run; net: the PC reaches the network; shown: how many of them the page has of this answer already
+        bool far = false, asks = false, bounded = true, built = false, many = false, net = false; int shown = 0; std::function<bool()> apart;  // bounded: kRuns and kCalls hold; asks: the person is asked before a run; built: what a compiler makes is kept, too, as it was asked for; many: and hundreds of files from one run; net: the PC reaches the network; shown: how many of them the page has of this answer already
     };
     explicit CodeTools(Host host) : host_(std::move(host)), shown_(host_.shown) {}
     std::vector<Workshop::File> files() const { return host_.files(); }

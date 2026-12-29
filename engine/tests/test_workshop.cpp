@@ -83,7 +83,7 @@ int main(int argc, char** argv) {
     }
     const std::string ask = "import socket\nfor h in ['example.com', 'localhost.localdomain', 'pypi.org']:\n try:\n  s = socket.create_connection((h, 80), 20); s.sendall(b'HEAD / HTTP/1.0\\r\\nHost: ' + h.encode() + b'\\r\\n\\r\\n'); print(h, s.recv(8))\n except OSError as e: print(h, 'no')\n";
     o = w.run({{{"a.py", ask}}, "python3 a.py"}, {}, no); check("no network", o.out == "example.com no\nlocalhost.localdomain no\npypi.org no\n", shown(o));
-    { Json l = Json::array(); l.a.push_back("example.com"); l.a.push_back("localhost.localdomain"); w.change(Json::object({{"net", "some"}, {"hosts", l}})); o = w.run({{{"a.py", ask}}, "python3 a.py"}, {}, no); check("only who is allowed, and never this PC", o.out.starts_with("example.com b'HTTP") && o.out.find("HTTP", 20) == std::string::npos, shown(o)); w.change(Json::object({{"net", "none"}})); }
+    { Json l = Json::array(); l.a.push_back("example.com"); l.a.push_back("localhost.localdomain"); w.change(Json::object({{"net", "some"}, {"hosts", l}})); o = w.run({{{"a.py", ask}}, "python3 a.py"}, {}, no); check("only who is allowed, and never this PC", o.out.starts_with("example.com b'HTTP") && o.out.find("HTTP", 20) == std::string::npos, shown(o)); Workshop::Job alone{{{"a.py", ask}}, "python3 a.py"}; alone.apart = true; o = w.run(alone, {}, no); check("nor anyone, for a run that is to be apart", o.code >= 0 && o.out.find("HTTP") == std::string::npos, shown(o)); w.change(Json::object({{"net", "none"}})); }
     check("the rules are kept", Workshop(at + "/pc").state().rules.hosts.size() == 2); w.rest(); check("it gives its RAM back", lent == 0);
     return bad > 0;
 }

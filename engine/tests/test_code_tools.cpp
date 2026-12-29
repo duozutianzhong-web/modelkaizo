@@ -107,6 +107,7 @@ int main() {
         next = {}; next.code = 1; next.err = "ModuleNotFoundError: No module named 'svg'\n"; check("a module that is not there", t.call(call("run_code", {{"language", "python"}, {"input", "-"}, {"code", "import svg"}}), done).find("There is no svg in this PC") != std::string::npos);
     }
     {
+        { CodeTools::Host n = host; bool read = false; n.net = true; n.apart = [&] { return read; }; CodeTools v(n); Json w; next = {}; next.code = 1; next.err = "<urlopen error [Errno -3] Temporary failure in name resolution>"; const auto s = [&] { return v.call(call("run_command", {{"command", "python3 a.py"}}), w); }; check("a network that fails", s().find("notes were read") == std::string::npos); read = true; check("one that is shut because of the notes", s().find("notes were read") != std::string::npos); }
         CodeTools::Host h = host; h.allowed = [](const Json&) { return std::optional<bool>(); }; CodeTools t(h); Json done; got = {}; check("nobody answers", t.call(call("run_command", {{"command", "ls"}}), done).find("nobody answered") != std::string::npos && got.command.empty() && t.over());
         h = host; h.built = true; work.clear(); next = {}; next.code = 0; next.made = {{"sort", "\x7f" "ELF.."}}; CodeTools u(h); u.call(call("run_command", {{"command", "make"}}), done); check("a program that was asked for as such is kept", work.size() == 1);
     }

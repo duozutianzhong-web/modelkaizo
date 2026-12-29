@@ -34,7 +34,7 @@ public:
     // rows, columns: not 0 for a terminal: then all output is `out`, and type() is the keyboard.
     // open: after `input` its standard input goes on with type(), until end_input(); otherwise it ends there. A terminal is always open.
     // far: asked for through the relay. Then without network and folder.
-    struct Job { std::vector<File> files; std::string command, input; int seconds = 0, rows = 0, columns = 0; bool far = false, open = false; };
+    struct Job { std::vector<File> files; std::string command, input; int seconds = 0, rows = 0, columns = 0; bool far = false, open = false, apart = false; };  // apart: without the network, whatever the settings say
     // code: of the command, 128 + N if signal N ended it, -1 if it never ran, and then why says so, for people. late: its time was over. stopped: by `stop`.
     // made: files that are new or changed; gone: those that it deleted. cut: more output than 1 MB, or files beyond the limits: the rest is missing.
     struct Outcome { int code = -1; bool late = false, stopped = false, cut = false; std::string out, err, why; std::vector<File> made; std::vector<std::string> gone; double seconds = 0; };

@@ -206,7 +206,7 @@ private:
     std::string look_in_notes(const Call& c, const std::string& question, const Json& msgs, Json& sources, const std::string& shown, const Reach& may, const Emit& emit);
     std::string work_on_notes(const Call& c, const Json& msgs, const Json& sources, std::string& guard, const Emit& emit);
     bool asked_for(const std::string& wish);  // whether the user has: VaultTools::wish()
-    CodeTools code_tools(const Answer& a, const Room& here, std::vector<Copies::File> brought, int shown, const Emit& emit, bool bounded = true);  // bounded: to a few runs, as in an answer; brought: the files of the questions, which lie in the PC, too
+    CodeTools code_tools(const Answer& a, const Room& here, std::vector<Copies::File> brought, int shown, const Emit& emit, std::function<bool()> read_notes, bool bounded = true);  // read_notes: whether the user's notes were read in this conversation: then nothing that runs reaches the network; bounded: to a few runs, as in an answer; brought: the files of the questions, which lie in the PC, too
     struct Spoken { std::string think, text, tail; ChatFormat::Pieces call; bool natural = false, over = false; int made = 0, read = 0; double seconds = 0, read_s = 0; };
     Spoken speak(const std::vector<int>& t, bool think, const std::vector<Function>& known, const ChatFormat::Pieces& begin, const Json& options, const char* as, int number, const Emit& emit);  // see chat_agent.cpp
     Json work_as_agent(Answer& a);

@@ -33,7 +33,7 @@ public:
     std::string kept() const;
 
     // --- What is kept
-    std::string goal, wait; Phase phase = PLAN;   // wait: why it does not go on by itself: "ask", "paused", "stopped", "limit"; empty: it does
+    std::string goal, wait; Phase phase = PLAN;   // wait: why it does not go on by itself: "ask", "paused", "stopped", "limit", "search": the search service refuses more for a while; empty: it does
     std::vector<Step> plan; std::vector<std::string> wishes;  // wishes: what the person said meanwhile
     Json now = Json::array();                     // the rounds that the model still sees: {say, call, result}
     Json log = Json::array();                     // all of them, for the page: {step, say, run, search}
@@ -61,6 +61,8 @@ public:
     std::string to_report(const std::string& contents) const;
     std::string changed(const std::string& path) const;  // in which step a file of the user was changed last, for the check
     static bool of_web(const std::string& goal);  // it asks for a search
+    bool needs_web() const;                       // it does, nothing was found so far, and the person has not said to go on without
+    int shut = 0;                                 // for so many minutes the web cannot be searched; not kept
     static bool of_his(const std::string& goal);  // it is about files that lie on the person's own PC
     std::vector<std::string> lacks(const std::string& said) const;  // what a check has found; empty: all is right
     static std::string shorter(const Json& now, size_t i);          // the result of round i, cut if it is an older one
