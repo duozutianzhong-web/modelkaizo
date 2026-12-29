@@ -71,7 +71,7 @@ int64_t Echo::find(const std::vector<int>& t, const std::vector<int>& tail, int&
 int Decoder::step(State& s, int token, const std::function<bool(int)>& take, bool& ended) {
     std::vector<int> t{token}; std::vector<int> bins; const double t0 = now_s(); double sure = 1; const int room = (int)std::min<int64_t>(kUndo, s.room() - 1), ahead = m_.can_guess() ? std::min(most, room) : 0;
     // With a card a further token costs the experts it brings over the bus, and the timed passes show too few of those: then a token has to be right in 35 of 100 cases.
-    const double lambda = per_token(), extra = m_.card_layers() ? 0.35 * lambda : per_guess(); if (echo) echo_.learn(s.tokens);
+    const double lambda = per_token(), extra = m_.card_layers() && m_.ws->experts() ? 0.35 * lambda : per_guess(); if (echo) echo_.learn(s.tokens);
     if (!stats.steps) for (size_t i = s.tokens.size() - std::min<size_t>(s.tokens.size(), 8192); i < s.tokens.size(); i++) m_.notice(s.tokens[i]);
     static const double kPrior[kEchoBins] = {0.3, 0.4, 0.5, 0.55, 0.65, 0.75, 0.85, 0.92}; double usual = 0; for (double p : recent_) usual += p / recent_.size();  // how often the look-ahead layer is right
     for (bool looking_back = false;;) {

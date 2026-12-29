@@ -87,6 +87,8 @@ protected:
     struct OnCard; struct Drop { void operator()(OnCard* p) const; }; std::unique_ptr<OnCard, Drop> on_card_;  // null: only products are computed there
     GpuLayers::Shape card_shape() const;
     bool card_knows(int l) const;  // whether the card has the steps for this layer; asked before the weights are there
+    int with_experts_ = 0;  // so many tokens at most are computed from beginning to end on the card, with the experts
+    bool card_knows_experts() const;  // of all layers
     void settle_on_card();
     void card_meets(TransformerState& s);  // at the start of a pass: it gets what it lacks of this conversation
     // Computes layers from l on if they are there, and returns the first one that is left to do. That one's part before the experts may be done already: half; its feed-forward part is then in `side`. made: the logits too.

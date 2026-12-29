@@ -372,7 +372,7 @@ void Transformer::forward(State& base, const int* tokens, int n, float* logits, 
     s.midway = recurrent_;
     bool made = false;  // the logits, by the card
     for (int l = 0; l < layers_; l++) {
-        bool half = false; if (on_card_ && !L_[l].experts) { l = run_on_card(s, l, n, all, own, nullptr, logits, n_logits, half, made); lap(time.attn); if (l == layers_) break; }
+        bool half = false; if (on_card_ && (!L_[l].experts || n <= with_experts_)) { l = run_on_card(s, l, n, all, own, nullptr, logits, n_logits, half, made); lap(time.attn); if (l == layers_) break; }
         const Layer& L = L_[l]; enter(l); t0 = now_s();
         for (int a = 0; a < n; a += kChunk) {
             const int m = std::min(kChunk, n - a); float *res = all + size_t(a) * D, *z = y + size_t(a) * D;
