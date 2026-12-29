@@ -1644,6 +1644,7 @@ Json ChatEngine::answer(Answer& a) {
     for (const Json& c : changes().a) emit(Json::object({{"type", "change"}, {"change", c}}));
     bool in_scenes = false; std::string in_lines; if (kLinesAlone && talk.manner && !a.more) for (size_t i = at; i-- > 0 && in_lines.empty();) if (const Json& m = msgs.a[i]; m.str("role") == "assistant" && !m.find("rejected") && m.str("text").size() > 300 && !spoken(m.str("text")).empty()) in_lines = m.str("text");  // the story of which only the lines of speech are written
     std::string plan = talk.anew && !a.more && effort == 1 ? kPlan[in_japanese(text)] : "";
+    const auto begin_reply = [&](ChatWriter& w) { w.add(fmt_.answer(effort > 0)); if (!plan.empty()) w.add(fmt_.thoughts_begin()), w.add({{false, plan}}); };
     const bool think = effort > 0, search = may & WEB, ask_first = may && !a.more, tools = fmt_.list_at != ChatFormat::NOWHERE; std::string trouble = old.str("trouble"); const Emit tell = [&](const Json& j) { if (j.str("type") == "search_failed") trouble = j.str("message"); if (j.str("type") == "search") { std::string s = j.str("goal"), q = j.str("page"); if (const Json* l = j.find("queries")) for (const Json& x : l->a) q += (q.empty() ? "" : " / ") + x.s; s += q.empty() ? "" : " (" + q + ")"; searches.a.push_back(j.find("notes") ? "ノート: " + s : s); } emit(j); }; int day = 0; const std::tm date = local_day(day);
     const auto leaves = [&] {
         std::string tale; bool after = false; for (size_t i = 0; i < msgs.a.size(); i++) if (msgs.a[i].str("role") == "user") {  // what he wrote for it: in what the model wrote, any word may stand by chance
@@ -1680,7 +1681,7 @@ Json ChatEngine::answer(Answer& a) {
         if (a.more) {  // the reply as far as it got
             msgs.a.push_back(question); msgs.a.push_back(Json::object({{"role", "assistant"}, {"steps", steps}})); render(w, here, msgs, at + 1, think); msgs.a.resize(at);
             const bool after = !steps.a.empty(); if (in_thought) { if (!after || !fmt_.goes_on) w.layout(fmt_.reply_a); w.add({{true, fmt_.thought_a}, {false, part.str("think")}}); } else w.add(fmt_.answered(part.str("think"), part.str("text"), false, after));
-        } else if (opened) { w.add(fmt_.answer(think)); if (!plan.empty()) w.add({{false, plan}}); }
+        } else if (opened) begin_reply(w);
         w.flush(); size_t read = 0, seen = 0;
         if (early) {
             if (begins(w)) { read = (size_t)st_->len(); seen = st_->pictures.size(); }
@@ -1829,13 +1830,13 @@ Json ChatEngine::answer(Answer& a) {
             if (can && (notes_first || of_himself()) && !orders && !page && !story) if (const std::string s = must_not_eat(text, msgs, sources, emit); !s.empty()) had = sources.a.size(), himself += (himself.empty() ? "" : "\n\n") + s;  // with what the web says of the dish, not instead of it
             const bool need = needs_web || asked_notes || orders, named = orders || text.find("http://") != std::string::npos || text.find("https://") != std::string::npos; ChatWriter x(m_.tok);
             if (need) { for (auto& [mark, s] : asked_notes ? in_notes(number, asked_notes == 2) : page && !orders ? fmt_.call("open_page", number, "page", "") : tools && named ? fmt_.call("", number, "", "") : first(number)) add_call(mark, s); if (!opened) x.add(fmt_.answered("", "", tools)); x.add(call); } else if (can && !himself.empty()) { in_vault = std::exchange(himself, ""); asked_notes = 2; if (guard.empty()) guard = "read"; mark_notes(); for (auto& [mark, s] : fmt_.call("open_note", number, {{"note", "本人"}, {"goal", in_japanese(text) ? "利用者について" : "About the user"}})) add_call(mark, s); if (!opened) x.add(fmt_.answered("", "", tools)); x.add(call); }
-            else if (!opened) { x.add(fmt_.answer(think)); if (!plan.empty()) x.add({{false, plan}}); }
+            else if (!opened) begin_reply(x);
             x.flush(); if (!pending_.empty() || asked_notes == 2) pending_.insert(pending_.end(), x.tokens.begin(), x.tokens.end()); else if (!x.tokens.empty()) run(x.tokens, lg.data(), emit);  // stopped: the reply begins all the same
         }
         read_s += took; read_n += (int)t.size(); if (has_read && !stop_) has_read((int)t.size(), took - seeing_); if (t.size() >= 200 && !stop_) reading_ += 0.5 * (double(t.size()) / (took - seeing_) - reading_);
         const bool goes = a.more && round == begun; if (!goes) { said_at = said.size(); thought_at = thought.size(); }
         std::string batch = round == begun && !asking ? std::exchange(plan, "") : "", rest, held; const auto part_now = asking ? ReplyReader::CALL : (goes ? in_thought : ponder && !(round && fmt_.goes_on)) ? ReplyReader::THOUGHT : ReplyReader::TEXT;
-        ReplyReader reader(fmt_, part_now, functions(tools ? may : 0), goes); bool thinking = reader.part() == ReplyReader::THOUGHT; int cut = -1, late = 0; natural = false; Utf8Stream u8; const double t1 = now_s(); double told = t1;
+        ReplyReader reader(fmt_, part_now, functions(tools ? may : 0), goes || !batch.empty()); bool thinking = reader.part() == ReplyReader::THOUGHT; int cut = -1, late = 0; natural = false; Utf8Stream u8; const double t1 = now_s(); double told = t1;
         const auto show_lines = [&](bool all) { Respoken r = respoken(in_lines, said.substr(said_at), all); const std::string s = renewed(r) ? r.text : "";
             size_t same = 0; while (same < std::min(s.size(), lines_shown.size()) && s[same] == lines_shown[same]) same++; while (same && same < lines_shown.size() && ((unsigned char)lines_shown[same] & 0xC0) == 0x80) same--; while (same && same < s.size() && ((unsigned char)s[same] & 0xC0) == 0x80) same--;
             if (same < lines_shown.size()) emit(Json::object({{"type", "cut"}, {"text", lines_shown.substr(same)}})); if (same < s.size()) emit(Json::object({{"type", "text"}, {"delta", s.substr(same)}})); lines_shown = s; return r; };
