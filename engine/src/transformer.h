@@ -49,6 +49,7 @@ public:
     int card_layers() const override; bool card_guesses() const override;
     bool keeps_all(bool in_pass) const override { return !in_pass || !recurrent_; }
     uint64_t card_work() const override;
+    bool card_carries() const override;
     std::vector<uint64_t> card_beside() const override;
     void save(State& s, const std::string& file, const Vault& v) override;
     void load(State& s, const std::string& file, const Vault& v) override;

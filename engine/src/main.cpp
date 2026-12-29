@@ -7,6 +7,7 @@
 #include <fstream>
 #include <map>
 #include <stdexcept>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -149,7 +150,7 @@ int main(int argc, char** argv) try {
     if (cmd == "eval") {  // MODEL --ids FILE [--gen N] [--logits OUT.bin] [--chunk N] [--kv FILES --save STATE | --load STATE]: raw token ids in, for checking against a reference
         double t = now_s(); auto mp = open_model(options(a)); Model& m = *mp;
         std::printf("loaded in %.1f s: kernels %s, %d threads, %d expert slots (%.2f GB), other weights %.2f GB%s\n", now_s() - t, m.K.name, m.pool.size(), m.ws->slots(), m.ws->cache_bytes() / 1e9, m.ws->resident_bytes() / 1e9, m.ws->streamed() ? (" with " + std::to_string(m.ws->streamed()) + " layers streamed, " + std::to_string(m.ws->streamed_bytes() / 1000000) + " MB on every pass").c_str() : "");
-        if (m.card) std::printf("on %s: %.1f MB, %d whole layers, places for %d experts%s\n", m.card->info().name.c_str(), m.ws->card_bytes() / 1e6, m.card_layers(), m.card_experts, m.card_guesses() ? ", the guesser" : "");
+        if (m.card) std::printf("on %s: %.1f MB, %d whole layers, %d of them come for their turn, places for %d experts%s\n", m.card->info().name.c_str(), m.ws->card_bytes() / 1e6, m.card_layers(), m.card_comes, m.card_experts, m.card_guesses() ? ", the guesser" : "");
         const auto ids = read_ids(a);
         auto s = m.new_state(a.s("kv"), Vault()); if (!a.s("load").empty()) m.load(*s, a.s("load"), Vault());  // continue a saved conversation, with the same --kv files
         const int V = m.vocab_out(), chunk = std::min((int)a.f("chunk", a.s("logits").empty() ? 2048 : kChunk), m.opt.max_batch), n = (int)ids.size(); FILE* out = a.s("logits").empty() ? nullptr : std::fopen(a.s("logits").c_str(), "wb");
@@ -253,6 +254,13 @@ int main(int argc, char** argv) try {
             const auto a = opens(yes), b = opens(yes + 1), c = opens(0); std::printf("  passes of %d tokens with just enough RAM for all weights, of %d with all there is\n", a->opt.max_batch, c->opt.max_batch);
             check("shorter passes where they keep the weights in RAM", c->opt.max_batch == m.opt.max_batch && (a->opt.max_batch == 512 || a->state_bytes() == c->state_bytes()) && (!b || b->opt.max_batch == m.opt.max_batch));
             auto r = a->new_state(dir + "/a", Vault()); a->load(*r, dir + "/a.state", Vault()); std::vector<int> y{want[0]}; while (y.size() < want.size()) { a->forward(*r, &y.back(), 1, lg.data(), 1); a->accept(*r, 1); y.push_back(argmax(lg.data(), m.vocab)); } check("and a conversation goes on there", y == want);
+        }
+        if (m.card && !m.ws->slots() && m.card_layers() > 3 && m.card_carries()) {  // a card with room for less than the model: the rest is computed here, comes to it for its turn, or does the one or the other
+            const auto say = [&](Model& w) { std::vector<float> all; auto r = w.new_state(dir + "/x", Vault()); for (int i = 0, k; i < n; i += k) { k = std::min(i % 3 ? 70 : 9, n - i); w.forward(*r, &ids[i], k, lg.data(), 1); all.insert(all.end(), lg.begin(), lg.end()); w.accept(*r, k); }
+                for (int i = 0; i < 12; i++) { const int t = argmax(lg.data(), m.vocab); w.forward(*r, &t, 1, lg.data(), 1); all.insert(all.end(), lg.begin(), lg.end()); w.accept(*r, 1); } return all; };
+            Options q = o; q.context = 1024; q.draft = false; q.card_memory = 0; q.card_carries = 0; const auto wanted = say(*open_model(q)); const bool twin = std::string(m.K.name) == "card"; std::set<std::pair<int, int>> kinds; bool same = true;  // elsewhere the processor has other bits than the card
+            for (int comes : {2, 4, 6}) for (uint64_t most = open_model(q)->card->used(), i = 0; i < 6; i++) { Options p = q; p.card_carries = comes; p.card_memory = most - most / 40 * i; try { auto w = open_model(p); if (!w->card_comes || !kinds.insert({w->card_layers(), w->card_comes}).second) continue; const auto got = say(*w); same = same && (got == wanted || !twin) && got == say(*w); } catch (const std::exception&) {} }
+            for (auto [a, b] : kinds) std::printf("  %d layers on the card, %d of them come for their turn\n", a, b); check("layers that come to the card for their turn", same && !kinds.empty());
         }
         if (m.can_guess() && std::filesystem::exists(fs_path(o.path + ".guess"))) {  // the limit that nobody has set is not raised for guesses: with just enough room for the model it does without them
             Options q = o; q.card = kNoCard; q.ram = 0; q.draft = false; const uint64_t usual = usual_ram_bytes(); const auto open = [&](uint64_t besides, bool draft, uint64_t ram) { q.besides = besides; q.draft = draft; q.ram = ram; return open_model(q); };

@@ -1,5 +1,6 @@
 // Building blocks shared by all models.
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -41,12 +42,37 @@ void Model::open_card() {
     std::string why; card = Gpu::open(opt.card, opt.card_memory, why); if (!card) throw std::runtime_error("グラフィックカードを使えません: " + why);
     try { card->work(kCardWork); } catch (const GpuError& e) { throw std::runtime_error(std::string("グラフィックカードを使えません: ") + e.what()); }
 }
+WeightStore::Paces Model::paces() {
+    if (!card->apart()) return {};
+    const PackMat* x = nullptr; for (auto& [n, m] : ws->dir.mats) if (n.rfind("blk.", 0) == 0 && Gpu::takes(m.fmt) && (!x || m.bytes > x->bytes)) x = &m;
+    if (!x) return {};
+    constexpr int kWords = 4; const size_t stride = group_layout(x->fmt, x->nc).stride; QMat m; m.fmt = x->fmt; m.lut = x->lut; m.nc = x->nc; m.nr = int(std::clamp<size_t>((64 << 20) / stride, 1, x->nr / kRows)) * kRows; const size_t bytes = m.groups() * stride;
+    Buffer b(align_up(bytes, kPage) + 131072); uint8_t* p = reinterpret_cast<uint8_t*>(align_up(reinterpret_cast<uintptr_t>(b.p), 65536)); m.data = p; WeightStore::Paces r;
+    const auto best = [](int times, double s, auto&& f) { double least = 1e9, all = 0; for (int i = 0; i < times || all < s; i++) { const double t = f(); least = std::min(least, t); all += t; } return least; };
+    const auto now = [] { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); };
+    r.disk = best(2, 0, [&] { return ws->read(x->off, p, align_up(bytes, kPage)); }); std::vector<float> in(size_t(kWords) * m.nc, 1), out(size_t(kWords) * m.nr);
+    r.here = best(3, 0.05, [&] { const double t = now(); mm(m, in.data(), m.nc, kWords, out.data(), m.nr); return now() - t; });
+    struct End { Gpu& g; ~End() { g.see(nullptr, 0); } } end{*card};
+    try {
+        const size_t each = align_up(Gpu::input_bytes(m.fmt, m.nc), 64), to = 64 + kWords * each, step = size_t(m.nr) * 4; Gpu::Aside room(*card, to + kWords * step, 4096, 4096, {bytes}); card->see(b.p, bytes + 131072);
+        if (!card->sees(p, bytes)) return {};
+        const int there = card->lend(m, room.more(0));
+        r.bus = best(5, 0.15, [&] { const double t = now(); card->fetch(0, {{p, room.more(0), bytes}}); card->begin(); card->await(0); card->then(); card->run(); return now() - t; });  // several, as a link that sleeps is slow at first
+        constexpr int kTimes = 8; r.card = best(3, 0.05, [&] { card->begin(); for (int i = 0; i < kTimes; i++) { card->product(there, 64, each, kWords, to, step); card->then(); } card->run(); return card->took() / kTimes; });
+    } catch (const GpuError&) { return {}; }
+    for (double* v : {&r.disk, &r.here, &r.bus, &r.card}) *v /= double(bytes);
+    return r;
+}
 void Model::open_weights(uint64_t work, uint64_t batch, int layers) {
     layers_in_all = layers;
     const bool given = opt.ram > 0; if (!given) opt.ram = usual_ram_bytes();
     open_card();
-    const std::vector<uint64_t> beside = card ? card_beside() : std::vector<uint64_t>(); if (card) ws->fill_card(*card, layers, beside);
-    const auto others = [&] { return work + state_bytes() + opt.besides + (card ? 2 * (kCardWork + card_work()) + kCardRam + (opt.card_besides ? kSightRam : 0) : 0); };
+    const std::vector<uint64_t> beside = card ? card_beside() : std::vector<uint64_t>();     const auto others = [&] { return work + state_bytes() + opt.besides + (card ? 2 * (kCardWork + card_work()) + kCardRam + (opt.card_besides ? kSightRam : 0) : 0); };
+    if (card) {
+        WeightStore::Carry carry{opt.hollow || !card_carries() ? 0 : opt.card_carries, {}, [&](uint64_t weights) { const int all = opt.max_batch; opt.max_batch = std::min(all, kShortBatch); uint64_t o = others(); opt.max_batch = all; if (o + weights > opt.ram) o = others(); return opt.ram - std::min(opt.ram, o); }};
+        if (carry.layers < 0 && !(carry.paces = paces()).bus) carry.layers = 0;
+        ws->fill_card(*card, layers, beside, carry);
+    }
     // The attention memory has room for the tokens of a pass besides those that are looked at. Shorter passes read a long text more slowly if weights come from the SSD each time, so only if then none has to.
     if (!opt.hollow && ws->dir.experts.empty()) {
         const uint64_t weights = ws->here(layers); const auto fits = [&](int batch) { opt.max_batch = batch; return others() + weights <= opt.ram; };
