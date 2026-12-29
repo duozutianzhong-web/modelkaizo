@@ -84,7 +84,7 @@ Json ask_hub(const std::string& question, const std::string& failed) {
 }
 HubPage page_in(const Json& j) {
     HubPage p; p.repo = j.str("id"); p.commit = j.str("sha"); p.changed = j.str("lastModified").substr(0, 10); p.loads = j.num("downloads"); p.likes = j.num("likes");
-    if (const Json* g = j.find("gated")) p.locked = g->b || g->type == Json::String; if (const Json* c = j.find("cardData")) p.licence = c->str("license");
+    if (const Json* g = j.find("gated")) p.locked = g->b || g->type == Json::String; if (const Json* c = j.find("cardData")) { p.licence = c->str("license"); if (const std::string own = c->str("license_name"); p.licence == "other" && !own.empty()) p.licence = own; }  // "other" has a name of its own
     if (const Json* g = j.find("gguf")) { p.family = g->str("architecture"); p.weights = g->num("total"); p.layout = g->str("chat_template"); p.begins = g->str("bos_token"); p.ends = g->str("eos_token"); }
     return p;
 }

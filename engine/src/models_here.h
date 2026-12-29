@@ -37,6 +37,7 @@
 // Deleting what is in use ends the answer that is being written, keeps what there is of it, and starts the program again: with the other one of
 // small and large if that is whole, else without a model.
 // GET /api/status then has none: true. Conversations, notes and settings are all there, but questions, files and early reading are refused (400).
+// pace is absent with a graphics card in use, too: it is reckoned for the processor.
 // GET /api/status has title, the one of the model in use beside `model`, for everybody who may ask; absent if there is only that name.
 // GET /api/status has job, too, as above, so that nobody has to ask for the list to see how far it is.
 #pragma once

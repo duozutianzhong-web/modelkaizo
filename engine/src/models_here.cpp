@@ -182,6 +182,7 @@ void tell(Json& e, const Offer& o, const Pc& p, double there = 0) {  // what is 
     const auto put = [&](const char* k, const std::string& v) { if (!v.empty()) e.set(k, v); }; put("title", o.title); put("maker", o.maker); put("what", o.what); put("licence", o.source.licence); put("family", o.family); put("thinks", o.thinks); put("note", o.note); e.set("page", "https://huggingface.co/" + o.source.repo); e.set("sees", o.sees);
     const double bytes = double(o.source.bytes()); if (o.weights > 0) e.set("bits", std::max(1.0, std::round(bytes * 8 / o.weights)));
     Fit f = fit_of(bytes, o.weights, o.id + " " + o.title, o.family, p); if (standard(o.id)) f.pace = p.disk > 0 ? other_model::pace(o.id == "large", p.disk) : 0;  // these were measured
+    if (p.card > 0) f.pace = 0;  // all of it is about the processor: with a card nothing is known
     e.set("needs", Json::object({{"ram", std::round(f.ram)}, {"disk", there > 0 ? there : standard(o.id) ? bytes : std::round(bytes * 1.2)}})); e.set("fits", f.fits); put("why", f.why); if (f.pace > 0) e.set("pace", f.pace < 1 ? f.pace : std::round(f.pace));
 }
 bool same(const std::string& id, const Source& x) { const Source* k = source(id); return k && k->files.size() == x.files.size() && std::equal(x.files.begin(), x.files.end(), k->files.begin(), [](auto& a, auto& b) { return a.path == b.path && a.sha256 == b.sha256; }); }  // we have that name for the very same files
