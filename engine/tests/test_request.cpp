@@ -225,6 +225,7 @@ int main() {
             for (size_t i = 0, k; i < late.size(); i = k) { k = std::min(late.size(), i + by); while (k < late.size() && (late[k] & 0xC0) == 0x80) k++; shown += without_plan(std::exchange(rest, "") + late.substr(i, k - i), shown.empty() || shown.ends_with('\n'), {}, k == late.size(), rest, &again); }
             check(shown + rest, "鐘が鳴った。\n「はい」\n", "what stood before the call to go on comes once, in pieces of " + std::to_string(by));
         }
+        for (size_t by : {3, 9, 1000}) { const std::string dot = "「要りません」\n。老人は小銭を引っ込めた。\n\n、そして雨。\n"; std::string shown, rest; for (size_t i = 0; i < dot.size();) { size_t k = std::min(dot.size(), i + by); while (k < dot.size() && (dot[k] & 0xC0) == 0x80) k++; shown += without_plan(std::exchange(rest, "") + dot.substr(i, k - i), shown.empty() || shown.ends_with('\n'), {}, k == dot.size(), rest); i = k; } check(shown + rest, "「要りません」\n老人は小銭を引っ込めた。\n\nそして雨。\n", "no line begins with the end of a sentence"); }
         { std::string rest; check(without_plan("「「少女は、…」から続き。」\n「昨日の続きだ」\n", true, {}, true, rest), "「昨日の続きだ」\n", "a line that says where it goes on"); }
         check(std::to_string(outlined(std::string(900, 'x') + "\n■流れ\n朝")), "1", "a heading is enough for an outline");
     }

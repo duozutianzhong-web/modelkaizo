@@ -399,6 +399,7 @@ std::string without_plan(const std::string& piece, bool at_start, const std::vec
     const auto begins = [](const std::string& x, const std::string& y) { return x.starts_with(y) || y.starts_with(x); };
     std::string out; rest.clear();
     for (size_t i = 0; i < piece.size();) {
+        if (at_start && (piece.compare(i, 3, "。") == 0 || piece.compare(i, 3, "、") == 0)) { i += 3; continue; }  // after an order between two lines it sometimes ends the sentence that is over already
         const size_t n = piece.find('\n', i); const bool whole = n != piece.npos; const std::string line = piece.substr(i, whole ? n + 1 - i : piece.npos), x = bare(whole ? line.substr(0, line.size() - 1) : line);
         if (at_start && again && !again->empty() && (whole || all || !x.empty())) {  // the first of them, if it is there, is a mark that one was dropped
             const bool gone = again->front().empty(); if (x.empty()) { if (gone) { i += line.size(); continue; } }
