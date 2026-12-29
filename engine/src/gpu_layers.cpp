@@ -108,13 +108,13 @@ void GpuLayers::moe(const Layer& L, int l) {
     finish(L, l);
 }
 
-void GpuLayers::spans(const Layer& L, int64_t from, int64_t to, const std::function<void(size_t, size_t)>& f) const {
-    const int64_t R = L.ring; const size_t one = size_t(L.len) * 2; from = std::max(from, to - R);
-    for (int g = 0; g < L.kv_heads; g++) for (int64_t a = from; a < to;) { const int64_t at = a % R, c = std::min(to - a, R - at); f((size_t(g) * R + at) * one, size_t(c) * one); a += c; }
+void GpuLayers::spans(const Layer& L, int64_t from, int64_t to, const std::function<void(size_t, size_t, size_t)>& f) const {  // f: where a piece lies here, where in RAM, its bytes
+    const int64_t R = L.ring, M = L.home; const size_t one = size_t(L.len) * 2; from = std::max(from, to - std::min(R, M));
+    for (int g = 0; g < L.kv_heads; g++) for (int64_t a = from; a < to;) { const int64_t at = a % R, there = a % M, c = std::min({to - a, R - at, M - there}); f((size_t(g) * R + at) * one, (size_t(g) * M + there) * one, size_t(c) * one); a += c; }
 }
 void GpuLayers::bring(int l, int64_t from, int64_t to, const Memory& m) {
     const Layer& L = layer[l]; if (L.from != l) return;
-    for (const bool v : {false, true}) spans(L, from, to, [&](size_t at, size_t bytes) { g_.write({L.room.arena, L.room.at + (v ? L.values : L.keys) + uint32_t(at / 4)}, m(l, v) + at, bytes); });
+    for (const bool v : {false, true}) spans(L, from, to, [&](size_t at, size_t home, size_t bytes) { g_.write({L.room.arena, L.room.at + (v ? L.values : L.keys) + uint32_t(at / 4)}, m(l, v) + home, bytes); });
 }
 
 void GpuLayers::guess(int first, const float* x, int64_t P, const float* const* angles, float* normed, float* next) {
@@ -144,14 +144,14 @@ void GpuLayers::run(int first, int last, const Tokens& t, const Memory& m) {
     run_.add({[&](uint32_t) {
         g_.down(size_t(at_.res) * 4, n * D, x); if (out) g_.down(size_t(at_.score) * 4, out, logits);
         if (t.aside) g_.down(size_t(at_.side) * 4, n * D, side);
-        size_t to = memory; for (int l = first; l < last; l++) if (const Layer& L = layer[l]; L.from == l) for (const bool v : {false, true}) spans(L, P_, P_ + n_, [&](size_t at, size_t bytes) { g_.down_from({L.room.arena, L.room.at + (v ? L.values : L.keys) + uint32_t(at / 4)}, to, bytes); to += bytes; });
+        size_t to = memory; for (int l = first; l < last; l++) if (const Layer& L = layer[l]; L.from == l) for (const bool v : {false, true}) spans(L, P_, P_ + n_, [&](size_t at, size_t, size_t bytes) { g_.down_from({L.room.arena, L.room.at + (v ? L.values : L.keys) + uint32_t(at / 4)}, to, bytes); to += bytes; });
         g_.then();
     }, {}});
     if (n_ > before_) run_.share.most = std::max(1.0, run_.share.most * before_ / n_);  // what was measured with one token says little about many
     before_ = n_; struct Over { CardExperts* s; ~Over() { if (s) s->done(); } } over{t.experts ? store.get() : nullptr}; run_.run(); if (over.s) store->used();
     std::memcpy(t.x, g_.back() + x, n * D); if (out) std::memcpy(t.to, g_.back() + logits, out);
     if (t.aside) std::memcpy(t.aside, g_.back() + side, n * D);
-    size_t from = memory; for (int l = first; l < last; l++) if (const Layer& L = layer[l]; L.from == l) for (const bool v : {false, true}) spans(L, P_, P_ + n_, [&](size_t at, size_t bytes) { std::memcpy(m(l, v) + at, g_.back() + from, bytes); from += bytes; });
+    size_t from = memory; for (int l = first; l < last; l++) if (const Layer& L = layer[l]; L.from == l) for (const bool v : {false, true}) spans(L, P_, P_ + n_, [&](size_t, size_t home, size_t bytes) { std::memcpy(m(l, v) + home, g_.back() + from, bytes); from += bytes; });
 }
 
 }  // namespace mk

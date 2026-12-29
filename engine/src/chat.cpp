@@ -427,7 +427,7 @@ void ChatEngine::read_ahead(std::unique_lock<std::mutex>& l) {
     }
     const Early e = early_; const Owner& who = *e.who; const Room front = lobby(who), here = room(who, e.dir.substr(e.dir.rfind('/') + 1)); bool all = false, failed = false; reading_early_ = e.dir; storing_ = true; stop_ = again_ = false; l.unlock();
     try {
-        const int may = wishes(e.options, who); const bool tools = fmt_.list_at != ChatFormat::NOWHERE; if ((may & WEB) && !need_->known()) throw std::runtime_error("too early");
+        const int may = wishes(e.options, who); const bool tools = fmt_.list_at != ChatFormat::NOWHERE; if ((may & WEB) && !need_->known() && !need_->put_off()) throw std::runtime_error("too early");
         int day = 0; const std::tm date = local_day(day); const int effort = fmt_.thinking == ChatFormat::NEVER ? 0 : std::max(effort_of(e.options), int(fmt_.thinking == ChatFormat::ALWAYS)); const std::string rules = this->rules(who.secret); const auto& known = functions(tools ? may : 0); const std::string told = tidy((may ? tools ? opening(date, may) : today(date) : "") + in_force(rules));
         if (e.typed) {
             // Behind it he may go on typing, which can change the last tokens: it is read up to the last end of a sentence or a line.
@@ -713,15 +713,15 @@ Json ChatEngine::without_card(const Answer& a) {
     return Json::object({{"type", "again"}, {"ask", Json::object({{"chat", a.id}, {"key", new_id()}, {"again", true}, {"more", more}, {"options", a.options}})}});
 }
 void ChatEngine::work() {
-    prepare(); std::unique_lock<std::mutex> l(queue_); preparing_ = false;
+    prepare(); std::unique_lock<std::mutex> l(queue_); preparing_ = false; learn_at_ = now_s() + 10;
     for (;;) {
-        const auto due = [&] { lapse(); return end_ || !waiting_.empty() || wished() || (unasked_ && open_.dir != early_.dir) || wanted() || !lighten_.empty() || threads_ || (keep_at_ && !unasked_ && now_s() > keep_at_) || now_s() - cleaned_ > clean_every; };
-        while (!due()) if (wishes_.empty() && !early_.who) more_.wait_for(l, std::chrono::duration<double>(std::max(0.0, std::min(cleaned_ + clean_every, keep_at_ && !unasked_ ? keep_at_ : 1e300) - now_s()) + 0.01)); else more_.wait_for(l, std::chrono::seconds(1));  // nobody's secret stays for longer than he asks
+        const auto due = [&] { lapse(); return end_ || !waiting_.empty() || wished() || (unasked_ && open_.dir != early_.dir) || wanted() || !lighten_.empty() || threads_ || (keep_at_ && !unasked_ && now_s() > keep_at_) || (need_->put_off() && now_s() > learn_at_) || now_s() - cleaned_ > clean_every; };
+        while (!due()) if (wishes_.empty() && !early_.who) more_.wait_for(l, std::chrono::duration<double>(std::max(0.0, std::min({cleaned_ + clean_every, keep_at_ && !unasked_ ? keep_at_ : 1e300, need_->put_off() ? learn_at_ : 1e300}) - now_s()) + 0.01)); else more_.wait_for(l, std::chrono::seconds(1));  // nobody's secret stays for longer than he asks
         if (!m_.card_error().empty() && card_failed && !std::exchange(card_told_, true)) card_failed(m_.card_error());  // while nobody waited for an answer
         if (threads_) { m_.set_threads(std::exchange(threads_, 0), true); continue; }
         if (waiting_.empty()) { if (end_) { if (unasked_) close(); return; }
             for (auto& o : lighten_) { places::clear_again(dir_, bin_, o, open_.dir, m_.opt.context); lightened_++; stored_.notify_all(); } lighten_.clear();
-            if (wished()) look_ahead(l); else if (unasked_ && open_.dir != early_.dir) close(); else if (wanted()) read_ahead(l); else if (keep_at_ && !unasked_ && now_s() > keep_at_) keep_notes(l); else daily(); continue; }
+            if (wished()) look_ahead(l); else if (unasked_ && open_.dir != early_.dir) close(); else if (wanted()) read_ahead(l); else if (keep_at_ && !unasked_ && now_s() > keep_at_) keep_notes(l); else if (need_->put_off() && now_s() > learn_at_) { l.unlock(); doing_.reading(0); try { learn_need(WEB); } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); } doing_.now(Activity::IDLE); l.lock(); learn_at_ = now_s() + 10; } else daily(); continue; }
         keep_at_ = 0; now_ = waiting_.front(); std::erase_if(keep_, [&](auto& r) { return r.dir == home(now_->owner) + "/" + now_->id; }); waiting_.pop_front(); stop_ = hurry_ = waited_ = again_ = false; fetched_.clear(); asked_.clear(); about_ = {}; reached_ = false; unreached_.clear(); if (open_.dir != home(now_->owner) + "/" + now_->id) { close(); early_.done = 0; }
         if (early_.typed) early_ = {}; else early_.who.reset();  // this can take long; who still wants it says so again
         line_up(); Answer& a = *now_; Json last; l.unlock(); a.begin(); if (starts) starts();
@@ -734,7 +734,7 @@ void ChatEngine::work() {
         const bool noted = last.str("type") == "done" && !a.gone && vault && (wishes(a.options, a.owner) & NOTES); const Room in = room(a.owner, a.id);
         if (noted) { keep_.push_back(in); if (keep_.size() > 8) keep_.erase(keep_.begin()); } if (!keep_.empty()) keep_at_ = now_s() + rest;
         const auto done = std::move(now_); now_ = nullptr; over(*done, last); stored_.notify_all();  // in this order: who hears of the end may ask the next question
-        storing_ = true; l.unlock(); for (const bool notes : {false, true}) try { if (!notes) store(); else if (noted) write_notes(in, nullptr); } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); } l.lock(); storing_ = false; stored_.notify_all();
+        storing_ = true; l.unlock(); for (const bool notes : {false, true}) try { if (!notes) store(); else if (noted) write_notes(in, nullptr); } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); } l.lock(); storing_ = false; learn_at_ = now_s() + 10; stored_.notify_all();
     }
 }
 
@@ -980,14 +980,15 @@ bool ChatEngine::note_matters(const std::string& question) {
 }
 bool ChatEngine::asked_for(const std::string& wish) { if (!order_->known()) order_->learn(dir_ + "/.need-order.json"); return order_->alone(wish); }
 void ChatEngine::learn_need(int may) {
-    if (!need_->known()) need_->learn(dir_ + "/.need.json");
-    if ((may & NOTES) && !own_->known()) own_->learn(dir_ + "/.need-own.json");
+    const double t0 = now_s(); const auto first = [&](bool own) { std::lock_guard<std::mutex> l(queue_); return end_ || (!own && (need_->put_off() || now_s() - t0 > patience) && (now_ || !waiting_.empty() || threads_ || !lighten_.empty() || (!preparing_ && (wished() || wanted())))); };
+    if (!need_->known() && !(now_ && need_->put_off())) need_->learn(dir_ + "/.need.json", [&] { return first(false); });
+    if ((may & NOTES) && !own_->known()) own_->learn(dir_ + "/.need-own.json", [&] { return first(true); });  // a question waits for this one: without it something of his own could go out
 }
 void ChatEngine::prepare() {
     if (!m_.vocab) return doing_.now(Activity::IDLE);
     doing_.reading(0); if (web_.on()) try { if (*claim_) clear_starts({dir_, Vault()}, ""); const bool his = notes && notes->on(); learn_need(his ? WEB | NOTES : WEB);
         for (const int w : {WEB | NOTES, 0 + WEB}) if (w == WEB || his) {  // with notes a story begins like the second
-            if (w == WEB && his) { std::lock_guard<std::mutex> l(queue_); if (end_ || !waiting_.empty()) break; }
+            if ((w == WEB && his) || need_->put_off()) { std::lock_guard<std::mutex> l(queue_); if (end_ || !waiting_.empty()) break; }  // the question reads its own beginning, which is kept as well
             if (const auto k = beginning(0, "", w); !k.empty()) begin(k, {dir_, Vault()});
         } } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); }
     doing_.now(Activity::IDLE);
@@ -1644,7 +1645,7 @@ Json ChatEngine::answer(Answer& a) {
     if (!goes_on) {
         if (!part.str("text").empty()) in_thought = false;  // where a thought follows text only the tokens know the order
         open(here, msgs);
-        if (const int may = wishes(opt, a.owner); (may & WEB) && !st_->len() && (!need_->known() || ((may & NOTES) && !own_->known()))) { close(); learn_need(may); open(here, msgs); }
+        if (const int may = wishes(opt, a.owner); (may & WEB) && !st_->len() && ((!need_->known() && !need_->put_off()) || ((may & NOTES) && !own_->known()))) { close(); learn_need(may); open(here, msgs); }
         if (const auto end = pending_.end() - std::min<int64_t>(unread_, pending_.size()); end - pending_.begin() > 64 && st_->len() + (int64_t)pending_.size() + m_.opt.max_batch > st_->capacity) {  // what is forgotten has to be known before the question, and be chosen as it was without reading again
             const std::vector<int> again(pending_.begin(), end), rest(end, pending_.end()); std::vector<float> lg(m_.vocab_out()); const double t0 = now_s(); run(again, lg.data(), emit); read_s = now_s() - t0; read_n = (int)again.size(); pending_.insert(pending_.end(), rest.begin(), rest.end());
         }

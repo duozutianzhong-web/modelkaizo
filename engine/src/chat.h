@@ -94,7 +94,7 @@ public:
     std::function<std::string(const std::string& why)> card_failed;          // the graphics card does not compute any more; returns what to say, nothing if the program starts anew without it. Both are set before work()
     void use_threads(int most) { std::lock_guard<std::mutex> l(queue_); threads_ = most; more_.notify_one(); }  // for the model, from the next answer on
     const Activity& activity() const { return doing_; }
-    double clean_every = places::day(), rest = 60;  // rest: seconds after an answer until what is worth keeping of the conversation goes into the notes, see keeper.h
+    double clean_every = places::day(), rest = 60, patience = 15;  // patience: seconds that a question waits while the model learns when to search. rest: seconds after an answer until what is worth keeping of the conversation goes into the notes, see keeper.h
     void open_notes(const Secret& own) { notes = std::make_unique<Notes>(home(Owner(own)), own, [this] { return doing_.what != Activity::IDLE; }); vault = std::make_unique<VaultTools>(*notes, home(Owner(own)), own); }
     std::unique_ptr<Notes> notes;  // of the person whose PC this is; none if nobody is at home here
     std::unique_ptr<VaultTools> vault;  // and what changes them
@@ -238,6 +238,7 @@ private:
     struct Early { std::optional<Owner> who; std::string dir, what; Json question, options; double came = 0, at = 0, done = 0; bool failed = false, typed = false; };
     Early early_;                       // what to read before it is asked, if anything; who: only as long as he asks, dir: of the conversation, what: all of it as text, came: when he asked first, at: last, typed: with a long text in the input field, which is forgotten as soon as nobody asks
     struct Window { std::string key; double came, at; }; std::vector<Window> windows_;  // those that asked for it lately: conversation and files, when they came and when they asked last
+    double learn_at_ = 0;               // when to go on with that if nobody asks
     double keep_at_ = 0;                // when the conversations of keep_ will have rested for long enough; 0: nothing is to be kept
     std::vector<Room> keep_;            // those of which the model has not yet said what is worth keeping, the last one at the end
     std::string reading_early_;         // the folder of the conversation this is being done for right now

@@ -22,7 +22,7 @@ struct {
     std::mutex m; bool fixed = true; std::string step, why; std::map<std::string, std::string> tried; std::function<void(int)> threads;
     std::vector<Limit> all{{.name = "ram", .called = "メモリ", .unit = "GB", .again = true}, {.name = "threads", .called = "CPU", .unit = "コア", .whole = true}, {.name = "gpu", .called = "GPU", .unit = "GB", .least = graphics::kLeast, .again = true}};  // named as in the settings
     bool left = false;  // the next start is without the card
-    bool on = false, ready = false, looked = false; double used = 0; std::string no_card, was, say; graphics::Card card; int number = -1;  // on: the model is there; no_card: why there is none; was: gpu= before what is tried now; say: what there is to say while it is being left
+    bool on = false, ready = false, looked = false; double used = 0; std::string no_card, was, say, view; graphics::Card card; int number = -1;  // on: the model is there; no_card: why there is none; was: gpu= before what is tried now; view: how far the model sees if that is not far. say: what there is to say while it is being left
     bool judged = false, first = false;  // judged: this card, as it is used now, is not slower. first: it is wanted, but the speed without it has to be known before
     double before = 0, seconds = 0; int warm = 0, tokens = 0;  // speed without the card, and what has been written since the start
     Speeds without, now; double would = 0, took = 0; int read = 0;  // the same with reading; with the card: seconds that all of it would have taken without, that it took, and tokens read of these
@@ -74,6 +74,10 @@ void opened(Model& m, const std::function<void(int)>& threads) {
     ram.most = std::max({std::floor(total_ram_bytes() * 0.75 / 1e8) / 10, ram.usual, ram.least});  // the rest is for the system and other programs
     cpu.now = m.pool.most(); cpu.least = 1; cpu.usual = physical_cores(); cpu.most = std::max(cpu.usual, cpu.now);
     s.on = m.card != nullptr; if (s.on) { const auto& i = m.card->info(); s.card = {i.name, double(i.memory) / 1e9, double(i.free) / 1e9}; s.ready = s.looked = true; s.used = double(m.ws->card_bytes()) / 1e9; gpu().now = m.opt.card_memory ? double(m.opt.card_memory) / 1e9 : std::floor(s.card.free * 8) / 10; }
+    s.view.clear(); if (m.shortened && m.opt.context < 32768) {
+        const int64_t k = std::max<int64_t>(1, m.opt.context / 1000); const std::string many = k >= 10 ? std::to_string(k / 10) + "万" + (k % 10 ? std::to_string(k % 10) + "千" : "") : std::to_string(k) + "千";
+        s.view = "メモリの上限が" + text(ram, ram.now) + "GBなので、一度に見渡せる長さを約" + many + "トークンにしました。" + (ram.now > ram.most - 0.05 ? "" : s.fixed || ram.given ? "起動するときの --ram を増やすと長くなります。" : "「設定」の「速さと使う量」でメモリの上限を上げると長くなります。"); std::printf("%s\n", s.view.c_str());
+    }
     if (!s.fixed && !cpu.given && m.opt.threads > 0) m.set_threads(m.opt.threads, true);  // the most it may take, not how many it has to
 }
 void works() {
@@ -84,7 +88,7 @@ void works() {
 
 Json state(bool look) {
     if (bool on; look) { { std::lock_guard<std::mutex> g(s.m); on = s.on; } if (!on) { graphics::Card c; std::string why; const bool ready = graphics::look(s.number, c, why); std::lock_guard<std::mutex> g(s.m); s.card = c; s.ready = ready; s.no_card = why; s.looked = true; } }
-    std::lock_guard<std::mutex> g(s.m); Json j = Json::object({{"free", free_ram()}}); if (s.fixed) j.set("fixed", true); if (!s.step.empty()) j.set("step", s.step); if (!s.why.empty()) j.set("why", s.why);
+    std::lock_guard<std::mutex> g(s.m); Json j = Json::object({{"free", free_ram()}}); if (s.fixed) j.set("fixed", true); if (!s.step.empty()) j.set("step", s.step); if (!s.why.empty()) j.set("why", s.why); if (!s.view.empty()) j.set("view", s.view);
     for (auto& l : s.all) if (&l != &gpu()) { Json x = Json::object({{"now", l.now}, {"least", l.least}, {"most", l.most}, {"usual", l.usual}}); if (l.given) x.set("given", true); j.set(l.name.c_str(), x); }
     Limit& l = gpu(); l.usual = std::max(l.least, std::floor(s.card.free * 8) / 10); l.most = std::max(l.usual, std::floor(s.card.memory * 10) / 10); Json x = Json::object({{"on", s.on}, {"ready", s.ready}, {"compared", s.on ? s.before > 0 : s.tokens >= kCompared / 2}});
     if (s.ready) for (auto& [k, v] : {std::pair<const char*, double>{"memory", s.card.memory}, {"free", s.card.free}, {"least", l.least}, {"most", l.most}, {"usual", l.usual}, {"now", s.on ? tenths(l.now) : l.usual}, {"used", s.used}}) x.set(k, v);

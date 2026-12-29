@@ -128,6 +128,7 @@ int main(int argc, char** argv) try {
         const auto lies = [&](const char* n) { return std::filesystem::exists(fs_path(a.s("dir")) / n); };
         if (door.own() && (chat.plain() || lies(".rules") || lies(".files"))) { if (chat.plain()) std::printf("前からある会話を、あなただけが開ける形に変えています...\n"); std::fflush(stdout); if (const int n = chat.adopt(*door.own())) std::printf("前からある会話%d件を引き継ぎました。元の形に戻す方法は、docs/はじめかた.mdの「前の版の会話」にあります。\n", n); if (const int n = chat.plain()) std::printf("%d件は変えられませんでした。前の形のまま残してあります。\n", n); }
         if (door.own()) chat.open_notes(*door.own());
+        if (const char* e = std::getenv("MK_SLOW")) m.on_layer = [t = std::atof(e)](double) { std::this_thread::sleep_for(std::chrono::duration<double>(t)); };  // for tests: as if the weights came from a slow SSD, until the first long text is read
         card_works(m); limits::opened(m, [&chat](int n) { chat.use_threads(n); }); chat.answered = limits::answered; chat.has_read = limits::has_read; chat.card_failed = limits::card_failed; if (guided) { models_here::opened(none ? "" : o.path, a.s("dir"), [&chat] { chat.leave_off(); }, [&chat] { return chat.idle(); }); if (!none) other_model::opened(o.path); chat.starts = other_model::asked; chat.ends = other_model::ended; } serve(chat, monitor, door, tunnel, (int)a.f(a.opt.count("at") ? "at" : "port", 8080), guided);
     }
     if (cmd == "link") { std::printf("e=%s\n", relay_address().c_str()); return 0; }  // the part of a link by which browsers know this PC through a relay
@@ -189,6 +190,9 @@ int main(int argc, char** argv) try {
         { auto r = m.new_state(); const int from = std::max(1, n - 20); m.forward(*r, ids.data(), from, lg.data(), 0);  // a question on the side before every token, taken back in full
           for (int i = from; i < n; i++) { m.forward(*r, ids.data(), 1 + i % kUndo, lg.data(), 1); m.accept(*r, 0); m.forward(*r, &ids[i], 1, lg.data(), 1); }
           check("tokens taken back leave no trace", diff() == 0 && greedy(*r, 12) == want); }
+        { auto r = m.new_state(); const int part = n / 2; bool can = true; m.forward(*r, ids.data(), part, lg.data(), 0); m.accept(*r, part); m.forward(*r, ids.data(), std::min(n, m.opt.max_batch), lg.data(), 0);  // nor a long pass, for models that can do it
+          try { m.accept(*r, 0); } catch (const std::exception&) { can = false; }
+          if (can) { for (int i = part; i < n; i++) m.forward(*r, &ids[i], 1, lg.data(), 1); check("nor does a long pass that is taken back", diff() == 0 && greedy(*r, 12) == want); } }
         {   // questions asked along with a text, against the same ones asked one after the other, in short and long pieces; the context is small enough that old blocks are dropped on the way
             auto one = m.new_state(dir + "/c", Vault()), r = m.new_state(dir + "/a", Vault()); bool same = true; int together = 0; size_t at = 0; auto next = [&](int k) { std::vector<int> t; while (k--) t.push_back(ids[at++ % ids.size()]); return t; };
             const auto equal = [&](const float* x, const float* y) { same = same && !std::memcmp(x, y, size_t(m.vocab) * 4); };
@@ -232,6 +236,13 @@ int main(int argc, char** argv) try {
             x = small->new_state(dir + "/x", Vault()); const int before = small->ws->guests(); run(*x, 0, part); const int some = small->ws->guests(); const auto got = far(*small, *x); const int after = small->ws->guests();
             std::printf("  %d experts in the memory of a long conversation, %d after the first tokens, then %d\n", before, some, after); check("lending the memory of the index leaves no trace", some > after && got == wanted);
             small.reset(); x.reset();  // in this order too
+        }
+        if (m.can_guess() && std::filesystem::exists(fs_path(o.path + ".guess"))) {  // the limit that nobody has set is not raised for guesses: with just enough room for the model it does without them
+            Options q = o; q.card = kNoCard; q.ram = 0; q.draft = false; const uint64_t usual = usual_ram_bytes(); const auto open = [&](uint64_t besides, bool draft, uint64_t ram) { q.besides = besides; q.draft = draft; q.ram = ram; return open_model(q); };
+            uint64_t yes = 0; for (uint64_t no = usual; no - yes > 1;) { const uint64_t x = yes + (no - yes) / 2; bool ok = false; try { ok = open(x, false, 0)->opt.ram == usual; } catch (const std::exception&) {} (ok ? yes : no) = x; }
+            { auto a = open(yes, true, 0); check("the usual limit is not raised for guesses", a->opt.ram == usual && !a->can_guess()); }
+            { auto a = open(yes, true, usual + usual / 10); check("a limit that somebody has set has room for them", a->opt.ram == usual + usual / 10 && a->can_guess()); }
+            if (const uint64_t more = usual / 100; usual_ram_bytes(usual + more) >= usual + more) { auto a = open(yes + more, true, 0); check("it is raised for the model alone", a->opt.ram > usual && !a->can_guess()); }
         }
         if (m.card) {  // which then breaks: no wrong state may be written, whether a conversation is in a pass there or not
             const auto fails = [](auto f) { try { f(); return false; } catch (const std::exception&) { return true; } };
