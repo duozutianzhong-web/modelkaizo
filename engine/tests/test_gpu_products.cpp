@@ -89,14 +89,14 @@ int wrong(Gpu& g, ExpertProducts& P, const std::vector<Layer>& all_layers) {
     return bad;
 }
 int main(int argc, char** argv) {
-    const Kind D3{"D3", Fmt::D3, LUT_IQ3XXS}, Y3{"Y3", Fmt::Y3, LUT_IQ3S}, N4{"N4", Fmt::N4, LUT_IQ4}, N4S{"N4 of IQ3_S", Fmt::N4, LUT_IQ3S}, K5{"K5", Fmt::K5, 0}, B8{"B8", Fmt::B8, 0}, K4{"K4", Fmt::K4, 0}, Q4{"Q4", Fmt::Q4, 0};
+    const Kind D3{"D3", Fmt::D3, LUT_IQ3XXS}, Y3{"Y3", Fmt::Y3, LUT_IQ3S}, N4{"N4", Fmt::N4, LUT_IQ4}, N4S{"N4 of IQ3_S", Fmt::N4, LUT_IQ3S}, K5{"K5", Fmt::K5, 0}, B8{"B8", Fmt::B8, 0}, K4{"K4", Fmt::K4, 0}, Q4{"Q4", Fmt::Q4, 0}, K6{"K6", Fmt::K6, 0};
     std::string why; int bad = 0; std::vector<Layer> real; if (argc > 1) real = real_layers(argv[1]);
     for (const bool plain : {false, true}) {
         auto g = Gpu::open(0, 0, why, plain); if (!g) { std::printf("%s\n", why.c_str()); return 77; }
         if (!plain && !g->info().dot) continue;
         std::printf("%s fast integer products\n", plain ? "without" : "with"); ExpertProducts P(*g);
         // Two layers of different size at a time.
-        const Kind* const pairs[][4] = {{&D3, &Y3, &K5, &K5}, {&D3, &N4, &D3, &D3}, {&D3, &N4S, &D3, &K5}, {&Y3, &Y3, &N4, &N4}, {&K5, &D3, &N4S, &N4S}, {&B8, &B8, &K5, &B8}, {&K4, &K4, &Q4, &Q4}, {&Q4, &B8, &K4, &K5}};
+        const Kind* const pairs[][4] = {{&D3, &Y3, &K5, &K5}, {&D3, &N4, &D3, &D3}, {&D3, &N4S, &D3, &K5}, {&Y3, &Y3, &N4, &N4}, {&K5, &D3, &N4S, &N4S}, {&B8, &B8, &K5, &B8}, {&K4, &K4, &Q4, &Q4}, {&Q4, &B8, &K4, &K5}, {&K6, &K6, &K4, &K6}};
         for (auto& k : pairs) { const std::vector<Layer> two{random_layer(*k[0], *k[1], 2), random_layer(*k[2], *k[3], 5)}; if (two[0].size == two[1].size) { std::printf("of the same size\n"); return 1; } bad += wrong(*g, P, two); }
         if (!real.empty()) { std::printf("  of the model:\n"); bad += wrong(*g, P, real); }
     }

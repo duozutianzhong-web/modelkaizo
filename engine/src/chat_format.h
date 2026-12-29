@@ -69,6 +69,7 @@ struct ChatFormat {
     // The first question adds what open() was given and could not say; later ones stand behind what is told then.
     Pieces question(const std::string& text, bool think, bool first, const std::string& told = "", const std::vector<Function>& known = {}) const;
     Pieces answer(bool think, bool after_result = false) const;  // invites a reply
+    Pieces thoughts_begin() const { return {{true, think_on.empty() ? thought_a : ""}}; }  // behind answer(true), if the first thought is given to the model: with some it would begin it itself
     Pieces answered(const std::string& thought, const std::string& text, bool calls = false, bool after_result = false) const;  // a finished reply, except for its end
     std::string end(bool in_thought, bool calls) const;          // what a reply ends with that got this far
     // Ends a thought from outside, in the words Qwen recommends for a limit to thinking; the reply follows.

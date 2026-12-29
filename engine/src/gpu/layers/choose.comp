@@ -1,0 +1,40 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "room.glsl"
+// Softmax over the experts, the best TOP of them and their weights, as Model::moe makes them. One work group for a token. expert.comp wants 8: those that are too many stand
+// in front and name the first real one again, as there the last of equal ones counts.
+layout(constant_id = 0) const uint EXPERTS = 256;
+layout(constant_id = 1) const uint TOP = 8;
+layout(constant_id = 2) const uint SHARES = 1;  // 1: the weights of the chosen ones add up to 1
+layout(local_size_x = 64) in;
+layout(push_constant) uniform Push { uint x, step_in, picks, factor, tilt; float scale; } p;  // factor, tilt (added to x): in the room of the layer, for each expert, or none
+const uint FIRST = 8 - TOP;
+shared float q[EXPERTS]; shared float part[64]; shared float all; shared uint id[TOP];
+
+void main() {
+    if (stopped()) return;
+    const uint t = gl_WorkGroupID.x, l = gl_LocalInvocationIndex;
+    float top = uintBitsToFloat(0xff7fffffu); for (uint i = l; i < EXPERTS; i += 64) { q[i] = get(p.x + t * p.step_in + i); if (p.tilt != NONE) q[i] = sum_of(q[i], constant(p.tilt + i)); top = max(top, q[i]); }
+    part[l] = top; barrier();
+    if (l == 0) { for (uint i = 1; i < 64; i++) top = max(top, part[i]); all = top; }
+    barrier();
+    for (uint i = l; i < EXPERTS; i += 64) q[i] = vexp(sum_of(q[i], -all));
+    barrier();
+    if (l < 8) { float a = 0; for (uint i = l; i < EXPERTS / 8 * 8; i += 8) a = sum_of(a, q[i]); part[l] = a; }
+    barrier();
+    if (l == 0) { float s = 0; for (uint i = 0; i < 8; i++) s = sum_of(s, part[i]); for (uint i = EXPERTS / 8 * 8; i < EXPERTS; i++) s = sum_of(s, q[i]); all = divide(1.0, s); }
+    barrier();
+    for (uint i = l; i < EXPERTS; i += 64) q[i] = product_of(q[i], all);
+    barrier();
+    for (uint i = l; i < EXPERTS; i += 64) {  // its place: how many are better, or as good with a smaller number
+        const float x = q[i]; uint before = 0; for (uint j = 0; j < EXPERTS; j++) before += q[j] > x || (q[j] == x && j < i) ? 1 : 0;
+        if (before < TOP) id[before] = i;
+    }
+    barrier();
+    if (l == 0) { float s = 0; for (uint i = 0; i < TOP; i++) s = sum_of(s, q[id[i]]); all = s; }
+    barrier();
+    if (l >= 8) return;
+    const uint to = p.picks + t * 16 + l, e = id[l < FIRST ? 0 : l - FIRST]; float w = l < FIRST ? 0.0 : product_of(SHARES == 1 ? divide(q[e], all) : q[e], p.scale);
+    if (p.factor != NONE) w = product_of(w, constant(p.factor + e));
+    b[to] = e; set(to + 8, w);
+}

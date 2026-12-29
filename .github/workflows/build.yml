@@ -139,9 +139,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:  # Chrome's is slow: on Windows the tests of the parts and the models run beside each other
-        include: [{ os: ubuntu-24.04, tests: parts models }, { os: windows-2022, tests: parts }, { os: windows-2022, tests: 1/3 }, { os: windows-2022, tests: 2/3 }, { os: windows-2022, tests: 3/3 }]
+        include: [{ os: ubuntu-24.04, tests: parts }, { os: ubuntu-24.04, tests: 1/2 }, { os: ubuntu-24.04, tests: 2/2 }, { os: windows-2022, tests: parts }, { os: windows-2022, tests: 1/4 }, { os: windows-2022, tests: 2/4 }, { os: windows-2022, tests: 3/4 }, { os: windows-2022, tests: 4/4 }]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 40
     env: *env
     steps:
       - *source
@@ -185,7 +185,7 @@ jobs:
       matrix:
         include: [{ kind: address, models: 1/8 }, { kind: address, models: 5/8 }, { kind: address, models: notes }, { kind: address, models: changes }, { kind: thread }]
     runs-on: ubuntu-24.04
-    timeout-minutes: 24
+    timeout-minutes: 35
     env:
       CMAKE_GENERATOR: Ninja
       CMAKE_CXX_COMPILER_LAUNCHER: ccache
@@ -206,7 +206,7 @@ jobs:
           restore-keys: ccache-${{ matrix.kind }}-
       - run: engine/tests/again.sh sudo apt-get update && engine/tests/again.sh sudo apt-get install -y ccache && engine/tests/again.sh python -m pip install numpy gguf && ccache --zero-stats
       - run: engine/tests/sanitize.sh ${{ matrix.kind }} build ${{ matrix.models }}
-        timeout-minutes: 21  # a fault may stand still
+        timeout-minutes: 32  # a fault may stand still; a machine without AVX-512 takes 21 for Qwen4
       - if: always()
         run: ccache --show-stats
   once:  # what does not depend on the system: reading files, the relay, and the page in a browser against a scripted engine

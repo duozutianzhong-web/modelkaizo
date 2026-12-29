@@ -1,0 +1,19 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "room.glsl"
+// What the chosen experts have made, added up for each token in the order of their numbers. One work group for a token.
+layout(constant_id = 0) const uint TOP = 8;
+layout(local_size_x = 64) in;
+layout(push_constant) uniform Push { uint picks, outs, step_in, dim, y, bias; } p;  // outs: [token][8][step_in]; bias: in the room of the layer, [expert][dim], or none
+shared uint order[TOP];
+
+void main() {
+    if (stopped()) return;
+    const uint t = gl_WorkGroupID.x, l = gl_LocalInvocationIndex, at = p.picks + t * 16 + 8 - TOP, from = p.outs + (t * 8 + 8 - TOP) * p.step_in;
+    if (l < TOP) { uint before = 0; for (uint j = 0; j < TOP; j++) before += b[at + j] < b[at + l] ? 1 : 0; order[before] = l; }
+    barrier();
+    for (uint k = l; k < p.dim; k += 64) {
+        float a = 0; for (uint i = 0; i < TOP; i++) { const uint r = order[i]; float x = get(from + r * p.step_in + k); if (p.bias != NONE) x = sum_of(x, constant(p.bias + b[at + r] * p.dim + k)); a = mul_add(x, get(at + 8 + r), a); }
+        set(p.y + t * p.dim + k, a);
+    }
+}

@@ -1,14 +1,17 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
 #include "room.glsl"
-// Between two products, element by element. WHAT 0: x as it is, 1: x * sigmoid(g), 2: gelu(x) * g, tanh-shaped, 3: silu(x) * g.
+// Between two products, element by element. WHAT 0: x as it is, 1: x * sigmoid(g), 2: gelu(x) * g, tanh-shaped, 3: silu(x) * g, 4: min(x, CLAMP) * sigmoid(1.702 of it) * (g within CLAMP + 1).
 layout(constant_id = 0) const uint WHAT = 0;
+const float CLAMP = 7.0;
 layout(local_size_x = 64) in;
-layout(push_constant) uniform Push { uint x, step_x, g, step_g, have, to, record, nc; } p;  // as in norm.comp; have: inputs that are there, the others are zeros
+layout(push_constant) uniform Push { uint x, step_x, g, step_g, have, to, record, nc, picks, bias_x, bias_g; } p;  // as in norm.comp; have: inputs that are there, the others are zeros. bias_x, bias_g: of an expert, in the room of the layer; then x and g have 8 rows for a token, and picks says whose
 
 float value(uint t, uint i) {
-    const float x = get(p.x + t * p.step_x + i); if (WHAT == 0) return x;
-    const float g = get(p.g + t * p.step_g + i); if (WHAT == 1) return product_of(x, vsigmoid(g));
+    float x = get(p.x + t * p.step_x + i); if (WHAT == 0) return x;
+    float g = get(p.g + t * p.step_g + i); if (p.bias_x != NONE) { const uint at = b[p.picks + t / 8 * 16 + t % 8] * p.have + i; x = sum_of(x, constant(p.bias_x + at)); g = sum_of(g, constant(p.bias_g + at)); }
+    if (WHAT == 1) return product_of(x, vsigmoid(g));
+    if (WHAT == 4) { x = min(x, CLAMP); return product_of(product_of(x, sum_of(clamp(g, -CLAMP, CLAMP), 1.0)), vsigmoid(product_of(1.702, x))); }
     if (WHAT == 3) return product_of(product_of(x, vsigmoid(x)), g);
     const float a = product_of(product_of(x, 0.79788456080286535588), mul_add(product_of(0.044715, x), x, 1.0)); return product_of(product_of(x, vsigmoid(sum_of(a, a))), g);
 }

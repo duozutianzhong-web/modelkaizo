@@ -130,6 +130,12 @@ def new_folder(d):  # whoever unpacks a new version into another folder goes on 
         if '準備ができました' in p.words(): break
         time.sleep(0.1)
     t = titles(p); check(t == ['alt', 'neu'], 'and begins when the first one is closed', [t, p.words()]); p.end(); p.said.close(); shutil.rmtree(os.path.join(d, 'besetzt'))
+    # A program whose window has just been closed can hold the folder for a moment longer than its port. Here it holds it, and is seen on none of the ports that are looked at.
+    s = start(out, b, chats); p = Started(out, b, chats, me, wait=False); time.sleep(3); waits = p.p.poll() is None and '準備ができました' not in p.words(); s.end(); s.said.close()
+    for _ in range(300):
+        if '準備ができました' in p.words() or p.p.poll() is not None: break
+        time.sleep(0.1)
+    check(waits and p.p.poll() is None and titles(p) == ['alt', 'neu'], 'opened again before the last one has ended, it waits for that', p.words()); p.end(); p.said.close()
     with start(out, b, chats) as s:
         f = text(s, 'wartet'); o = start(out, a)
         with o: quiet(o); send(o, text='zwei'); send(s, text='mit', files=[f]); quiet(s); quiet(o); t = titles(s); check(t == titles(o) == ['alt', 'mit', 'neu', 'zwei'] and any(x.endswith('/files/' + f) for x in tree(chats)), 'opened later, it takes nothing away from the new one', [t, tree(chats)])
