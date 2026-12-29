@@ -50,6 +50,7 @@ struct ChatFormat {
     std::string call_mark;                   // the token that begins a call; empty: the text itself tells
     std::string call_a, name_a, name_b, call_b;  // once per reply, before a name, between it and the arguments, after them
     std::string key_a, key_b, value_b;       // around each argument; empty: they form a JSON object
+    std::string around_text;                 // if not empty: the arguments form an object with bare names, and this mark stands on both sides of every text
     std::string call_end;                    // of a reply that ends with a call
     bool call_alone = false;                 // a call stands in place of think_off
     std::string result_a, result_b;
