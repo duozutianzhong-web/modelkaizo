@@ -1,4 +1,5 @@
 // What the program says when it had to keep short how far the model sees.
+#include <algorithm>
 #include <cstdio>
 #include "pc_limits.h"
 #include "transformer.h"
@@ -19,5 +20,13 @@ int main() {
     // The 26B with experts: 1.5 GB of other weights, 12.6 of experts, 1.8 for the conversation, the guesser and work.
     const auto guesses = [](double ram, double card) { return std::string(Transformer::room_to_guess(uint64_t(ram * 1e9), 1800000000, 1500000000, uint64_t(card * 1e9), 12600000000) ? "guesses" : "none"); };
     check(guesses(5, 0), "none", "with little room experts are worth more than guesses"); check(guesses(5, 6.4), "guesses", "weights on the card take no RAM"); check(guesses(6, 0), "guesses", "a limit with room for both"); check(guesses(5, 0.3), "none", "a card that takes few of them");
+    // The 31B in 3 bits, 60 layers of 197 MB, on a card with 7 GB for it: which layers stay there, are computed here, or come for their turn.
+    const auto shares = [](double ram, double bus, double disk) {
+        std::vector<uint64_t> bytes(60, 197500000), beside(60, 17800000); WeightStore::Carry c; c.layers = -1; c.paces = {1 / 200e9, 1 / (bus * 1e9), 1 / 30e9, 1 / (disk * 1e9)}; c.room = [&](uint64_t) { return uint64_t(ram * 1e9); };
+        std::string r; for (auto s : WeightStore::shares(bytes, beside, 6960000000, c)) r += "hsc"[s]; return r;
+    };
+    const auto count = [](const std::string& s, char k) { return std::to_string(std::count(s.begin(), s.end(), k)); };
+    const std::string fast = shares(8, 22, 3), slow = shares(8, 12, 3); check(count(fast, 'c'), "16", "layers that come over a fast bus"); check(count(slow, 'c'), "10", "and over a slow one"); check(fast.find("cc") == std::string::npos ? "never" : "twice", "never", "one after the other");
+    check(shares(3, 22, 3), "", "none if the SSD holds up the pass"); check(shares(8, 2, 3), "", "none if the bus is slower than the processor");
     return bad != 0;
 }

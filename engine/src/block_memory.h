@@ -12,12 +12,6 @@ struct Seen { const int8_t* data; const uint16_t* scale; int64_t pos; int r, slo
 // Blocks lie in fixed slots. A block's position is its rank by age, so the positions the model sees stay within the
 // capacity however long the conversation gets.
 struct BlockState : State {
-    // Memory that is filled from its beginning, and holds experts where it is not needed yet.
-    struct Lent {
-        std::weak_ptr<WeightStore> store; std::vector<int> in; size_t next = 0;  // weak: the model may be gone before its last conversation
-        void lend(const std::shared_ptr<WeightStore>& ws, uint8_t* p, uint64_t bytes) { store = ws; in = ws->move_in(p, bytes); }
-        void claim(const uint8_t* end, bool over) { if (next < in.size()) if (auto w = store.lock()) for (; next < in.size() && w->slot_memory(in[next]) < end; next++) w->move_out(in[next], over); }
-    };
     struct Attn { Buffer scale, index, index_scale; Lent of_scale, of_index; std::vector<float> raw; int64_t open_from = 0; };  // raw: what the index keys of recent tokens are made from
     std::vector<Attn> attn;             // by attention layer
     std::vector<int32_t> slots;         // by age
@@ -44,7 +38,7 @@ public:
     std::vector<Memory> memory_files(uint64_t form) const override { return {{".kv", KvStore::kBlock}, {".rec", form && form != form_.now ? kOlderRecord : sizeof(BlockRecord)}}; }
 
 protected:
-    explicit BlockModel(const Options& o) : Model(o) { if (opt.context <= 0) opt.context = 1048576; opt.max_batch = (int)std::min<int64_t>(opt.max_batch, std::max<int64_t>(64, opt.context / 4)); }  // so that there is always room for one more
+    explicit BlockModel(const Options& o) : Model(o) { if (opt.context <= 0) opt.context = 1048576; full_batch_ = opt.max_batch = (int)std::min<int64_t>(opt.max_batch, std::max<int64_t>(64, opt.context / 4)); }  // so that there is always room for one more
     enum { S_THREAD = S_FIRST, S_BLOCK_FIRST };
     struct Forms { uint64_t now, unchecked, older; } form_{};  // what saved states begin with; unchecked: those that belong to records without checksums
     struct Index { int heads, dim, top, raw; } ix_{};  // query heads, key length, blocks to look at, floats kept per token to make keys from

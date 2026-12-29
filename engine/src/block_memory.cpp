@@ -34,7 +34,7 @@ void BlockModel::init_blocks(BlockState& s, int layers, const std::string& kv_pa
     s.kv = std::make_unique<KvStore>(layers, (int)blocks, kv_path.empty() ? SIZE_MAX : opt.kv_ram / KvStore::kBlock, kv_path, v, 32);
     // Most conversations never fill it, so until then it holds experts.
     for (auto& a : s.attn) { a.of_scale.lend(ws, a.scale.p, a.scale.n); a.of_index.lend(ws, a.index.p, a.index.n); }  // first: it stays unused the longest
-    BlockState::Lent kv; kv.lend(ws, s.kv->ram(), std::min<uint64_t>(s.kv->ram_bytes(), opt.kv_ram));
+    Lent kv; kv.lend(ws, s.kv->ram(), std::min<uint64_t>(s.kv->ram_bytes(), opt.kv_ram));
     s.kv->lend([kv](const uint8_t* end, bool over) mutable { kv.claim(end, over); });
 }
 void BlockState::reach(int n, bool over) {

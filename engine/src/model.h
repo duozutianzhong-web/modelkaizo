@@ -36,6 +36,7 @@ struct Options {
     uint64_t cache = ~uint64_t(0);  // at most so much of it for experts; for tests
     int card = kNoCard;        // number of the graphics card to use, kAnyCard: the best one with memory of its own
     uint64_t card_besides = 0;  // so much of its memory stays free of experts, for what the program computes there besides the model
+    int card_carries = -1;     // so many of the layers that it has no room for come to it for their turn in every pass, an even number; -1: as many as make a pass shorter
     uint64_t card_memory = 0;  // at most so much of its memory; 0 = 80% of what is free there
     int64_t context = 32768; // tokens the attention memory holds, reserved up front; 0 = as many as the model and the budget allow
     uint64_t kv_ram = uint64_t(100) << 20;  // for attention memory; the rest is read from SSD when a token looks at it, which is little
@@ -90,6 +91,8 @@ public:
     virtual void load(State& s, const std::string& file, const Vault& v) = 0;  // s: fresh from new_state() with the same files
     virtual bool can_guess() const { return false; }
     static constexpr size_t kCardWork = size_t(32) << 20;  // for the vectors on the graphics card
+    virtual bool card_carries() const { return false; }  // whether layers can come to it for their turn: all of their weights, and nothing else reads them
+    WeightStore::Paces paces();  // measured in a few tenths of a second; all 0 if the card cannot fetch and compute at the same time, or not with the same bits as one after the other: that is tried here
     virtual std::vector<uint64_t> card_beside() const { return {}; }  // what layers need there besides their matrices: WeightStore::load()
     virtual uint64_t card_work() const { return 0; }  // how much more than kCardWork the room for vectors on the graphics card takes
     virtual bool keeps_all(bool /*in_pass*/) const { return false; }  // whether a conversation is still whole when the card breaks, between passes or in one
@@ -111,8 +114,10 @@ public:
     Tokenizer tok;
     std::unique_ptr<Gpu> card;  // null without one
     int card_experts = 0;       // so many experts have a place there; 0: they are computed here
+    int card_comes = 0;         // layers that come there for their turn, see Options::card_carries
+    int card_lent = 0;          // and so many more as long as the conversation does not need the room
     const std::string& card_error() const { return card_error_; }  // the card is lost; nothing can be computed any more
-    void lose_card(const std::string& why) { card_error_ = why; if (card) card->lose(); }  // from now on every pass says so
+    void lose_card(const std::string& why) { card_error_ = why; if (card) card->lose(); if (card_comes) Gpu::alone(why); }  // from now on every pass says so
     std::shared_ptr<WeightStore> ws;
     ThreadPool pool;
     Timing time;
@@ -183,7 +188,7 @@ protected:
     // pass takes on top of it.
     void open_card();  // if one is wanted
     void open_weights(uint64_t work, uint64_t batch, int layers);
-    int layers_in_all = 1;
+    int layers_in_all = 1; int full_batch_ = opt.max_batch; static constexpr int kShortBatch = 512;  // what was wished for: opt.max_batch is less if that keeps all weights in RAM
     void meet(State& s) { card_sound(); if (!s.met) ws->new_subject(); s.met = true; }  // at the start of every pass
     void enter(int layer) { card_sound(); if (halt) throw std::runtime_error("halted"); if (on_layer) on_layer(double(layer) / std::max(layers_in_all, 1)); const double t = now_s(); ws->use(layer); const double w = now_s() - t; time.load += w; time.io_wait += w; }  // before computing a layer of the main pass
 
