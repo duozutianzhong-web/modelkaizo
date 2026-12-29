@@ -9,6 +9,7 @@
 //         R "seconds MB ms rows columns root net port port ...\n" command       MB: for it, 0 for all; ms: the time of day since 1970; ports besides 80, 443, 22 and 9418
 //         I input   C end of input   K stop   T "rows columns" of the terminal
 //         Y id 1 or 0: connected or not   B id data   X id: no more data   Z id: closed   W id n (4 bytes): so many bytes of B have been taken
+//         N bytes: chance from the host. A PC that starts from a kept state would otherwise throw the same dice each time
 //   here: H version   O output   E errors   M path 0 data: a file that is new or changed   G path: one that is gone
 //         D "code late cut memory ms"   late: its time was over; cut: files beyond the limits; memory: it wanted more than there is
 //         U id port (2 bytes) name: a connection is wanted   B X Z W as above
@@ -181,7 +182,8 @@ static void part_from(struct connection *c, int tell) { if (tell) of_id('Z', id_
 static void move(struct connection *c, int can) {
     static char b[PART]; const int i = c - line; const ssize_t w = drain(&c->out, c->fd); if (w < 0) { part_from(c, 1); return; }
     if ((c->taken += w) >= WINDOW / 4 || (c->taken && EMPTY(c->out))) { const u32 n = c->taken; of_id('W', id_of[i], &n, 4); c->taken = 0; }
-    if (c->closing && EMPTY(c->out)) { if (c->closing == 2) { part_from(c, 0); return; } syscall(__NR_shutdown, c->fd, 1); c->closing = 3; }
+    if (c->closing && EMPTY(c->out)) { if (c->closing == 2) { part_from(c, 1); return; } if (c->closing == 1) syscall(__NR_shutdown, c->fd, 1); c->closing = 3; }
+    if ((can & POLLERR) || (c->ended && c->closing == 3)) { part_from(c, 1); return; }
     if (!(can & (POLLIN | POLLHUP | POLLERR)) || c->ended || sent[i] >= WINDOW) return;
     const ssize_t n = read(c->fd, b, sizeof b); if (n > 0) { of_id('B', id_of[i], b, n); sent[i] += n; } else if (!n) { of_id('X', id_of[i], 0, 0); c->ended = 1; } else if (errno != EAGAIN) { part_from(c, 1); return; }
 }
@@ -275,10 +277,11 @@ static void arrived(char kind, char *b, u32 n) {  // b has a zero after its end
     if (kind == 'R') run(b);
     else if (kind == 'I') { if (pid && in >= 0 && !no_more_keys) push(&keys, b, n); }
     else if (kind == 'C') { if (screen >= 0) push(&keys, "\4", 1); else no_more_keys = 1; }
+    else if (kind == 'N' && n <= 256) { struct { int bits, size; char b[256]; } x = {n * 8, n, {0}}; memcpy(x.b, b, n); const int f = open("/dev/urandom", O_RDWR); if (ioctl(f, 0x40085203 /* RNDADDENTROPY */, &x) || ioctl(f, 0x5207 /* RNDRESEEDCRNG */, 0)) say("no new chance", ""); close(f); }
     else if (kind == 'K') { if (pid) kill_all(); }
     else if (kind == 'T') { char *e; const int r = strtol(b, &e, 10); const struct winsize w = {r, strtol(e, 0, 10), 0, 0}; if (screen >= 0) ioctl(screen, TIOCSWINSZ, &w); }
     else if (!c) return;
-    else if (kind == 'Y') { if (n > 4 && b[4]) c->open = 2; else part_from(c, 0); }
+    else if (kind == 'Y') { if (n > 4 && b[4]) c->open = 2; else part_from(c, 1); }
     else if (kind == 'B') push(&c->out, b + 4, n - 4);
     else if (kind == 'X') { if (!c->closing) c->closing = 1; }
     else if (kind == 'Z') { c->closing = 2; }
@@ -318,11 +321,11 @@ int main(void) {
         if (p[1].revents) { char b[128]; while (read(ended, b, sizeof b) > 0) {} reap(); }
         if (pid && p[2].revents && out >= 0) hear(&out, 'O');
         if (pid && p[3].revents && err >= 0) hear(&err, 'E');
-        if (pid && in >= 0) { if (drain(&keys, in) < 0 || (no_more_keys && EMPTY(keys))) { if (in != screen) close(in); in = -1; drop(&keys); } }
         if (p[5].revents && dns >= 0) answer_name();
         for (int i = 0; i < doors_now; i++) if (p[6 + i].revents) come_in(door[i]);
         for (int i = 0; i < CONNECTIONS; i++) if (line[i].open == 2 && p[lines + i].fd == line[i].fd) move(&line[i], p[lines + i].revents);
         if (p[0].revents) host();
+        if (pid && in >= 0) { if (drain(&keys, in) < 0 || (no_more_keys && EMPTY(keys))) { if (in != screen) close(in); in = -1; drop(&keys); } }
         if (pid && child && now_ms() >= until_ms) { late = 1; kill_all(); until_ms = now_ms() + 1000; }
         if (pid && !child && ((out < 0 && err < 0) || now_ms() >= gone_ms + 200)) finish();
     }

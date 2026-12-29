@@ -466,6 +466,29 @@ bool Child::ended(int& code, double seconds) {
     DWORD c = 1; GetExitCodeProcess(h_, &c); code = (int)c; return true;
 }
 void Child::stop() { if (!h_) return; TerminateProcess(h_, 1); WaitForSingleObject(h_, INFINITE); CloseHandle(h_); h_ = nullptr; }
+Piped::Piped(const std::string& file, const std::vector<std::string>& args, uint64_t most) {
+    std::wstring line = quoted(file); for (auto& a : args) line += L" " + quoted(a);
+    HANDLE in[2] = {}, out[2] = {}; SECURITY_ATTRIBUTES a{sizeof a, nullptr, TRUE}; if (!CreatePipe(&in[0], &in[1], &a, 1 << 18)) fail("cannot start", file);
+    if (!CreatePipe(&out[0], &out[1], &a, 1 << 18)) { CloseHandle(in[0]); CloseHandle(in[1]); fail("cannot start", file); }
+    HANDLE ends[2] = {in[0], out[1]}; SIZE_T size = 0; InitializeProcThreadAttributeList(nullptr, 1, 0, &size); std::vector<char> room(size); const auto list = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(room.data());
+    STARTUPINFOEXW s{}; s.StartupInfo.cb = sizeof s; s.StartupInfo.dwFlags = STARTF_USESTDHANDLES; s.StartupInfo.hStdInput = in[0]; s.StartupInfo.hStdOutput = out[1]; s.lpAttributeList = list; PROCESS_INFORMATION p{};
+    BOOL ok = InitializeProcThreadAttributeList(list, 1, 0, &size);
+    if (ok) { ok = UpdateProcThreadAttribute(list, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, ends, sizeof ends, nullptr, nullptr) && CreateProcessW(widen(file).c_str(), line.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW | CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT, nullptr, nullptr, &s.StartupInfo, &p); DeleteProcThreadAttributeList(list); }
+    CloseHandle(in[0]); CloseHandle(out[1]); if (!ok) { const DWORD why = GetLastError(); CloseHandle(in[1]); CloseHandle(out[0]); SetLastError(why); fail("cannot start", file); }
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION l{}; l.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_ACTIVE_PROCESS | JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION | (most ? JOB_OBJECT_LIMIT_PROCESS_MEMORY : 0); l.BasicLimitInformation.ActiveProcessLimit = 1; l.ProcessMemoryLimit = (SIZE_T)most;
+    JOBOBJECT_BASIC_UI_RESTRICTIONS u{JOB_OBJECT_UILIMIT_DESKTOP | JOB_OBJECT_UILIMIT_DISPLAYSETTINGS | JOB_OBJECT_UILIMIT_EXITWINDOWS | JOB_OBJECT_UILIMIT_GLOBALATOMS | JOB_OBJECT_UILIMIT_HANDLES | JOB_OBJECT_UILIMIT_READCLIPBOARD | JOB_OBJECT_UILIMIT_SYSTEMPARAMETERS | JOB_OBJECT_UILIMIT_WRITECLIPBOARD};
+    h_ = p.hProcess; in_ = in[1]; out_ = out[0]; job_ = CreateJobObjectW(nullptr, nullptr);
+    if (!SetInformationJobObject(job_, JobObjectExtendedLimitInformation, &l, sizeof l) || !SetInformationJobObject(job_, JobObjectBasicUIRestrictions, &u, sizeof u) || !AssignProcessToJobObject(job_, h_)) {  // without its limits it does not run
+        TerminateProcess(h_, 1); CloseHandle(p.hThread); CloseHandle(in_); CloseHandle(out_); CloseHandle(h_); CloseHandle(job_); throw std::runtime_error("cannot limit " + file);
+    }
+    ResumeThread(p.hThread); CloseHandle(p.hThread);
+}
+Piped::~Piped() { stop(); code(); end_input(); CloseHandle(out_); CloseHandle(h_); CloseHandle(job_); }
+bool Piped::write(const void* data, size_t n) { for (auto* p = static_cast<const char*>(data); n;) { DWORD w = 0; if (!in_ || !WriteFile(in_, p, (DWORD)std::min<size_t>(n, 1 << 20), &w, nullptr) || !w) return false; p += w; n -= w; } return true; }
+size_t Piped::read(void* to, size_t n) { DWORD r = 0; return ReadFile(out_, to, (DWORD)std::min<size_t>(n, 1 << 20), &r, nullptr) ? r : 0; }
+void Piped::end_input() { if (in_) CloseHandle(in_); in_ = nullptr; }
+void Piped::stop() { TerminateJobObject(job_, 1); }
+int Piped::code() { DWORD c = 1; WaitForSingleObject(h_, INFINITE); GetExitCodeProcess(h_, &c); return (int)c; }
 std::string program_file() {
     static const std::string is = [] { std::wstring w(32768, 0); w.resize(GetModuleFileNameW(nullptr, w.data(), (DWORD)w.size())); return narrow(w); }(); return is;
 }
@@ -485,6 +508,29 @@ bool Child::ended(int& code, double seconds) {
     }
 }
 void Child::stop() { if (pid_ < 0) return; ::kill(pid_, SIGKILL); int code; ended(code); }
+Piped::Piped(const std::string& file, const std::vector<std::string>& args, uint64_t most) {
+    int in[2], out[2]; if (::socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, in)) fail("cannot start", file);  // a socket: writing to it never raises a signal
+    if (::pipe2(out, O_CLOEXEC)) { ::close(in[0]); ::close(in[1]); fail("cannot start", file); }
+    std::vector<char*> v{const_cast<char*>(file.c_str())}; for (auto& a : args) v.push_back(const_cast<char*>(a.c_str())); v.push_back(nullptr);
+    const rlimit memory{most, most}, none{0, 0}; const pid_t me = ::getpid(); pid_ = ::vfork();
+    if (!pid_) {
+        ::prctl(PR_SET_PDEATHSIG, SIGKILL); if (::getppid() != me) ::_exit(127);
+        ::setpgid(0, 0); ::setrlimit(RLIMIT_CORE, &none); if (most) ::setrlimit(RLIMIT_AS, &memory);
+        ::dup2(in[0], 0); ::dup2(out[1], 1); ::execv(v[0], v.data()); ::_exit(127);
+    }
+    ::close(in[0]); ::close(out[1]); in_ = in[1]; out_ = out[0]; if (pid_ < 0) { ::close(in_); ::close(out_); fail("cannot start", file); }
+}
+Piped::~Piped() { stop(); code(); end_input(); ::close(out_); }
+bool Piped::write(const void* data, size_t n) { for (auto* p = static_cast<const char*>(data); n;) { const ssize_t w = ::send(in_, p, n, MSG_NOSIGNAL); if (w < 0 && errno == EINTR) continue; if (w <= 0) return false; p += w; n -= size_t(w); } return true; }
+size_t Piped::read(void* to, size_t n) { for (;;) { const ssize_t r = ::read(out_, to, n); if (r < 0 && errno == EINTR) continue; return r > 0 ? size_t(r) : 0; } }
+void Piped::end_input() { if (in_ >= 0) ::close(in_); in_ = -1; }
+void Piped::stop() { std::lock_guard l(m_); if (pid_ > 0) ::kill(-pid_, SIGKILL), ::kill(pid_, SIGKILL); }
+int Piped::code() {
+    for (;;) {
+        { std::lock_guard l(m_); int s = 0; const pid_t p = pid_ > 0 ? ::waitpid(pid_, &s, WNOHANG) : -1; if (pid_ <= 0) return code_; if (p) { code_ = p < 0 ? 1 : WIFEXITED(s) ? WEXITSTATUS(s) : 128 + WTERMSIG(s); pid_ = -1; return code_; } }
+        ::usleep(2000);
+    }
+}
 std::string program_file() { static const std::string is = std::filesystem::read_symlink("/proc/self/exe").string(); return is; }
 std::string this_process() { return std::to_string(::getpid()); }
 void end_with(const std::string& process) { ::prctl(PR_SET_PDEATHSIG, SIGKILL); if (std::to_string(::getppid()) != process) std::_Exit(1); }  // it has ended before
