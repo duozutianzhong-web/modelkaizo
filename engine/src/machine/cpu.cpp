@@ -1,5 +1,5 @@
 #include "cpu.h"
-#include "float.h"
+#include "ops.h"
 #include <algorithm>
 #include <cstring>
 
@@ -10,38 +10,19 @@
 namespace mk::vm {
 namespace {
 enum Cause : uint64_t { kFetchAligned = 0, kFetchAccess, kIllegal, kBreak, kLoadAligned, kLoadAccess, kStoreAligned, kStoreAccess, kCallU, kCallS, kCallM = 11, kFetchPage, kLoadPage, kStorePage = 15 };
-constexpr uint64_t kSIE = 1 << 1, kMIE = 1 << 3, kSPIE = 1 << 5, kMPIE = 1 << 7, kSPP = 1 << 8, kMPP = 3 << 11, kFS = 3 << 13, kMPRV = 1 << 17, kSUM = 1 << 18, kMXR = 1 << 19, kTVM = 1 << 20, kTW = 1 << 21, kTSR = 1 << 22, kXL = 10ull << 32, kSD = 1ull << 63;
+constexpr uint64_t kSIE = 1 << 1, kMIE = 1 << 3, kSPIE = 1 << 5, kMPIE = 1 << 7, kSPP = 1 << 8, kMPP = 3 << 11, kMPRV = 1 << 17, kSUM = 1 << 18, kMXR = 1 << 19, kTVM = 1 << 20, kTW = 1 << 21, kTSR = 1 << 22, kXL = 10ull << 32, kSD = 1ull << 63;
 constexpr uint64_t kSeen = kSIE | kSPIE | kSPP | kFS | kSUM | kMXR | 3ull << 32 | kSD;  // of mstatus in sstatus
 constexpr uint64_t kSInterrupts = SSIP | STIP | SEIP;
 
-#define MK_OPS(X) X(ILLEGAL) X(NOP) X(LI) X(MV) X(AUIPC) X(ADDI) X(SLTI) X(SLTIU) X(XORI) X(ORI) X(ANDI) X(SLLI) X(SRLI) X(SRAI) X(ADD) X(SUB) X(SLL) X(SLT) X(SLTU) X(XOR) X(SRL) X(SRA) X(OR) X(AND) \
-    X(ADDIW) X(SLLIW) X(SRLIW) X(SRAIW) X(ADDW) X(SUBW) X(SLLW) X(SRLW) X(SRAW) X(MUL) X(MULH) X(MULHSU) X(MULHU) X(DIV) X(DIVU) X(REM) X(REMU) X(MULW) X(DIVW) X(DIVUW) X(REMW) X(REMUW) \
-    X(LB) X(LH) X(LW) X(LD) X(LBU) X(LHU) X(LWU) X(SB) X(SH) X(SW) X(SD) X(FLW) X(FLD) X(FSW) X(FSD) X(BEQ) X(BNE) X(BLT) X(BGE) X(BLTU) X(BGEU) X(JAL) X(J) X(JALR) X(ATOMIC) X(FLOAT) \
-    X(FADDD) X(FSUBD) X(FMULD) X(FADDS) X(FSUBS) X(FMULS) X(CSR) X(ECALL) X(EBREAK) X(SRET) X(MRET) X(WFI) X(SFENCE) X(FENCEI) X(NEXT) X(FAULT)
-enum Code : uint16_t {
-#define X(n) n,
-    MK_OPS(X)
-#undef X
-};
 inline int64_t bits(uint32_t i, int hi, int lo) { return int64_t(i >> lo & ((1u << (hi - lo + 1)) - 1)); }
-inline uint64_t high(uint64_t a, uint64_t b) {
-#ifdef _MSC_VER
-    return __umulh(a, b);
-#else
-    return uint64_t((unsigned __int128)a * b >> 64);
-#endif
-}
-inline uint64_t boxed(uint32_t v) { return 0xffffffff00000000ull | v; }
-inline uint32_t single(uint64_t v) { return v >> 32 == 0xffffffff ? uint32_t(v) : Shape<float>::nan; }
 }  // namespace
 
-Cpu::Cpu(uint8_t* ram, uint64_t bytes, Bus& bus) : ram_(ram), size_(bytes), bus_(bus), pages_(new Page[4 * 3 * kPages]), jumps_(new Jump[kJumps]()), blocks_(kBlocks), made_(bytes >> 12), code_(bytes >> 12) { status_ = kXL; forget(); }
-Cpu::~Cpu() = default;
+Cpu::Cpu(uint8_t* ram, uint64_t bytes, Bus& bus) : ram_(ram), size_(bytes), bus_(bus), pages_(new Page[4 * 3 * kPages]), jumps_(new Jump[kJumps]()), blocks_(kBlocks), made_(bytes >> 12), code_(bytes >> 12) { status_ = kXL; known_ = jumps_.get(); start_translating(); forget(); }
 
-void Cpu::forget() { flush(0, true); std::fill(blocks_.begin(), blocks_.end(), nullptr); std::fill(code_.begin(), code_.end(), 0); shelf_ = used_ = 0; views(); }
+void Cpu::forget() { flush(0, true); std::fill(blocks_.begin(), blocks_.end(), nullptr); std::fill(code_.begin(), code_.end(), 0); shelf_ = used_ = 0; code_at_ = code_begin_; views(); }
 void Cpu::views() {
     const int m = data_mode(); view_ = m == M || !(satp_ >> 60) ? 3 : m == U ? 0 : status_ & kSUM ? 2 : 1;
-    r_ = &pages_[view_ * 3 * kPages]; w_ = r_ + kPages;
+    r_ = &pages_[view_ * 3 * kPages]; w_ = r_ + kPages; mark_ = uint64_t(mode + 1) << 60;
 }
 void Cpu::flush(uint64_t va, bool all) {
     age_++; if (all || large_ || int64_t(va) < 0) { for (int i = 0; i < 4 * 3 * kPages; i++) pages_[i].tag = kNone; large_ = false; return; }  // one address stands for all of a large page
@@ -94,6 +75,32 @@ bool Cpu::slow_store(uint64_t va, int bytes, uint64_t v) {
     }
     if (pa & (bytes - 1)) return fault(kStoreAligned, va);
     return bus_.store(pa, bytes, v) || fault(kStoreAccess, va);
+}
+int Cpu::step(Cpu* c, const Op* o) {
+    uint64_t* const x = c->x_; const uint64_t a = x[o->a], b = x[o->b], va = a + uint64_t(int64_t(o->imm)); uint64_t v = 0; const auto load = [&](int n) { return c->slow_load(va, n, v); }; bool ok = true;
+    const auto floats = [&] { if (!(c->status_ & kFS)) return false; c->status_ |= kFS; c->floats_ = !c->frm_; return true; };
+    switch (o->code) {
+        case LB: if ((ok = load(1))) x[o->rd] = uint64_t(int64_t(int8_t(v))); break;
+        case LH: if ((ok = load(2))) x[o->rd] = uint64_t(int64_t(int16_t(v))); break;
+        case LW: if ((ok = load(4))) x[o->rd] = uint64_t(int64_t(int32_t(v))); break;
+        case LBU: if ((ok = load(1))) x[o->rd] = v; break;
+        case LHU: if ((ok = load(2))) x[o->rd] = v; break;
+        case LWU: if ((ok = load(4))) x[o->rd] = v; break;
+        case LD: if ((ok = load(8))) x[o->rd] = v; break;
+        case SB: ok = c->slow_store(va, 1, b & 0xff); break;
+        case SH: ok = c->slow_store(va, 2, b & 0xffff); break;
+        case SW: ok = c->slow_store(va, 4, uint32_t(b)); break;
+        case SD: ok = c->slow_store(va, 8, b); break;
+        case FLW: if (!floats()) return kIllegalOp; if ((ok = load(4))) c->f_[o->rd] = boxed(uint32_t(v)); break;
+        case FLD: if (!floats()) return kIllegalOp; if ((ok = load(8))) c->f_[o->rd] = v; break;
+        case FSW: if (!floats()) return kIllegalOp; ok = c->slow_store(va, 4, uint32_t(c->f_[o->b])); break;
+        case FSD: if (!floats()) return kIllegalOp; ok = c->slow_store(va, 8, c->f_[o->b]); break;
+        case ATOMIC: ok = c->atomic(*o); break;
+        case MULHSU: x[o->rd] = high(a, b) - (int64_t(a) < 0 ? b : 0); break;
+        case DIV: case DIVU: case REM: case REMU: case DIVW: case DIVUW: case REMW: case REMUW: x[o->rd] = divided(o->code, a, b); break;
+        default: if (!floats() || !c->floating(*o)) return kIllegalOp; break;
+    }
+    return !ok ? kFault : c->left_block_ ? kAfter : 0;
 }
 template <class T> bool Cpu::slow_or_not(uint64_t va, T t) { const Page& p = w_[(va >> 12) % kPages]; if (p.tag == (va & ~uint64_t(4095 - (sizeof(T) - 1)))) { std::memcpy(reinterpret_cast<void*>(va + p.add), &t, sizeof t); return true; } return slow_store(va, sizeof t, t); }
 // A page that instructions are read from is written through slow_store() only, which sees when one of them changes.
@@ -211,7 +218,7 @@ Cpu::Block* Cpu::find(uint64_t va) {
         switch (o.code) { case JAL: case JALR: o.b = wide ? 4 : 2; open = false; break; case BEQ: case BNE: case BLT: case BGE: case BLTU: case BGEU: case J: case ILLEGAL: case CSR: case ECALL: case EBREAK: case SRET: case MRET: case WFI: case SFENCE: case FENCEI: open = false; break; default: break; }
     }
     const uint32_t count = uint32_t(n); ops[n] = Op{NEXT, 32, 0, 0, uint8_t((p - pa) / 2), 0}; n++;  // also after a branch: it falls through to there
-    void* m = room(sizeof(Block) + n * sizeof(Op)); Block* b = static_cast<Block*>(m); *b = Block{pa, pa2, made_[page], pa2 ? made_[(pa2 - kRam) >> 12] : 0, count, reinterpret_cast<Op*>(b + 1), {nullptr, nullptr}}; std::memcpy(b->ops, ops, n * sizeof(Op));
+    void* m = room(sizeof(Block) + n * sizeof(Op)); Block* b = static_cast<Block*>(m); *b = Block{pa, pa2, made_[page], pa2 ? made_[(pa2 - kRam) >> 12] : 0, count, 0, reinterpret_cast<Op*>(b + 1), {nullptr, nullptr}, nullptr, {nullptr, nullptr}}; std::memcpy(b->ops, ops, n * sizeof(Op));
     now_code(page); code_[page] |= lines; if (pa2) { const uint64_t q = (pa2 - kRam) >> 12; now_code(q); code_[q] |= 1; }
     blocks_[(pa >> 1) % kBlocks] = b; return b;
 }
@@ -221,8 +228,8 @@ Cpu::Block* Cpu::find(uint64_t va) {
 void Cpu::run(int64_t n) {
     uint64_t* const x = x_; const Op* o; Block* b; uint64_t at, target = 0; int way = 0; bool near = false; uint64_t v = 0;
     left_ = n; retired += uint64_t(n); waits_ = false; interrupt(); at = pc; host_floats();  // instructions done: retired - left_
-    const auto tag = [&](uint64_t a) { return a ^ uint64_t(mode + 1) << 60; };
-    const auto look = [&](uint64_t a) -> Block* { Jump& j = jumps_[(a >> 1) % kJumps]; if (j.tag == tag(a) && j.age == age_) return j.b; Block* f = find(a); if (f && !f->pa2) j = {tag(a), age_, f}; return f; };
+    uint8_t* site = nullptr; uint32_t site_age = 0;  // the jump of a translated block that led here
+    const auto look = [&](uint64_t a) -> Block* { Jump& j = jumps_[(a >> 1) % kJumps]; if (j.tag == (a ^ mark_) && j.age == age_) { j.code = j.b->code; return j.b; } Block* f = find(a); if (f && !f->pa2) j = {a ^ mark_, age_, f, f->code}; return f; };
 #define VA (x[o->a] + uint64_t(int64_t(o->imm)))
 #define HERE (at + 2 * uint64_t(o->at))
 #ifdef MK_JUMPS
@@ -249,6 +256,20 @@ void Cpu::run(int64_t n) {
     b = look(at); if (!b) goto unfetched;
 enter:
     if (left_ < 0) { pc = at; goto out; }
+    if (b->code && left_ >= kLongest) {
+        if (site && site_age == age_) { const int32_t d = int32_t(b->code - (site + 4)); std::memcpy(site, &d, 4); }  // from now on without a detour
+        site = nullptr; page_ = at & ~4095ull; floats_ = (status_ & kFS) == kFS && !frm_; const uint32_t end = go_(&x_[16], b->code); b = now_; o = b->ops + (end >> 8); at = page_ | (b->pa & 4095);
+        switch (Way(end & 255)) {
+            case kOut: goto enter;
+            case kThrough: case kTaken: way = (end & 255) == kTaken; target = HERE + (way ? IM : 0); near = (target ^ at) < 4096; site = near ? b->site[way] : nullptr; site_age = age_; goto jump;
+            case kInterpret: GO;
+            case kFault: goto faulted;
+            case kAfter: goto after;
+            case kIllegalOp: goto illegal;
+            case kJump: at = target_; b = look(at); if (!b) goto unfetched; goto enter;
+        }
+    }
+    site = nullptr; if (++b->runs == hot && go_ && !b->pa2) { const uint32_t age = age_; translate(b); if (age != age_) goto anew; if (b->code) goto enter; }
     left_ -= b->count; o = b->ops;
 #ifdef MK_JUMPS
     GO;
@@ -264,9 +285,7 @@ again:
     DO(ADDIW, W(A + IM)) DO(SLLIW, W(uint32_t(A) << o->imm)) DO(SRLIW, W(uint32_t(A) >> o->imm)) DO(SRAIW, int64_t(int32_t(A) >> o->imm))
     DO(ADDW, W(A + B)) DO(SUBW, W(A - B)) DO(SLLW, W(uint32_t(A) << (B & 31))) DO(SRLW, W(uint32_t(A) >> (B & 31))) DO(SRAW, int64_t(int32_t(A) >> (B & 31)))
     DO(MUL, A * B) DO(MULHU, high(A, B)) DO(MULH, high(A, B) - (int64_t(A) < 0 ? B : 0) - (int64_t(B) < 0 ? A : 0)) DO(MULHSU, high(A, B) - (int64_t(A) < 0 ? B : 0)) DO(MULW, W(A * B))
-    DO(DIV, !B ? ~0ull : B == ~0ull ? 0 - A : uint64_t(int64_t(A) / int64_t(B))) DO(DIVU, B ? A / B : ~0ull) DO(REM, !B ? A : B == ~0ull ? 0 : uint64_t(int64_t(A) % int64_t(B))) DO(REMU, B ? A % B : A)
-    DO(DIVW, !int32_t(B) ? ~0ull : int32_t(B) == -1 ? uint64_t(W(0u - uint32_t(A))) : uint64_t(int64_t(int32_t(A) / int32_t(B)))) DO(DIVUW, uint32_t(B) ? uint64_t(W(uint32_t(A) / uint32_t(B))) : ~0ull)
-    DO(REMW, !int32_t(B) ? uint64_t(W(A)) : int32_t(B) == -1 ? 0 : uint64_t(int64_t(int32_t(A) % int32_t(B)))) DO(REMUW, uint32_t(B) ? W(uint32_t(A) % uint32_t(B)) : W(A))
+    DO(DIV, divided(DIV, A, B)) DO(DIVU, divided(DIVU, A, B)) DO(REM, divided(REM, A, B)) DO(REMU, divided(REMU, A, B)) DO(DIVW, divided(DIVW, A, B)) DO(DIVUW, divided(DIVUW, A, B)) DO(REMW, divided(REMW, A, B)) DO(REMUW, divided(REMUW, A, B))
     LOAD(LB, int8_t, x[o->rd], int64_t) LOAD(LH, int16_t, x[o->rd], int64_t) LOAD(LW, int32_t, x[o->rd], int64_t) LOAD(LD, uint64_t, x[o->rd], uint64_t) LOAD(LBU, uint8_t, x[o->rd], uint64_t) LOAD(LHU, uint16_t, x[o->rd], uint64_t) LOAD(LWU, uint32_t, x[o->rd], uint64_t)
     STORE(SB, uint8_t, B) STORE(SH, uint16_t, B) STORE(SW, uint32_t, B) STORE(SD, uint64_t, B)
     LOAD(FLW, uint32_t, FLOATS f_[o->rd], boxed) LOAD(FLD, uint64_t, FLOATS f_[o->rd], uint64_t)
@@ -308,7 +327,7 @@ illegal:
 faulted:
     left_ += b->count - (o - b->ops) - 1; left_block_ = false; pc = HERE; trap(why_, value_); at = pc; goto anew;
 unfetched:
-    pc = at; trap(why_, value_); at = pc; if (left_ < 0) goto out;
+    pc = at; trap(why_, value_); at = pc; if (--left_ < 0) goto out;  // counted, or a guest without a handler would hold us forever
     goto anew;
 out:
     retired -= uint64_t(left_); flags_ |= take_flags();

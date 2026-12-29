@@ -17,7 +17,7 @@ int main(int c, char** v) {
         std::ifstream f(v[i], std::ios::binary); std::vector<char> d((std::istreambuf_iterator<char>(f)), {}); auto* e = (Elf64_Ehdr*)d.data(); std::memset(ram, 0, size); uint64_t to = 0;
         for (int k = 0; k < e->e_phnum; k++) { auto* p = (Elf64_Phdr*)(d.data() + e->e_phoff) + k; if (p->p_type == PT_LOAD && p->p_paddr >= kRam && p->p_filesz) std::memcpy(ram + p->p_paddr - kRam, d.data() + p->p_offset, p->p_filesz); }
         auto* sh = (Elf64_Shdr*)(d.data() + e->e_shoff); for (int k = 0; k < e->e_shnum; k++) if (sh[k].sh_type == SHT_SYMTAB) for (uint64_t q = 0; q < sh[k].sh_size / sizeof(Elf64_Sym); q++) { auto* y = (Elf64_Sym*)(d.data() + sh[k].sh_offset) + q; if (!std::strcmp(d.data() + sh[sh[k].sh_link].sh_offset + y->st_name, "tohost")) to = y->st_value; }
-        None bus; Cpu cpu(ram, size, bus); cpu.pc = e->e_entry; uint64_t r = 0, t = 0; cpu.clock = [&] { return t; };
+        None bus; Cpu cpu(ram, size, bus); if (const char* h = std::getenv("HOT")) cpu.hot = uint32_t(std::atoi(h)); cpu.pc = e->e_entry; uint64_t r = 0, t = 0; cpu.clock = [&] { return t; };
         for (int k = 0; k < 400000 && !r; k++) { cpu.run(5000); t += 100; std::memcpy(&r, ram + to - kRam, 8); if (r && !(r & 1)) { r = 0; } }
         all += cpu.retired; if (r != 1) { bad++; std::printf("%s: %s %llu pc %llx\n", std::strrchr(v[i], '/') + 1, r ? "test" : "no end", (unsigned long long)(r >> 1), (unsigned long long)cpu.pc); }
     }
