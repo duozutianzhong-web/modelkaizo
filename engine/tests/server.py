@@ -132,6 +132,17 @@ def unreadable(pack, d):  # what goes wrong with a file is told without where it
         b = copy.copy(s); b.me = secrets.token_hex(32); b.ask('POST', '/api/rules', {'text': 'r'}); his = next(x for x in os.listdir(d) if re.fullmatch('[0-9a-f]{32}', x) and x != os.path.basename(h)); open(os.path.join(d, his, '.files'), 'w').close(); lines[his] = [told(b.ask('POST', '/api/files', {'name': 'a', 'text': 'b'})[1])]
         said = s.words().replace('\\', '/'); check(all(re.search('[ぁ-ん]', x) and not any(y in x for y in (d, h, n, '/', '\\')) for n, l in lines.items() for x in l), 'an error with a file names no path', lines); check(all(n in said for n in lines), 'but the program does, where it runs', [list(lines), said])
 
+def puts_off(pack, d):  # where every pass takes long a question does not wait until the model has learned when to search
+    how = ('--search', 'https://127.0.0.1:1/', '--ctx', '4096'); need = os.path.join(d, '.need.json'); kept = lambda: json.load(open(need)) if os.path.exists(need) else {}
+    with Server(program, pack, d, *how, env={'MK_SLOW': '0.1'}) as s:
+        t = time.time(); a = s.say(text='kurz', max_tokens=4); took = time.time() - t; r = kept(); check(a.done['type'] == 'done' and 10 < took < 40 and 'weights' not in r and r.get('seen'), 'the question goes first, and what was learned until then is kept', [took, r])
+    with Server(program, pack, d, *how, env={'MK_SLOW': '0.1'}) as s:
+        t = time.time(); s.say(text='kurz', max_tokens=4); more = kept(); check(time.time() - t < 14 and more['seen'][:len(r['seen'])] == r['seen'], 'after a new start it does not wait again', [time.time() - t, more])
+        while 'weights' not in kept() and time.time() - t < 60: time.sleep(0.2)
+    late = kept(); os.remove(need)
+    with Server(program, pack, d, *how) as s: idle(s, 60)
+    once = kept(); check('weights' in late and late['model'] == once['model'] and late['able'] == once['able'] and all(abs(x - y) < 1e-3 * (1 + abs(y)) for x, y in zip(late['weights'] + [late['limit'], late['clear']], once['weights'] + [once['limit'], once['clear']])), 'when nobody asks it learns the rest, and the same as in one go', [late, once])
+
 def starts(pack, d):  # what is read ahead for one person: each has a key of its own, or who sees the disk would see where two of them are alike
     with Server(program, pack, d, '--shared', '--search', 'https://127.0.0.1:1/', '--ctx', '4096') as s:
         say = lambda effort: (idle(s, 60), s.say(text='hi', search=True, effort=effort, max_tokens=12), idle(s, 60))[1].events[-1]['read_tokens']
@@ -470,5 +481,5 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
         try: f(*a)
         except Exception as e: check(False, what, [repr(e), [x.lineno for x in traceback.extract_tb(e.__traceback__)]])
     for _ in at_once([lambda: part('requests', requests, talks, sub('a')), lambda: part('turns', turns, circles, sub('turns')), lambda: part('versions', versions, tiny, sub('versions')), lambda: part('by scenes', by_scenes, scenes, circles, sub('by-scenes')), lambda: part('scene', scene, scenes, sub('scene')), lambda: part('speech', speech, lines, same, plains, sub('speech')), lambda: part('claims', claims, claimed, sub('claimed')), lambda: part('plans', plans, planned, sub('plans')), lambda: part('control', control, talks, sub('b')), lambda: part('renewed', renewed, talks, sub('renewed')), lambda: part('clash', clash, talks, sub('clash')), lambda: part('unreadable', unreadable, talks, sub('unreadable')), lambda: part('limited', limited, tiny, sub('limited')), lambda: part('starts', starts, tiny, sub('starts')), lambda: part('owners', owners, talks, sub('d')), lambda: part('relay', relay, talks, eyes, sub('f')), lambda: part('plain', plain, talks, sub('g')), lambda: part('pictures', pictures, talks, sub('p')), lambda: part('sides', sides, talks, eyes, sub('s')),
-        lambda: part('qwen4exp', memory, 'qwen4exp', tiny, sub('c')), lambda: part('llama', memory, 'llama', llama, sub('e')), lambda: part('early', early, 'early qwen4exp', tiny, sub('h')), lambda: part('early', early, 'early llama', llama, sub('i'))]): pass
+        lambda: part('qwen4exp', memory, 'qwen4exp', tiny, sub('c')), lambda: part('llama', memory, 'llama', llama, sub('e')), lambda: part('early', early, 'early qwen4exp', tiny, sub('h')), lambda: part('early', early, 'early llama', llama, sub('i')), lambda: part('puts off', puts_off, llama, sub('off'))]): pass
 sys.exit(check.bad != 0)

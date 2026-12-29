@@ -307,7 +307,7 @@ textarea::placeholder,input::placeholder{color:var(--soft);opacity:1}
         <details id="edits" hidden><summary>ノートの変更</summary><div class="changes"></div></details></div>
     </section>
     <section data-part="speed" data-name="速さと使う量" data-icon="load">
-      <div id="limits" class="set" hidden><h3>使う量の上限</h3><p id="limitfixed" hidden></p><div id="limitrows"></div>
+      <div id="limits" class="set" hidden><h3>使う量の上限</h3><p id="limitfixed" hidden></p><div id="limitrows"></div><p id="limitview" hidden></p>
         <div class="row"><button type="button" id="limitset" class="yes" disabled>変更する</button><button type="button" id="limitback">おすすめに戻す</button></div><p id="limitsay" role="status" hidden></p></div>
       <div class="set"><h3>いまの負荷</h3><p>CPU、メモリ、SSD、GPUがどれだけ使われているかを、別の画面で見られます。</p><div class="row"><a class="btn" href="/monitor" target="monitor">負荷を見る</a></div></div>
     </section>
@@ -404,7 +404,7 @@ const LIMITS=[["ram","メモリ",(v,l)=>v.toFixed(1)+"GB",l=>l.most-l.least>6?.5
  ["threads","CPU",(v,l)=>`${v}コア(${Math.round(100*v/l.most)}%)`,()=>1,"少なくすると遅くなりますが、ほかの作業をしやすくなります。答えは変わりません。"]];let moved={},limiting=false;
 const limitsay=x=>{$("limitsay").hidden=!x;$("limitsay").textContent=x||""},gpuof=g=>g.used<.95?Math.max(1,Math.round(g.used*1e3))+"MB":g.used.toFixed(1)+"GB",limited=()=>{if(!info.limits)return Promise.resolve();if(!$("limitrows").firstChild)limitsay("調べています。");return get("/api/limits").then(limits,()=>limitsay("読み込めませんでした。"))};
 function limits(s){moved={};info.limits=s;const g=s.gpu,wait=s.step=="waiting",off=l=>!!(l.given||s.fixed||wait),given=[...LIMITS.map(([k])=>k),"gpu"].filter(k=>s[k].given);limitsay(wait?"返事を書き終えたら、新しい上限で始め直します。":s.step=="later"?"次に開いたときから使います。黒い窓を閉じて、modelkaizoを開き直してください。":s.why);$("limitset").disabled=true;$("limitset").parentElement.hidden=!!s.fixed;$("limitback").disabled=wait;
- $("limitfixed").hidden=!given.length&&!s.fixed;$("limitfixed").textContent=s.fixed?"serveで動かしているときは、起動するときの --ram、--threads、--gpu で決めます。":`起動するときの ${given.map(k=>"--"+k).join(" と ")} が優先されます。ここで変えるときは、それを外して開き直してください。`;
+ $("limitview").hidden=!s.view;$("limitview").textContent=s.view||"";$("limitfixed").hidden=!given.length&&!s.fixed;$("limitfixed").textContent=s.fixed?"serveで動かしているときは、起動するときの --ram、--threads、--gpu で決めます。":`起動するときの ${given.map(k=>"--"+k).join(" と ")} が優先されます。ここで変えるときは、それを外して開き直してください。`;
  const more=()=>{const over=(called,v,free)=>v>free?`いま使える${called}は約${free.toFixed(1)}GBです。ほかのアプリを閉じてから増やしてください。`:"",no=over("メモリ",moved.ram,s.free)||(moved.gpu>1e-9&&moved.gpu!==true?over("GPUのメモリ",moved.gpu,g.free):"");limitsay(no);$("limitset").disabled=!Object.keys(moved).length||!!no},
   bar=([k,called,tell,by,why],l,put)=>{const d=el("div"),row=el("div","slide"),n=el("label","",called),i=el("input"),o=el("output","num"),p=el("p"),m=el("datalist"),step=by(l),up=v=>+(Math.ceil(v/step-1e-6)*step).toFixed(1),down=v=>+(Math.floor(v/step+1e-6)*step).toFixed(1),show=()=>{o.textContent=tell(+i.value,l);i.setAttribute("aria-valuetext",o.textContent)};
    n.htmlFor=i.id="limit"+k;i.type="range";i.min=Math.min(up(l.least),down(l.now));i.max=Math.max(down(l.most),up(l.now));i.step=step;i.value=l.now;i.disabled=off(l);p.id=i.id+"why";m.id=i.id+"marks";i.setAttribute("aria-describedby",p.id);i.setAttribute("list",m.id);m.append(...new Set([l.now,l.usual]).values().map(v=>new Option("",v)));
