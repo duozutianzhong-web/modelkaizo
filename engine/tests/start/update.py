@@ -41,7 +41,7 @@ class Releases(http.server.ThreadingHTTPServer):  # has: version -> archive; wro
 class Place:  # a folder with the program in it, as it is unpacked, and a chat that is started from there
     all = []; slowest = (0, '')  # of all requests to it
     def __init__(s, d, releases, version='1.0.0', pack='tiny', **more):
-        s.d = os.path.join(d, 'わたしの モデル'); s.releases = releases; s.port = free_port(); s.me = '1' * 64; s.p = None; s.free = False; s.env = {}; s.answers = None; Place.all.append(s); os.makedirs(s.d, exist_ok=True)
+        s.d = os.path.join(d, 'わたしの モデル'); s.releases = releases; s.port = free_port(); s.me = '1' * 64; s.p = None; s.free = False; s.env = {}; Place.all.append(s); os.makedirs(s.d, exist_ok=True)
         s.put(version, **more); shutil.copy(os.path.join(root, START), s.d); shutil.copy(PACKS[pack], s.path('m.mkp')); shutil.copy(PACKS[pack][:-4] + '.gguf', s.d) if pack != 'tiny' else None
         open(s.path('settings.txt'), 'w').write('model=m.mkp\nthreads=1\n'); s.mine = {'settings.txt', 'm.mkp', START, NAME, 'chats', 'talks.gguf', 'words.gguf', 'many.gguf'} | ({'running'} if windows else set())  # that hidden one marks the folder of conversations as taken
     def path(s, *n): return os.path.join(s.d, *n)
@@ -56,8 +56,7 @@ class Place:  # a folder with the program in it, as it is unpacked, and a chat t
         if wait: s.wait(lambda r: True)
         return s
     def run(s, how, by, more):
-        s.p = subprocess.Popen((['cmd', '/c'] if by and windows else []) + how + ([] if by else ['start']) + ['--port', str(s.port), *([] if s.free else ['--ram', '1']), *([] if '--ctx' in more else ['--ctx', '1024']), '--search', 'off', *more], cwd=s.d, stdin=subprocess.DEVNULL if s.answers is None else subprocess.PIPE, stdout=s.log, stderr=s.log, start_new_session=not windows, env={**os.environ, **at_home(os.path.join(os.path.dirname(s.d), 'profile')), **s.env})
-        if s.answers is not None: s.p.stdin.write(s.answers.encode()); s.p.stdin.close(); s.answers = None
+        s.p = subprocess.Popen((['cmd', '/c'] if by and windows else []) + how + ([] if by else ['start']) + ['--port', str(s.port), *([] if s.free else ['--ram', '1']), *([] if '--ctx' in more else ['--ctx', '1024']), '--search', 'off', *more], cwd=s.d, stdin=subprocess.DEVNULL, stdout=s.log, stderr=s.log, start_new_session=not windows, env={**os.environ, **at_home(os.path.join(os.path.dirname(s.d), 'profile')), **s.env})
     def ask(s, method, path, body=None, head={}):
         c = http.client.HTTPConnection('127.0.0.1', s.port, timeout=60); t = time.time(); at = 'no connection'; took = None
         try:
@@ -245,17 +244,20 @@ class Store(http.server.ThreadingHTTPServer):  # the model hub, with a small mod
                 except OSError: return
                 time.sleep(r.slow if name == r.late else 0)
 
+def takes(p):  # a new installation: the page takes the standard model
+    a = p.ask('POST', '/api/models', {'load': 'small'}); assert p.status()['none'] and a[0] == 200, [a, p.said()]
+    p.wait(lambda s: not s.get('none') and not s.get('preparing')); return p
 def seeing(d):  # the file with which the model sees pictures: with a new installation, and fetched from the page
     eyes = os.path.join(d, 'eyes.gguf'); subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'tiny', 'make_tiny_vision.py'), eyes], check=True); eyes = open(eyes, 'rb').read(); model = open(PACKS['talks'][:-4] + '.gguf', 'rb').read(); hub = Store(model, eyes); r = Releases(); there = lambda p, n='vision.gguf': os.path.exists(p.path('models', n)) and open(p.path('models', n), 'rb').read() == eyes
-    def place(name, answers=None, *more, hub=hub):
-        p = Place(os.path.join(d, name), r, pack='tiny'); p.free = True; p.env = hub.env(); p.answers = answers
-        if answers is None: os.makedirs(p.path('models')); shutil.copy(PACKS['talks'], p.path('models', 'small.mkp')); shutil.copy(PACKS['talks'][:-4] + '.gguf', p.path('models')); open(p.path('settings.txt'), 'w').write('model=models/small.mkp\nram=1\n')
+    def place(name, *more, hub=hub, new=False):
+        p = Place(os.path.join(d, name), r, pack='tiny'); p.free = True; p.env = hub.env()
+        if not new: os.makedirs(p.path('models')); shutil.copy(PACKS['talks'], p.path('models', 'small.mkp')); shutil.copy(PACKS['talks'][:-4] + '.gguf', p.path('models')); open(p.path('settings.txt'), 'w').write('model=models/small.mkp\nram=1\n')
         else: os.remove(p.path('settings.txt')); os.remove(p.path('m.mkp'))
-        p.start('--ctx', '65536', *more); p.me = json.loads(p.ask('POST', '/api/enter', {'code': re.search(r'#code=(\w+)', p.said())[1]})[1])['secret']; return p
+        p.start('--ctx', '65536', *more); p.me = json.loads(p.ask('POST', '/api/enter', {'code': re.search(r'#code=(\w+)', p.said())[1]})[1])['secret']; return takes(p) if new else p
     load = lambda p, on=True: p.ask('POST', '/api/eyes', {'load': on}); step = lambda s: s.get('eyes', {}).get('step')
-    with place('neu', '1\n\ny\n') as p: s = p.status(); check(there(p) and s['images'] and 'eyes' not in s and '画像を見るためのファイル' in p.said() and sorted(os.listdir(p.path('models')))[-1] == 'vision.gguf', 'seeing: a new installation has it', [s, p.said(), os.listdir(p.path('models'))])
+    with place('neu', new=True) as p: s = p.status(); check(there(p) and s['images'] and 'eyes' not in s and sorted(os.listdir(p.path('models')))[-1] == 'vision.gguf', 'seeing: a new installation has it', [s, p.said(), os.listdir(p.path('models'))])
     bare = Store(model, eyes); del bare.has['eyes.gguf']
-    with place('ohne', '1\n\ny\n', hub=bare) as p: s = p.status(); check(not there(p) and not s['images'] and step(s) == 'offered' and 'チャットはこのまま使えます' in p.said(), 'seeing: without that file the chat starts all the same', [s, p.said()])
+    with place('ohne', new=True, hub=bare) as p: s = p.status(); check(not there(p) and not s['images'] and step(s) == 'offered' and p.talk(text='one')[-1]['type'] == 'done', 'seeing: without that file the chat starts all the same', [s, p.said()])
     hub.slow = 0.03; hub.asked.clear()
     with place('alt') as p:
         s = p.status(); check(not s['images'] and s['eyes'] == {'step': 'offered', 'size': len(eyes)}, 'seeing: it is offered to who has the model without it', s); me = p.me; p.me = '2' * 64; got = [load(p)[0], 'eyes' in p.status()]; p.me = me
@@ -268,8 +270,8 @@ def seeing(d):  # the file with which the model sees pictures: with a new instal
         p.ask('POST', '/api/models', {'load': 'eyes'}); s = p.wait(lambda s: s['images']); check(there(p) and eye()['whole'], 'seeing: and loaded again', s)
     wrong = Store(model, eyes); wrong.has['eyes.gguf'] = bytes(len(eyes))
     with place('falsch', hub=wrong) as p: load(p); s = p.wait(lambda s: 'why' in s['eyes']); check(step(s) == 'offered' and '2回とも' in s['eyes']['why'] and not [x for x in os.listdir(p.path('models')) if x.startswith('vision')] and p.p.poll() is None, 'seeing: a wrong one is not used', [s, os.listdir(p.path('models'))])
-    with place('allein', None, '--update', 'off') as p: load(p); s = p.wait(lambda s: step(s) == 'later'); p.end(); p.start('--ctx', '65536', '--update', 'off'); check(there(p) and p.status()['images'], 'seeing: with nobody to start it again, from the next start on', s)
-    with place('kaputt', None, '--update', 'off') as p: p.end(); open(p.path('models', 'vision.gguf'), 'wb').write(b'no'); p.start('--ctx', '65536', '--update', 'off'); s = p.status(); check(not s['images'] and step(s) == 'unfit' and s['eyes']['why'] and load(p)[0] == 400, 'seeing: one that cannot be used does not keep the chat from starting', [s, p.said()])
+    with place('allein', '--update', 'off') as p: load(p); s = p.wait(lambda s: step(s) == 'later'); p.end(); p.start('--ctx', '65536', '--update', 'off'); check(there(p) and p.status()['images'], 'seeing: with nobody to start it again, from the next start on', s)
+    with place('kaputt', '--update', 'off') as p: p.end(); open(p.path('models', 'vision.gguf'), 'wb').write(b'no'); p.start('--ctx', '65536', '--update', 'off'); s = p.status(); check(not s['images'] and step(s) == 'unfit' and s['eyes']['why'] and load(p)[0] == 400, 'seeing: one that cannot be used does not keep the chat from starting', [s, p.said()])
 
 FAKE = json.dumps({'cards': [{'name': 'llvmpipe', 'kind': 4, 'memory': 9e9, 'free': 9e9}, {'name': '試験のGPU', 'kind': 2, 'memory': 8e9, 'free': 7e9}], 'why': ''})
 def carded(d):  # the graphics card. What is told of one needs none; the rest runs with a program that acts as one, if there is such a driver
@@ -376,8 +378,8 @@ def sizes(d, owned=False):  # the standard model in two sizes, here two tiny one
     class Two(Store):
         def __init__(s, data=big, said=None): super().__init__(small, b''); s.has[BIG] = data; s.wants[BIG] = len(data), hashlib.sha256(said or data).hexdigest(); s.late = BIG
         def env(s): return super().env() | {'MK_STANDARD8': ' '.join(['some/tiny', 'c0ffee', BIG, *map(str, s.wants[BIG]), 'eyes.gguf', '0', 'x'])}
-    first = Place(os.path.join(d, 'erst'), r); os.remove(first.path('settings.txt')); os.remove(first.path('m.mkp')); first.free = True; first.env = Two().env(); first.answers = '1\n\ny\n'
-    with first.start(*how): begun = {n: open(first.path('models', n), 'rb').read() for n in os.listdir(first.path('models'))}; settings = open(first.path('settings.txt')).read()  # as a new installation leaves it
+    first = Place(os.path.join(d, 'erst'), r); os.remove(first.path('settings.txt')); os.remove(first.path('m.mkp')); first.free = True; first.env = Two().env()
+    with first.start(*how): first.me = json.loads(first.ask('POST', '/api/enter', {'code': re.search(r'#code=(\w+)', first.said())[1]})[1])['secret']; takes(first); begun = {n: open(first.path('models', n), 'rb').read() for n in os.listdir(first.path('models'))}; settings = open(first.path('settings.txt')).read()  # as a new installation leaves it
     if not check(set(begun) == {'small.mkp', 'small.gguf'} and 'model=' in settings, 'sizes: a new installation', [list(begun), settings]): return
     def lay(name, hub, more='', **env):
         p = Place(os.path.join(d, name), r); os.remove(p.path('m.mkp')); p.free = True; p.env = hub.env() | env; os.makedirs(p.path('models')); [open(p.path('models', n), 'wb').write(b) for n, b in (begun | MINE).items()]; open(p.path('settings.txt'), 'w').write(settings + 'ram=1\n' + more); return p

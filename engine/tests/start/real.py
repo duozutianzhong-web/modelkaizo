@@ -4,7 +4,7 @@ import base64, http.client, json, os, re, shutil, subprocess, sys, threading, ti
 import psutil
 sys.stdout.reconfigure(encoding='utf-8', line_buffering=True); windows = os.name == 'nt'; root = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..'); start = time.time(); PORT = 18231; me = '1' * 64
 d = os.path.join(os.path.abspath(sys.argv[2]), 'modelkaizo'); os.makedirs(d); exe = os.path.join(d, 'modelkaizo' + '.exe' * windows); shutil.copy(sys.argv[1], exe); shutil.copy(os.path.join(root, 'start.bat' if windows else 'start.sh'), d); log = open(d + '.log', 'w+', encoding='utf-8', errors='replace')
-p = subprocess.Popen([exe, 'start', '--port', str(PORT), '--ram', '5', '--search', 'off'], cwd=d, stdin=subprocess.PIPE, stdout=log, stderr=subprocess.STDOUT, env=os.environ | {'BROWSER': 'true'}); p.stdin.write(b'1\n\ny\n'); p.stdin.close()
+p = subprocess.Popen([exe, 'start', '--port', str(PORT), '--ram', '5', '--search', 'off'], cwd=d, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, env=os.environ | {'BROWSER': 'true'})
 peak = 0
 def watch():
     global peak
@@ -41,11 +41,11 @@ def models(): return {m['id']: m for m in json.loads(ask('GET', '/api/models'))[
 
 threading.Thread(target=watch, daemon=True).start(); tell('begin')
 try:
-    end = time.time() + 2400
+    end = time.time() + 300
     while not (code := re.findall(r'#code=(\w+)', said())):
         if p.poll() is not None or time.time() > end: raise SystemExit(said())
         time.sleep(1)
-    me = json.loads(ask('POST', '/api/enter', {'code': code[-1]}))['secret']; wait(ready, 10); tell('2 bits: loaded and open'); id = say('2 bits', '私の犬の名前はポチです。覚えておいてください。')
+    me = json.loads(ask('POST', '/api/enter', {'code': code[-1]}))['secret']; wait(lambda s: s.get('none'), 1); tell('without a model: open'); ask('POST', '/api/models', {'load': 'small'}); wait(ready, 50); tell('2 bits: loaded and open'); id = say('2 bits', '私の犬の名前はポチです。覚えておいてください。')
     ask('POST', '/api/models', {'delete': 'small'}); wait(lambda s: s.get('none'), 5); old = json.loads(ask('GET', '/api/chats/' + id))['messages']; m = models(); tell('2 bits: deleted')
     if len(old) != 2 or m['small']['there'] or m['small']['part']: raise SystemExit(f'not deleted, or the conversation is not there: {old} {m}')
     ask('POST', '/api/models', {'load': 'large'}); wait(lambda s: ready(s) and (s.get('other') or {}).get('now') == 1, 60); tell('8 bits: loaded and open')
