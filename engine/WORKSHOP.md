@@ -11,7 +11,7 @@ administrator rights, no Windows feature to switch on; the same on Windows and L
 
 | part | files | what |
 |---|---|---|
-| machine | `engine/src/machine/*` | RV64GC (IMAFDC, Zicsr, Zifencei), M/S/U, Sv39, SBI answered by the host (BASE, TIME, IPI, RFENCE, HSM, SRST, DBCN), PLIC, virtio-mmio: block, console with ports, net, rng. Addresses and device tree as QEMU `virt`, so that kernel and guest run in both. First an interpreter with decoded blocks, then blocks translated to x86-64 |
+| machine | `engine/src/machine/*` | RV64GC (IMAFDC, Zicsr, Zifencei), M/S/U, Sv39, SBI answered by the host (BASE, TIME, IPI, RFENCE, HSM, SRST, DBCN), PLIC, virtio-mmio: block, console with ports, rng. Addresses and device tree as QEMU `virt`, so that kernel and guest run in both. First an interpreter with decoded blocks, then blocks translated to x86-64 |
 | kernel, guest | `engine/machine/*` (config, build script, `guest.c`) | a kernel of kernel.org by fixed sha256, tinyconfig and only what is needed, everything built in; `guest.c`, static, is its init (initramfs) |
 | disk | made at the first use | Alpine minirootfs riscv64 by fixed sha256, then `apk add` inside the machine (apk checks the signatures): python3, quickjs, tcc with musl-dev, sqlite, make. As buttons: C++ (g++), Node.js, numpy with matplotlib, git |
 | host | `engine/src/workshop.*` | the child process, its limits, the protocol, the permissions, the gateway to the network |
@@ -44,9 +44,11 @@ administrator rights, no Windows feature to switch on; the same on Windows and L
     struct Outcome { int code = -1; bool late = false, stopped = false; std::string out, err; std::vector<File> made; double seconds = 0; };
     class Workshop { State state(); Outcome run(const Job&, live, const std::atomic<bool>& stop); void type(std::string_view); ... };
 
-## Protocol (virtio-console port `modelkaizo`), frames: 1 byte kind, 4 bytes length (LE), body
-host to guest: `F` path 0 data | `R` JSON {command, seconds, memory} | `I` input | `C` end of input | `K` stop | `T` rows, columns (terminal) | `P` list the files
-guest to host: `H` hello, version | `O` output | `E` errors | `M` path 0 data (a file that is new or changed) | `D` JSON {code, signal, late, seconds}
+## Protocol (virtio-console port `modelkaizo`)
+Frames of 1 byte kind, 4 bytes length (little endian), body: the list is at the top of `engine/machine/guest.c`. One run after the other; after each
+all that can be written to is new. There is no network card: the init answers names itself with made-up addresses, takes the connections to them and
+passes them on as "name, port" and bytes, so that nothing without a name can be reached and the host takes no packets apart. TCP only, to the ports 80,
+443, 22, 9418 and those that the settings name. The machine is told to keep its state by a frame `S`, which it takes itself.
 
 ## Addresses of the program
 `GET /api/workshop` state, permissions, sizes | `POST /api/workshop` permissions, make, add, reset, remove (not through the relay)
@@ -59,3 +61,23 @@ the error, mend, at most five rounds; then the answer with the code that ran. Ou
 
 ## Kernel and licences
 The kernel (GPL-2.0) goes into the packages of the program; the release carries the sources belonging to it (tarball of kernel.org, our config and script). Alpine comes from Alpine, to the user directly.
+
+## The agent (second order of the user, the same night: "add an agent feature, too")
+A goal instead of a question: the AI plans, works through the plan by itself with all tools it may use, checks its result, reports. Runs on when the page is closed; can be stopped, paused and steered.
+
+| step | what happens | who decides |
+|---|---|---|
+| plan | tool `plan(steps)`: 2 to 12 short steps, shown as a list with marks; may be changed later by the same tool | model |
+| work | per step rounds of tools (`run_code`, `run_command`, `write_file`, `read_file`, web search, notes); `step_done(number, result)` | model; the host counts rounds and time |
+| check | a look with fresh eyes: a new, short context gets only the goal, the files and the outputs and names what is missing or wrong; mended at most twice | host |
+| report | what was done, what was not, the files; only what the tools showed | model, its claims compared with the record by the host |
+
+- The host owns the loop: a model that forgets the plan is reminded of the open step, one that repeats a call with the same outcome three times gets another hint and then stops with a report.
+- The context does not grow with the work: finished steps are kept as their result (two lines and the names of files), the raw outputs lie in the files of the conversation.
+- A message of the user during the work is read at the next round. State is saved sealed with the conversation after each round: after a restart of the program it says 「途中です。続けますか?」.
+- What goes out obeys the rules that hold today: only search words that the model made; notes and files never leave the PC.
+- One model, one core group: no second model beside it, the memory limit holds.
+
+Permissions (設定 → エージェント): 任せ方 計画を見せてから始める / 全部任せる; 使ってよい道具 仮想PC, ネット検索, ノートを読む, ノートに書く (each on or off); 1回の仕事の上限 30分 (5分 to 8時間), 40手 (10 to 300). What the virtual PC may do stands in its own settings.
+Page: a button 「エージェント」 beside 考える; the plan as a list at the top of the answer, the running step open, finished ones folded; 「止める」「一時停止」「続ける」; a sentence and a mark in the list of conversations while it works.
+Addresses: `POST /api/send` with `agent: true`; the steps come as lines of the answer's stream `{"plan": [..]}`, `{"step": n, "state": "open|done|failed", "result": ..}`, the rounds as those of the tools; `POST /api/agent` {chat, pause | go | steps, minutes}; permissions in `/api/workshop`.
