@@ -15,7 +15,7 @@ struct Remote { std::string path; uint64_t size; std::string sha256;  // empty: 
     uint64_t bytes() const { return loads ? loads : size; }
 };
 struct Source {
-    std::string repo, commit, licence; std::vector<Remote> files; uint64_t packed; int table = -1;  // packed: size of the model file, estimated from above; exact if the file is known here that is still needed next to it, the table
+    std::string repo, commit, licence; std::vector<Remote> files; uint64_t packed = 0; int table = -1;  // packed: size of the model file, estimated from above; exact if the file is known here that is still needed next to it, the table
     std::string title = "", base = "";  // of such a list: the name of the model, and the address of the folder with the list. The files with experts come last
     Remote eyes = {"", 0, ""};  // the file next to the model with which it sees pictures, not counted in bytes(); size 0: none is known
     Remote guess = {"", 0, ""}; std::string guess_repo = "", guess_commit = "";  // the small model that guesses for this one, from a page of its own; it lies beside it as MODEL.mkp.guess and is not counted either
