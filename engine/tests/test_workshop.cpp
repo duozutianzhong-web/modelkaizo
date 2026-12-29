@@ -26,6 +26,7 @@ int main(int argc, char** argv) {
     check("the Internet is", good);
     if (argc < 3) return bad > 0;
 
+    if (!kKernel.size) { std::puts("engine/machine/kernel is not there, see engine/machine/build.sh"); return 77; }
     start_network(); const std::string at = argv[1]; fs::create_directories(at); fs::current_path(at); places::data(at + "/data"); fs::create_directories(at + "/data"); for (int i = 2; i < argc; i++) kWorkshopTrial.machine.push_back(argv[i]);
     std::atomic<uint64_t> lent{0}; Workshop w(at + "/pc", [&](uint64_t n) { lent = n; }); std::atomic<bool> no{false};
     if (w.state().is != "ready") {
@@ -55,7 +56,7 @@ int main(int argc, char** argv) {
     }
     const std::string ask = "import socket\nfor h in ['example.com', 'localhost.localdomain', 'pypi.org']:\n try:\n  s = socket.create_connection((h, 80), 20); s.sendall(b'HEAD / HTTP/1.0\\r\\nHost: ' + h.encode() + b'\\r\\n\\r\\n'); print(h, s.recv(8))\n except OSError as e: print(h, 'no')\n";
     o = w.run({{{"a.py", ask}}, "python3 a.py"}, {}, no); check("no network", o.out == "example.com no\nlocalhost.localdomain no\npypi.org no\n", shown(o));
-    { Json l = Json::array(); l.a.push_back("example.com"); l.a.push_back("localhost.localdomain"); w.change(Json::object({{"net", "some"}, {"hosts", l}})); o = w.run({{{"a.py", ask}}, "python3 a.py"}, {}, no); check("only who is allowed, and never this PC", o.out.ends_with("localhost.localdomain no\npypi.org no\n") || o.out.find("pypi.org b''") != std::string::npos, shown(o)); std::printf("   %s", o.out.c_str()); w.change(Json::object({{"net", "none"}})); }
+    { Json l = Json::array(); l.a.push_back("example.com"); l.a.push_back("localhost.localdomain"); w.change(Json::object({{"net", "some"}, {"hosts", l}})); o = w.run({{{"a.py", ask}}, "python3 a.py"}, {}, no); check("only who is allowed, and never this PC", o.out.starts_with("example.com b'HTTP") && o.out.find("HTTP", 20) == std::string::npos, shown(o)); w.change(Json::object({{"net", "none"}})); }
     check("the rules are kept", Workshop(at + "/pc").state().rules.hosts.size() == 2); w.rest(); check("it gives its RAM back", lent == 0);
     return bad > 0;
 }

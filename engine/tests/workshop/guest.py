@@ -1,5 +1,5 @@
 """The guest of the small PC (engine/machine) from the outside, without the host side of the program: the protocol, the limits, the names.
-guest.py KERNEL DISK PROGRAM...   PROGRAM: `modelkaizo machine` or qemu.py; DISK: disk.img as test_workshop leaves it."""
+guest.py KERNEL DISK PROGRAM...   PROGRAM: such as `modelkaizo machine`; DISK: disk.img as test_workshop leaves it."""
 import hashlib, os, queue, socket, struct, subprocess, sys, threading, time
 
 
@@ -7,18 +7,11 @@ class Guest:
     def __init__(self, kernel, disk, program, memory=256, reach=None):
         """reach(name, port): a connected socket or None"""
         self.reach = reach; self.lines = {}; self.credit = {}; self.to = {}; self.lock = threading.Lock(); self.came = queue.Queue(); self.from_ = time.time()
-        self.p = subprocess.Popen([*program, '--kernel', kernel, '--disk', disk, '--ram', str(memory), '--words', 'console=hvc0 quiet panic=-1'], stdin=subprocess.PIPE, stdout=subprocess.PIPE); threading.Thread(target=self.hear, daemon=True).start()
+        self.p = subprocess.Popen([*program, '--kernel', kernel, '--disk', disk, '--memory', str(memory), '--append', 'console=hvc0 quiet panic=-1'], stdin=subprocess.PIPE, stdout=subprocess.PIPE); threading.Thread(target=self.hear, daemon=True).start()
         kind, body = self.next(60); assert kind == 'H', (kind, body); self.up = time.time() - self.from_
 
     def hear(self):
-        inner = b''
-        while len(h := self.p.stdout.read(5)) == 5:  # the frames of the machine, and in those of port 1 the frames of the guest
-            b = self.p.stdout.read(struct.unpack('<I', h[1:])[0])
-            if h[:1] == b'E': print('the machine ended:', b)
-            if h[:1] == b'C' and b[0] == 0: print('console:', b[1:].decode(errors='replace').strip()[:300])
-            if h[:1] != b'C' or b[0] != 1: continue
-            inner += b[1:]
-            while len(inner) >= 5 and len(inner) >= (n := 5 + struct.unpack('<I', inner[1:5])[0]): self.came.put((chr(inner[0]), inner[5:n])); inner = inner[n:]
+        while len(h := self.p.stdout.read(5)) == 5: self.came.put((chr(h[0]), self.p.stdout.read(struct.unpack('<I', h[1:])[0])))
         self.came.put(None)
 
     def next(self, wait):
@@ -28,7 +21,7 @@ class Guest:
 
     def send(self, kind, body=b''):
         b = kind.encode() + struct.pack('<I', len(body)) + body
-        with self.lock: self.p.stdin.write(b'C' + struct.pack('<I', len(b) + 1) + b'\1' + b); self.p.stdin.flush()
+        with self.lock: self.p.stdin.write(b); self.p.stdin.flush()
 
     def serve(self, id, name, port):
         c = self.reach and self.reach(name, port); self.send('Y', struct.pack('<IB', id, bool(c)))

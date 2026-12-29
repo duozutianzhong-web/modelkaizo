@@ -22,11 +22,14 @@ finish() {
     for w in "${failed[@]}"; do printf '\n== %s\n' "$w"; grep -av '^ok\| ok$' "$build/tests/$w.txt" | tail -n 100; done; [ ${#failed[@]} = 0 ]
 }
 compile() {  # the unit tests only for the groups that run them
-    local what=--target\ modelkaizo; [[ " $only " = *" update "* ]] && what+=' modelkaizo_trial'; [[ " ${only:-parts} " = *" parts "* || " $only " = *" older "* || " $only " = *" fetch "* ]] && what=
+    local what=--target\ modelkaizo; [[ " $only " = *" update "* ]] && what+=' modelkaizo_trial'; [[ " $only " = *" workshop "* ]] && what+=' test_workshop'; [[ " ${only:-parts} " = *" parts "* || " $only " = *" older "* || " $only " = *" fetch "* ]] && what=
     cmake -S "$here/.." -B "$build" -DCMAKE_BUILD_TYPE=Release && cmake --build "$build" --config Release --parallel "$JOBS" $what
 }
 modules() { "$python" -c 'import numpy, gguf' || { "$python" -m venv "$build/venv" && "$ours" -m pip install -q numpy gguf; }; }
 start() { "$python" "$here/start/run.py" "$program" && "$python" "$here/start/cards.py" "$program" && { [[ $program != *.exe ]] || "$python" "$here/start/bat.py" "$here/../../start.bat"; }; }
+workshop() {  # the small PC: made with programs from Alpine, then its host side and its guest
+    local at=$build/tests/pc; rm -rf "$at"; mkdir -p "$at"; "$bin/test_workshop${program#$bin/modelkaizo}" "$at" "$program" machine && "$python" "$here/workshop/guest.py" "$at/pc/kernel" "$at/pc/disk.img" "$program" machine
+}
 older() {
     command -v qemu-x86_64 || { echo 'needs qemu-x86_64'; return 77; }
     local cpu; for cpu in Nehalem Haswell; do echo "$cpu"; qemu-x86_64 -cpu $cpu "$bin/test_kernels" || return 1; qemu-x86_64 -cpu $cpu "$program" help; [ $? = 1 ] || return 1; done  # 1: no such command
@@ -38,6 +41,7 @@ bin=$build; [ -d "$build/Release" ] && bin=$build/Release; program=$bin/modelkai
 alone parts ctest --test-dir "$build" -C Release --verbose; alone models "$python" "$here/tiny/run.py" "$program" $(part models); alone server "$python" "$here/server.py" "$program"
 aside older older; aside start start; aside update "$python" "$here/start/update.py" "$bin/modelkaizo_trial${program#$bin/modelkaizo}"; aside search "$python" "$here/search.py" "$program"; aside notes "$python" "$here/notes.py" "$program" $(part notes)
 aside fetch "$python" "$here/fetch.py" "$program"
+alone workshop workshop
 aside page node "$here/page/check.js"
 alone sweep "$python" "$here/tiny/sweep.py" "$program" $(part sweep); alone kill "$python" "$here/tiny/kill.py" "$program"; alone files "$python" "$here/files.py" "$program"; alone places "$python" "$here/places.py" "$program"
 for g in $only; do [[ $known = *" ${g%:*} "* ]] || { echo "no group $g, there are$known"; exit 1; }; done
