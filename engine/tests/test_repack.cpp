@@ -128,11 +128,11 @@ static Mat logits(const std::string& p) {
 
 // A layer whose experts differ in kind. More of them than the smallest cache holds, so that they take turns.
 constexpr int kMany = 200;
-struct Way { int batch, threads; bool least, spare = false; };
+struct Way { int batch, threads; bool least, spare = false, lend = false; };
 static Mat logits(const std::string& p, Way w, int n) {
     Options o; o.path = p; o.ram = uint64_t(1) << 30; o.threads = w.threads; o.context = 512; o.spare = w.spare; auto m = open_model(o); if (w.least) { o.ram = m->need().least; m.reset(); m = open_model(o); }
     auto s = m->new_state("", {}); Mat x(size_t(n) * m->vocab_out()); std::vector<int> ids; for (int i = 0; i < n; i++) ids.push_back(2 + (i * 7 + i / 60) % 60);
-    for (int i = 0; i < n; i += w.batch) { const int k = std::min(w.batch, n - i), last = std::min(k, 40); m->forward(*s, &ids[i], k, &x[size_t(i + k - last) * m->vocab_out()], last); m->accept(*s, k); }
+    for (int i = 0; i < n; i += w.batch) { if (w.lend) m->ws->make_room(uint64_t(i / w.batch % 3) * 300000); const int k = std::min(w.batch, n - i), last = std::min(k, 40); m->forward(*s, &ids[i], k, &x[size_t(i + k - last) * m->vocab_out()], last); m->accept(*s, k); }
     x.erase(x.begin(), x.end() - ptrdiff_t(20) * m->vocab_out()); return x;  // of the last 20
 }
 // Everything the engine does with the cache, in any order: whatever is acquired must be the expert's own weights.
@@ -183,7 +183,7 @@ static void mixed(const std::function<std::string(const char*)>& in) {
 
     const std::string plain = in("floats.mkp"); save(in("a"), all(floats)); repack(to, {in("a")}, plain); check("no longer mixed", Pack(plain).d.mixed.empty() && bytes_of(plain).substr(0, 8) == "MKPACK01"); for (const auto& path : {to, old}) for (int n : {40, 300}) {  // 300 by 40 ends with 20
         const Mat first = logits(path, {n, 2, false}, n); if (path == to) { const double e = error(logits(plain, {n, 2, false}, n), first); check("the engine computes with a mixed layer as with floats: " + std::to_string(e), e < 1e-3 && e >= 0 && rms(first.data(), int(first.size())) > 0); }
-        for (int batch : {1, 7, 40, 300}) for (int threads : {1, 2, 3}) for (bool least : {true, false}) if (batch <= n && (n == 40 || batch > 7)) check(std::string(path == to ? "mixed" : "not mixed") + ", logits of " + std::to_string(n) + " tokens by " + std::to_string(batch) + ", " + std::to_string(threads) + " threads" + (least ? ", least RAM" : ""), logits(path, {batch, threads, least, threads == 2}, n) == first);
+        for (int batch : {1, 7, 40, 300}) for (int threads : {1, 2, 3}) for (bool least : {true, false}) if (batch <= n && (n == 40 || batch > 7)) for (bool lend : {false, true}) check(std::string(path == to ? "mixed" : "not mixed") + ", logits of " + std::to_string(n) + " tokens by " + std::to_string(batch) + ", " + std::to_string(threads) + " threads" + (least ? ", least RAM" : "") + (lend ? ", lending" : ""), logits(path, {batch, threads, least, threads == 2, lend}, n) == first);
     }
     for (float compact : {0.f, .25f, 1.f}) for (bool least : {true, false}) for (uint64_t spare : {uint64_t(0), uint64_t(2) << 20, ~uint64_t(0)}) use_cache(to, compact, least, want, spare);
 

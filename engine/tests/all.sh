@@ -22,11 +22,16 @@ finish() {
     for w in "${failed[@]}"; do printf '\n== %s\n' "$w"; grep -av '^ok\| ok$' "$build/tests/$w.txt" | tail -n 100; done; [ ${#failed[@]} = 0 ]
 }
 compile() {  # the unit tests only for the groups that run them
-    local what=--target\ modelkaizo; [[ " $only " = *" update "* ]] && what+=' modelkaizo_trial'; [[ " ${only:-parts} " = *" parts "* || " $only " = *" older "* || " $only " = *" fetch "* ]] && what=
-    cmake -S "$here/.." -B "$build" -DCMAKE_BUILD_TYPE=Release && cmake --build "$build" --config Release --parallel "$JOBS" $what
+    local what=--target\ modelkaizo; [[ " $only " = *" update "* || " $only " = *" server "* ]] && what+=' modelkaizo_trial'; [[ " $only " = *" workshop "* ]] && what+=' test_workshop'; [[ " ${only:-parts} " = *" parts "* || " $only " = *" older "* || " $only " = *" fetch "* ]] && what=
+    cmake -S "$here/.." -B "$build" -DCMAKE_BUILD_TYPE=Release && cmake --build "$build" --config Release --parallel "$JOBS" $what || return 1
+    [ "$OS" = Windows_NT ] || ! wanted coding || cmake --build "$build" --parallel "$JOBS" --target modelkaizo_bench
 }
 modules() { "$python" -c 'import numpy, gguf' || { "$python" -m venv "$build/venv" && "$ours" -m pip install -q numpy gguf; }; }
 start() { "$python" "$here/start/run.py" "$program" && "$python" "$here/start/cards.py" "$program" && { [[ $program != *.exe ]] || "$python" "$here/start/bat.py" "$here/../../start.bat"; }; }
+server() { "$python" "$here/server.py" "$program" && "$python" "$here/workshop/serve.py" "$program" "$trial"; }  # the second: files, runs and permissions of the small PC
+workshop() {  # the small PC: made with programs from Alpine, then its host side and its guest
+    local at=$build/tests/pc; rm -rf "$at"; mkdir -p "$at"; "$bin/test_workshop${program#$bin/modelkaizo}" "$at" "$program" machine && "$python" "$here/workshop/guest.py" "$at/pc/kernel" "$at/pc/disk.img" "$program" machine
+}
 older() {
     command -v qemu-x86_64 || { echo 'needs qemu-x86_64'; return 77; }
     local cpu; for cpu in Nehalem Haswell; do echo "$cpu"; qemu-x86_64 -cpu $cpu "$bin/test_kernels" || return 1; qemu-x86_64 -cpu $cpu "$program" help; [ $? = 1 ] || return 1; done  # 1: no such command
@@ -34,10 +39,12 @@ older() {
 
 aside modules modules; alone build compile; finish || exit 1
 "$python" -c 'import numpy, gguf' 2> /dev/null || python=$ours
-bin=$build; [ -d "$build/Release" ] && bin=$build/Release; program=$bin/modelkaizo; [ -f "$program.exe" ] && program=$program.exe
-alone parts ctest --test-dir "$build" -C Release --verbose; alone models "$python" "$here/tiny/run.py" "$program" $(part models); alone server "$python" "$here/server.py" "$program"
-aside older older; aside start start; aside update "$python" "$here/start/update.py" "$bin/modelkaizo_trial${program#$bin/modelkaizo}"; aside search "$python" "$here/search.py" "$program"; aside notes "$python" "$here/notes.py" "$program" $(part notes)
+bin=$build; [ -d "$build/Release" ] && bin=$build/Release; program=$bin/modelkaizo; [ -f "$program.exe" ] && program=$program.exe; trial=$bin/modelkaizo_trial${program#$bin/modelkaizo}
+alone parts ctest --test-dir "$build" -C Release --verbose; alone models "$python" "$here/tiny/run.py" "$program" $(part models); alone server server
+aside older older; aside start start; aside update "$python" "$here/start/update.py" "$trial"; aside search "$python" "$here/search.py" "$program"; aside notes "$python" "$here/notes.py" "$program" $(part notes)
+aside coding "$python" "$here/coding.py" "$bin/modelkaizo_bench"
 aside fetch "$python" "$here/fetch.py" "$program"
+alone workshop workshop
 aside page node "$here/page/check.js"
 alone sweep "$python" "$here/tiny/sweep.py" "$program" $(part sweep); alone kill "$python" "$here/tiny/kill.py" "$program"; alone files "$python" "$here/files.py" "$program"; alone places "$python" "$here/places.py" "$program"
 for g in $only; do [[ $known = *" ${g%:*} "* ]] || { echo "no group $g, there are$known"; exit 1; }; done

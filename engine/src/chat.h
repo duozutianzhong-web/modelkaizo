@@ -30,7 +30,10 @@
 #include "search_need.h"
 #include "turn_log.h"
 #include "vault_tools.h"
+#include "code_tools.h"
 #include "web_search.h"
+#include "work_files.h"
+#include "workshop.h"
 #include "vision.h"
 
 namespace mk {
@@ -68,6 +71,14 @@ public:
     // last one is that request, sent once more because the reply was lost; then the result is what live() returns.
     std::shared_ptr<Answer> ask(const Secret& who, const Json& request);
     std::shared_ptr<Answer> live(const Secret& who, const std::string& id) const;  // what is being written or waits in this conversation, if anything
+    // The small PC in which the AI runs code; none: it cannot. `use` of its rules is kept to here: with Ask, the answer sends {type: "ask", id, tool, files: [path], text}
+    // and waits until allow() was called with that id, and tells {type: "asked", id, yes}. In options, far: the question came through the relay.
+    std::unique_ptr<Workshop> pc;
+    void allow(const Secret& who, const std::string& chat, const std::string& id, bool yes, bool always = false);  // throws "no such question" if nothing waits for it. always: from now on in this conversation; no id and no: not any more
+    WorkFiles files(const Secret& who, const std::string& chat) const;  // throws "no such conversation"
+    // The agent of a conversation: options {agent: true} in ask() begins one, and with {more: true} goes on with it. what: "pause" after the round it is in, or "steer": with
+    // `text`, which is read at its next round, also of one that does not work now. Throws, for people. Returns the answer that is being written, if any.
+    std::shared_ptr<Answer> agent(const Secret& who, const std::string& chat, const std::string& what, const std::string& text);
     void hurry(const Secret& who, const std::string& id);  // enough thought: the reply is to begin
     void leave_off();  // for good: ends the answer that is being written and withdraws the others; what is asked after that is refused
     void stop(const Secret& who, const std::string& id);  // the answer in this conversation; a question that still waits is withdrawn. No id: what is being written for him.
@@ -195,6 +206,12 @@ private:
     std::string look_in_notes(const Call& c, const std::string& question, const Json& msgs, Json& sources, const std::string& shown, const Reach& may, const Emit& emit);
     std::string work_on_notes(const Call& c, const Json& msgs, const Json& sources, std::string& guard, const Emit& emit);
     bool asked_for(const std::string& wish);  // whether the user has: VaultTools::wish()
+    CodeTools code_tools(const Answer& a, const Room& here, std::vector<Copies::File> brought, int shown, const Emit& emit, bool bounded = true);  // bounded: to a few runs, as in an answer; brought: the files of the questions, which lie in the PC, too
+    struct Spoken { std::string think, text, tail; ChatFormat::Pieces call; bool natural = false; int made = 0, read = 0; double seconds = 0, read_s = 0; };
+    Spoken speak(const std::vector<int>& t, bool think, const std::vector<Function>& known, const ChatFormat::Pieces& begin, const Json& options, const char* as, int number, const Emit& emit);  // see chat_agent.cpp
+    Json work_as_agent(Answer& a);
+    std::string agent_looks(class AgentWork& w, std::vector<Call> c, const Json& msgs, const std::vector<Copies::File>& brought, int may, bool write, const Emit& emit);  // what the agent looks up on the web and in the notes, under the rules of an answer
+    bool may_run(const Answer& a, const std::string& tool, const Json& what, bool allowed, const Emit& emit);  // asks him; allowed: for this conversation, as it was when the answer began
     void learn_need(int may);  // WEB, NOTES
     void run(const std::vector<int>& t, float* logits, const Emit& emit, int most = INT_MAX);  // most: tokens at once
     void read_tokens(const std::vector<int>& t, float* logits, const Emit& emit, int most);
@@ -204,10 +221,11 @@ private:
     Json without_card(const Answer& a);
     void read_again(const Spoiled& e, const std::vector<int>& t, float* logits, const Emit& emit, int most = INT_MAX);
     // What every new conversation with web search begins with, up to the date. It is read once and then kept on disk.
-    enum : int { WEB = 1, NOTES = 2, READ = 4, STORY = 8 };  // which functions it may call; READ: of those of the notes only what finds and opens them; STORY: of beginnings only, a story is asked for
+    enum : int { WEB = 1, NOTES = 2, READ = 4, STORY = 8, CODE = 16 };  // which functions it may call; READ: of those of the notes only what finds and opens them; STORY: of beginnings only, a story is asked for; CODE: the small PC
     static const std::vector<Function>& functions(int which);
     std::vector<int> beginning(int effort, const std::string& rules, int which = WEB) const;
     std::string opening(const std::tm& day, int which = WEB) const;
+    bool codes(const Json& options) const;  // there is a small PC, and the model may use it
     int wishes(const Json& options, const Owner& who) const;  // what the user has switched on, and what there is
     // Puts the empty conversation behind `known`, which must have been taken from beginning(). kept: where it lies; without rules in it, it is nobody's.
     void begin(const std::vector<int>& known, const Room& kept);
@@ -229,6 +247,7 @@ private:
     std::string sent_, held_;  // of the latest look-up: the words that went out, and those that only the notes say and that were taken out
     bool reached_ = false; std::string unreached_;  // whether a search of this answer had a reply, though perhaps an empty one, and why the latest had none
     std::map<std::string, std::pair<int, std::string>> asked_;  // of the service in this answer, for each of several: how often, and with which words
+    std::mutex ask_m_; std::condition_variable asked_now_; std::string ask_id_; std::optional<bool> ask_said_; bool pause_ = false; std::map<std::string, std::vector<std::string>> steer_; // the run that waits for his yes; what the agent is told while it works, by conversation
     std::atomic<bool> stop_{false}, hurry_{false}, waited_{false};  // waited_: for the search service
     // What is done early belongs to one person: his files and folders tell whose it is.
     struct Wish { Room front; std::string id, file; double at; bool failed = false; };
@@ -270,7 +289,8 @@ private:
     bool see(const std::vector<int>& t, int from, int n, const Emit& emit);  // prepares the pictures that begin among these tokens; false: stopped
     size_t covered_ = 0;        // messages contained in st_ + pending_
     ChatFormat fmt_;
-    std::vector<int> stops_;
+    std::vector<int> stops_, wrote_, next_, cited_;  // of the agent: the latest tokens, what it reads next, and the numbers of its sources
+   
 };
 
 // For `selftest`: whether what a model saves stays with the person it belongs to; people: whole conversations too, on disk and in use, and what comes of plain and damaged ones.

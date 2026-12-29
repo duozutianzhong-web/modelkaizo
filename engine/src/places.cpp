@@ -42,7 +42,7 @@ bool lost(const Entry& e) { std::string p = utf8(e.path); return cut(p, ".seen")
 bool of_new_chat(const std::string& n) { const size_t m = n.find('-'); return m && m != std::string::npos && m + 1 < n.size() && n.find_first_not_of("0123456789", m + 1) == std::string::npos && n.find_first_not_of("0123456789") == m; }  // as new_id() makes them. An empty folder with another name is somebody else's
 bool of_chat(std::string n) {
     cut(n, ".tmp"); if (n.starts_with("state-")) return n.size() > 6 && n.size() < 26 && n.find_first_not_of("0123456789", 6) == std::string::npos;
-    for (const char* x : {"chat.json", "tokens", "state", "state.prev", "memory.kv", "memory.rec"}) if (n == x) return true;
+    for (const char* x : {"chat.json", "tokens", "state", "state.prev", "memory.kv", "memory.rec", "work", "agent"}) if (n == x) return true;
     return false;
 }
 
