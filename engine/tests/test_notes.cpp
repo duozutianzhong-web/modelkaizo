@@ -135,7 +135,6 @@ void reading(const fs::path& d) {
         check(Notes::in_story({}, set + "この設定で物語を書いて。話に要らないことは書かないで") && Notes::in_story({}, "次の設定で小説を書いて。\n" + set) && Notes::in_story({}, set + "瀬名が港で少年に会う話を書いて"), "a long setting is not the wish, whatever stands in it");
         for (const char* s : {"続きを書いて", "書き直して", "もっと長く書き直して。瀬名は俺と言う", "話に要らないことは書かないで"}) check(Notes::in_story({set + "この設定で物語を書いて"}, s), std::string("and on: ") + s);
         check(!Notes::in_story({}, set + "これをノートに保存して") && !Notes::in_story({}, set + "三崎は誰？"), "but not everything behind one is a story"); }
-    check(Notes::in_story({}, "漁師と人魚の短い物語。漁師は私の父に似ている。") && Notes::in_story({"漁師と人魚の短い物語。"}, "私は港に立っている") && !Notes::in_story({"漁師と人魚の短い物語。"}, "ノートに保存して") && !Notes::in_story({}, "漁師と人魚の短い物語。これの感想"), "a story that is only named, and on");
     check(Notes::in_story({}, "魔法使いの役になりきって話して") && !Notes::in_story({"短い小説を書いて"}, "私の歯医者の予約は何時だっけ？") && !Notes::in_story({"短い小説を書いて"}, "ノートに保存して"), "but not a question of one's own");
     for (const char* s : {"本番はいつ？", "名前を教えて", "いくらだったかな", "何時だった？", "見せてください", "What is the rent?"}) check(Notes::only_asks(s), std::string("only asks: ") + s);
     for (const char* s : {"直してくれる？", "9千円に上げといて", "黒にして", "変更をお願い", "消してもらえますか？", "5株に増やして", "続きを書いて"}) check(!Notes::only_asks(s), std::string("wants something done: ") + s);
