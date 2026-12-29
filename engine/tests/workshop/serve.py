@@ -38,11 +38,11 @@ def line(r, key):  # reads on to the next one with this
 def settings(pack, d):  # those of the program itself: they are kept, and wrong ones refused
     with Shop(program, pack, d) as s:
         id = s.say(text='x').id; guest = s.me; check(s.ask('GET', '/api/workshop')[0] == s.post('/api/workshop', {'rules': {'net': 'all'}})[0] == 403 and 'own' not in s.get('/api/status')['workshop'], 'somebody else cannot see or change the settings'); s.owner()
-        r = s.get('/api/workshop'); check(r['is'] == 'none' and r['rules']['use'] == 'free' and r['rules']['net'] == 'none', 'the settings at first', r)
-        code, r = s.post('/api/workshop', {'rules': {'use': 'ask', 'net': 'some', 'hosts': ['PyPI.org'], 'memory': 512}}); check(code == 200 and r['rules']['use'] == 'ask' and r['rules']['hosts'] == ['pypi.org'], 'are changed', r)
-        for what, q in {'memory': {'rules': {'memory': 5}}, 'a host': {'rules': {'hosts': ['127.0.0.1']}}, 'a permission of the agent': {'agent': {'start': 'x'}}, 'an addition': {'add': 'nothing'}, 'JSON': b'{'}.items(): c, e = s.post('/api/workshop', q); check(c == 400 and e['error'], 'refused: ' + what, [c, e])
+        r = s.get('/api/workshop'); check(r['is'] == 'none' and r['rules']['use'] == 'free' and r['rules']['net'] == 'none' and r['agent'] == {'start': 'show', 'tools': {'pc': True, 'web': True, 'notes': True, 'write': False}, 'minutes': 30, 'rounds': 40}, 'the settings at first', r)
+        code, r = s.post('/api/workshop', {'rules': {'use': 'ask', 'net': 'some', 'hosts': ['PyPI.org'], 'memory': 512}, 'agent': {'start': 'go', 'tools': {'write': True}, 'minutes': 90}}); check(code == 200 and r['rules']['use'] == 'ask' and r['rules']['hosts'] == ['pypi.org'] and r['agent'] == {'start': 'go', 'tools': {'pc': True, 'web': True, 'notes': True, 'write': True}, 'minutes': 90, 'rounds': 40}, 'are changed', r)
+        for what, q in {'memory': {'rules': {'memory': 5}}, 'a host': {'rules': {'hosts': ['127.0.0.1']}}, 'a way to start': {'agent': {'start': 'x'}}, 'minutes': {'agent': {'minutes': 481}}, 'rounds': {'agent': {'rounds': 9}}, 'an addition': {'add': 'nothing'}, 'JSON': b'{'}.items(): c, e = s.post('/api/workshop', q); check(c == 400 and e['error'], 'refused: ' + what, [c, e])
         check(s.ask('POST', '/api/workshop', {'remove': True}, {'Origin': 'http://evil.example'})[0] == s.ask('POST', '/api/workshop', {'remove': True}, {'Sec-Fetch-Site': 'cross-site'})[0] == s.ask('POST', '/api/workshop', {'remove': True}, {'X-Relay': '1'})[0] == 403, 'other sites and an open relay cannot')
-        s.end(); s.start(); again = s.get('/api/workshop'); check(again['rules'] == r['rules'], 'and they are there after a new start', again)
+        s.end(); s.start(); again = s.get('/api/workshop'); check(again['rules'] == r['rules'] and again['agent'] == r['agent'], 'and they are there after a new start', again)
         id = s.say(text='x').id; r = s.run(id, 'x'); check(r[0] == 400 and '用意されていません' in r[1], 'no run before there is one', r)
 
 def runs(pack, d):
@@ -77,7 +77,8 @@ def runs(pack, d):
         check(set(r) == {404} and s.file(id, 'kept') == (200, b'1'), 'somebody else gets nothing of it', r); check(near == 'far\n', 'and has neither network nor folders of this PC'); check([s.run(x, 'ls')[0] for x in ('', '1-1', '../x')] == [404] * 3, 'unknown conversations')
         check(s.ask('GET', f'/api/chats/{id}/work', None, {'X-Relay': '1'})[0] == s.ask('POST', '/api/run', {'chat': id, 'command': 'ls'}, {'Origin': 'null'})[0] == s.ask('PUT', f'/api/chats/{id}/work/a', b'x', {'Origin': 'http://evil.example'})[0] == 403, 'other sites and an open relay get nothing, either')
         e = s.post('/api/run/allow', {'chat': id, 'id': 'x', 'yes': True, 'always': True}); check(e == (404, {'error': 'no such question'}), 'a yes that nobody waits for', e)
-        e = [s.post('/api/agent', {'chat': id, **q})[0] for q in ({}, {'do': 'x'}, {'do': 'steer'}, {'do': 'steer', 'text': ''})]; check(e == [400] * 4, 'orders to the agent that are none', e)
+        e = [s.post('/api/agent', {'chat': id, **q})[0] for q in ({}, {'do': 'x'}, {'do': 'steer'}, {'do': 'steer', 'text': ''}, {'do': 'steer', 'text': 'x'}, {'do': 'pause'})]; check(e == [400] * 5 + [200], 'orders to the agent that are none, or where there is none; a pause does no harm', e)
+        check(s.post('/api/run/allow', {'chat': id, 'id': '', 'yes': False}) == (200, {}), 'to be asked again')
 
         # On the disk, after a new start, in the plain copy, and when the conversation goes
         quiet(s); folder = next(a for a, _, f in os.walk(s.at + '/chats') if a.endswith(id) and 'work' in f); check(os.path.exists(os.path.join(folder, 'work')) and not odd(tree(s.at + '/chats'), CHATS) and '結果'.encode() not in open(os.path.join(folder, 'work'), 'rb').read(), 'sealed, in one file with a name that is known', tree(s.at + '/chats'))
