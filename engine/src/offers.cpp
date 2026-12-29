@@ -84,7 +84,7 @@ Fit fit_of(double bytes, double weights, const std::string& name, const std::str
     static const std::regex plain("q4_0(?!-unquantized)|mxfp4", std::regex::icase), all_k("q4_k([^_]|$)", std::regex::icase); const bool table = !mixed && share < 1, four = std::regex_search(name, plain); const double way = table ? (four ? 1.1 : std::regex_search(name, all_k) ? 0.8 : 0.5) : four ? 0.65 : 0.4, rest = table ? 0.02 : 0;  // way: of what the RAM gives; rest: seconds a token takes besides. Such a table costs time whatever the size: in answers, not in text that repeats, Gemma 4 E4B and E2B in q4_0 wrote 22 and 31 tokens a second, Q4_K of E4B 18, Q4_K_M 13
     const auto more = [&](double need) { char b[8]; std::snprintf(b, sizeof b, "%.0f", std::ceil(std::max(1.0, need / 1e9))); return std::string(b); };
     const double reads = pc.disk > 0 ? pc.disk : 5e9;  // before anything was measured: a fast SSD, so that nobody is warned without need
-    const auto kept = [&](double again) { return again > 0 ? std::min(1.0, pc.spare * kOfFree / again) : 0; }; const double cached = pc.copies > 0 ? std::max(reads, 0.3 * pc.copies) : 1e10;
+    const auto kept = [&](double again) { return again > 0 ? std::min(1.0, double(for_files(uint64_t(pc.spare))) / again) : 0; }; const double cached = pc.copies > 0 ? std::max(reads, 0.3 * pc.copies) : 1e10;
     const std::string there = "空いているメモリの控えから読みます。ほかのソフトがそのメモリを使うと、とても遅くなります。", hint = "「設定」の「空いているメモリにモデルの控えを置く」をオンにすると、速くなります。";
     if (mixed) {
         if (bytes * 0.05 > pc.most * 0.8 + pc.card) { f.fits = "no"; f.why = "いつもメモリに置く部分だけで、このPCのメモリに収まりません。"; return f; }

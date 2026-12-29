@@ -136,9 +136,9 @@ static Mat logits(const std::string& p, Way w, int n) {
     x.erase(x.begin(), x.end() - ptrdiff_t(20) * m->vocab_out()); return x;  // of the last 20
 }
 // Everything the engine does with the cache, in any order: whatever is acquired must be the expert's own weights.
-static void use_cache(const std::string& p, float compact, bool least, const std::vector<std::array<Mat, 3>>& want, bool spare) {
+static void use_cache(const std::string& p, float compact, bool least, const std::vector<std::array<Mat, 3>>& want, uint64_t spare) {
     const uint64_t lend = 8 << 20; uint64_t ram = uint64_t(1) << 30; if (least) { WeightStore w(p, compact, 2); w.load(ram, 2, lend); ram = w.need().least; }
-    WeightStore w(p, compact, 2, spare); w.load(ram, 2, lend); std::mt19937 r(7); const std::string how = std::string(spare ? "kept by the system, " : "") + "cache " + std::to_string(compact) + (least ? ", least: " : ", large: "); Buffer guests(40 * 30000); std::vector<int> in; size_t taken = 0, turned = 0;
+    WeightStore w(p, compact, 2, spare); w.load(ram, 2, lend); std::mt19937 r(7); const std::string how = std::string(spare > 2 << 20 ? "kept by the system, " : spare ? "some of it kept by the system, " : "") + "cache " + std::to_string(compact) + (least ? ", least: " : ", large: "); Buffer guests(40 * 30000); std::vector<int> in; size_t taken = 0, turned = 0;
     if (least) refuses(how + "with less", "too small", [&] { WeightStore x(p, compact, 2); x.load(ram - kPage, 2, lend); });
     auto right = [&](int l, int x) { const Expert& e = w.wait(l, x); const QMat* q[3] = {&e.gate, &e.up, &e.down}; for (int k = 0; k < 3; k++) { const QMat& m = *q[k]; const Mat& a = want[size_t(l) * kMany + x][k]; const int inputs = m.nc - m.pad; Mat g(size_t(kRows) * m.nc); bool same = m.nr >= int(a.size()) / inputs; for (int i = 0; same && i < int(a.size()) / inputs; i++) { if (i % kRows == 0) decode_group(m, i / kRows, g.data()); same = !std::memcmp(&g[size_t(i % kRows) * m.nc], &a[size_t(i) * inputs], size_t(inputs) * 4); } if (!same) return false; } return true; };
     bool good = true, lent = true;
@@ -185,7 +185,7 @@ static void mixed(const std::function<std::string(const char*)>& in) {
         const Mat first = logits(path, {n, 2, false}, n); if (path == to) { const double e = error(logits(plain, {n, 2, false}, n), first); check("the engine computes with a mixed layer as with floats: " + std::to_string(e), e < 1e-3 && e >= 0 && rms(first.data(), int(first.size())) > 0); }
         for (int batch : {1, 7, 40, 300}) for (int threads : {1, 2, 3}) for (bool least : {true, false}) if (batch <= n && (n == 40 || batch > 7)) check(std::string(path == to ? "mixed" : "not mixed") + ", logits of " + std::to_string(n) + " tokens by " + std::to_string(batch) + ", " + std::to_string(threads) + " threads" + (least ? ", least RAM" : ""), logits(path, {batch, threads, least, threads == 2}, n) == first);
     }
-    for (float compact : {0.f, .25f, 1.f}) for (bool least : {true, false}) for (bool spare : {false, true}) use_cache(to, compact, least, want, spare);
+    for (float compact : {0.f, .25f, 1.f}) for (bool least : {true, false}) for (uint64_t spare : {uint64_t(0), uint64_t(2) << 20, ~uint64_t(0)}) use_cache(to, compact, least, want, spare);
 
     // On top of a mixed file: its other parts stay, and once all are of a kind again it is as if it had never been mixed.
     { std::vector<Named> v; for (int x = 0; x < kMany; x++) v.push_back({"blk.0.ffn_up_exps", x, make(Fmt::N4, want[x][1], 64)}); save(in("a"), all(v)); repack(to, {in("a")}, plain); const Pack x(plain); bool same = x.d.mixed.size() == 2; for (int i = 0; i < kMany; i++) same = same && x.get("blk.0.ffn_up_exps", i).g == v[i].a.g && x.get("blk.0.ffn_down_exps", i).g == q.get("blk.0.ffn_down_exps", i).g && x.get("blk.0.ffn_gate_exps", i).g == q.get("blk.0.ffn_gate_exps", i).g && x.get("blk.1.ffn_down_exps", i).g == q.get("blk.1.ffn_down_exps", i).g; check("another part of a mixed layer", same && logits(plain) != logits(to)); }
