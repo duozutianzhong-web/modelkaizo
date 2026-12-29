@@ -16,6 +16,7 @@ class GpuLayers {
 public:
     static constexpr int kTokens = 64;  // at once
     static constexpr uint32_t kNone = ~0u;
+    static constexpr int kReaders = 16;  // queries that share one reading of the attention memory, at most
     struct Matrix { int at = -1; Fmt fmt{}; int nr = 0, nc = 0, pad = 0; explicit operator bool() const { return at >= 0; } };
     // Weights of norms and biases: words from the beginning of the layer's own room on, or kNone. keys, values: the same for the attention memory, [head][ring][length] half floats; ring here, `home` in RAM.
     struct Layer {

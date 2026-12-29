@@ -59,12 +59,13 @@ void GpuLayers::attend(const Layer& L, const Layer& memory) {
         turn(L, k, sk, G, L.k_bias, L.k_norm, L.keys, true, L.rotate); turn(L, v, sv, G, L.v_bias, L.v_norm, L.values, true, false);
     });
     const uint32_t most = uint32_t(std::min<int64_t>(P_ + n_, L.window)), step = uint32_t(align_up(most + 1, 16)); const int each = std::max(1, int(std::min<uint64_t>(n_, at_.scores / (uint64_t(H) * step))));
+    int heads = std::min(share, kReaders); while (share % heads) heads--; int tokens = 1; while (tokens < each && 2 * tokens * heads <= kReaders) tokens *= 2;  // that share one reading of the memory
     for (int t = 0; t < n_; t += each) {
-        const uint32_t rows = uint32_t(std::min(each, n_ - t) * H), q = at_.out + uint32_t(t * Q), at = P + uint32_t(t);
+        const uint32_t k = uint32_t(std::min(each, n_ - t)), rows = k * uint32_t(H), many = groups(k, tokens) * uint32_t(H / heads), q = at_.out + uint32_t(t * Q), at = P + uint32_t(t), seen = uint32_t(std::min<int64_t>(P_ + t + k, int64_t(most) + tokens - 1));
         stage([=, this, &L, &memory] {
-            const uint32_t p[] = {q, memory.room.at + memory.keys, uint32_t(L.len), uint32_t(H), uint32_t(share), at, L.window, L.ring, at_.score, step}; g_.step(do_.score, {}, memory.room.arena, p, sizeof p, groups(most, 64), rows); g_.then();
+            const uint32_t p[] = {q, memory.room.at + memory.keys, uint32_t(L.len), uint32_t(H), uint32_t(share), at, L.window, L.ring, at_.score, step, k}; g_.step(do_.score, {uint32_t(heads), uint32_t(tokens)}, memory.room.arena, p, sizeof p, groups(seen, 64), many); g_.then();
             const uint32_t s[] = {at_.score, step, uint32_t(H), at, L.window, L.sinks == kNone ? kNone : L.room.at + L.sinks}; g_.step(do_.softmax, {}, L.room.arena, s, sizeof s, rows); g_.then();
-            const uint32_t m[] = {at_.score, memory.room.at + memory.values, uint32_t(L.len), uint32_t(H), uint32_t(share), at, L.window, L.ring, q, step}; g_.step(do_.mix, {}, memory.room.arena, m, sizeof m, rows);  // the queries are not needed any more
+            const uint32_t m[] = {at_.score, memory.room.at + memory.values, uint32_t(L.len), uint32_t(H), uint32_t(share), at, L.window, L.ring, q, step, k}; g_.step(do_.mix, {uint32_t(heads), uint32_t(tokens)}, memory.room.arena, m, sizeof m, many);  // the queries are not needed any more
         });
     }
     stage([=, this, &L] { act(L.pass ? 1 : 0, at_.out, Q, at_.gate, L.pass.nr, Q, {{&L.o, at_.y}}); });
