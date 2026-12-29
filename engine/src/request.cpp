@@ -415,6 +415,7 @@ bool gathers(const std::string& s) { for (const char* w : {"まとめ", "設定"
 bool asks_clock(const std::string& s) {
     static const std::regex r("(今|いま|現在)(は|って|の)? ?(何時|時刻|時間は)|^何時(ですか|かな|？|\\?|$)|([0-9一二三四五六七八九十半]|何|数) ?(分|時間|秒)(半)?(くらい|ぐらい|ほど)?(後|あと|前|したら|経ったら|たったら)|(あと|残り) ?([0-9]+|何) ?(分|時間)|(あとで|後で|のちほど).*[0-9]+ ?(時|分|:)|[0-9]+ ?(時|分|:).*(あとで|後で)"
         "|what time is it|what's the time|current time|time (is it )?(right )?now|\\b(in|after) ([0-9]+|an?|half an) (minutes?|mins?|hours?)\\b|[0-9]+ (minutes?|mins?|hours?) (from now|later|ago)");
+    if (const auto l = wishes_in(s); l.size() > 1 || (l.size() == 1 && l[0] != s)) return std::any_of(l.begin(), l.end(), [](auto& x) { return asks_clock(x); });  // not what stands somewhere in a text that was pasted
     std::string q = narrow(small(wide(s.substr(0, 2000)))); for (int d = 0; d < 10; d++) for (const std::string w = std::string("\xEF\xBC") + char(0x90 + d); q.find(w) != q.npos;) q.replace(q.find(w), 3, 1, char('0' + d));
     return std::regex_search(q, r);
 }

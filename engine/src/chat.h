@@ -141,6 +141,7 @@ private:
     bool wished() const;
     bool wanted() const;                               // whether there is something to read early
     void read_ahead(std::unique_lock<std::mutex>& l);  // what early_ says
+    struct Early; bool read_on(const Early& e, const Room& here, const Room& front, const ChatWriter& w, const std::vector<int>& t, const std::string& rules, std::unique_lock<std::mutex>& l);
     void keep_notes(std::unique_lock<std::mutex>& l);  // what is worth it of the conversation in memory; stops at once when somebody asks
     std::string proposed(const Room& r, const std::string& request, const Sampling& sure, bool anew = false, const std::string& begin = "", int most = 400); Sampling sure(const std::string& by, const std::string& known) const; bool renew(const Room& r, Json& msgs), learn(const Room& r, Json& msgs, const std::string& today);  // false: it was stopped  // what the model says to that behind the conversation, which stays as it is; empty: it was stopped
     bool begins(const ChatWriter& w) const;            // whether what was read early is how w begins
@@ -233,8 +234,8 @@ private:
     std::vector<Wish> wishes_;          // attached pictures to look at, with the last time somebody asked; this and the next ones are guarded by queue_
     std::string looking_; Room looking_in_;  // the file it is looking at, and the conversation whose waiting question has it
     double looked_ = 0; bool look_stop_ = false, deleted_ = false;  // deleted_: the conversation in memory, while it was looking for another one
-    struct Early { std::optional<Owner> who; std::string dir, what; Json question, options; double came = 0, at = 0, done = 0; bool failed = false; };
-    Early early_;                       // what to read before it is asked, if anything; who: only as long as he asks, dir: of the conversation, what: all of it as text, came: when he asked first, at: last
+    struct Early { std::optional<Owner> who; std::string dir, what; Json question, options; double came = 0, at = 0, done = 0; bool failed = false, typed = false; };
+    Early early_;                       // what to read before it is asked, if anything; who: only as long as he asks, dir: of the conversation, what: all of it as text, came: when he asked first, at: last, typed: with a long text in the input field, which is forgotten as soon as nobody asks
     struct Window { std::string key; double came, at; }; std::vector<Window> windows_;  // those that asked for it lately: conversation and files, when they came and when they asked last
     double keep_at_ = 0;                // when the conversations of keep_ will have rested for long enough; 0: nothing is to be kept
     std::vector<Room> keep_;            // those of which the model has not yet said what is worth keeping, the last one at the end

@@ -205,7 +205,7 @@ void handle(Sock s, ChatEngine& chat, const Monitor& monitor, Door& door, Tunnel
         if (post && r.path == "/api/rules") { chat.set_rules(who, Json::parse(r.body).str("text")); return say(Json::object()); }
         if (post && r.path == "/api/find") return say(chat.search(who, Json::parse(r.body).str("text"), outside));
         if (post && r.path == "/api/files") return say(chat.add_file(who, Json::parse(r.body)));
-        if (post && r.path == "/api/early") return say(chat.read_early(who, question()));
+        if (post && r.path == "/api/early") { Json q = question(); if (outside) q.set("typed", false); return say(chat.read_early(who, q)); }  // what is only typed so far is not taken through a relay
         if (get && r.path.rfind("/api/files/", 0) == 0) return say(chat.prepare_file(who, r.path.substr(11)));
         if (r.method == "DELETE" && r.path.rfind("/api/files/", 0) == 0) { chat.remove_file(who, r.path.substr(11)); return say(Json::object()); }
         if (post && r.path.rfind("/api/chats/", 0) == 0) { chat.rename(who, r.path.substr(11), Json::parse(r.body).str("title")); return say(Json::object()); }

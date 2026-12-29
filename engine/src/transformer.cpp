@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <utility>
 
+#include "drafter.h"
 #include "state_file.h"
 
 namespace mk {
@@ -83,7 +84,12 @@ Transformer::Transformer(const Options& o) : Model(o) {
         L_.push_back(y); record_ += remembered(l);
     }
     if (opt.context <= 0) while (capacity_ > 4096 && state_bytes() > (opt.ram ? opt.ram : usual_ram_bytes()) / 4) capacity_ = align_up(capacity_ / 2, 64);  // what a conversation may take is set aside at the start
-    opt.context = capacity_; open_weights((uint64_t(200) << 20) + uint64_t(opt.max_batch) * layers_ * own_ * 4, 0, layers_);
+    opt.context = capacity_; const uint64_t work = (uint64_t(200) << 20) + uint64_t(opt.max_batch) * layers_ * own_ * 4; const std::string guess = opt.path + ".guess";
+    if (opt.draft && !opt.hollow && std::filesystem::exists(fs_path(guess))) try {
+        auto s = std::make_shared<Drafter>(guess, dim_); uint64_t all = 0, experts = 0; for (auto& [n, m] : d.mats) all += m.bytes; for (auto& e : d.experts) for (auto& p : e.part) experts += p.bytes * d.count("expert_count");
+        if (!experts || (opt.ram ? opt.ram : usual_ram_bytes()) > work + state_bytes() + s->bytes + all + experts / 6) { open_weights(work + s->bytes, 0, layers_); draft_ = std::move(s); }  // with less room for experts each of them is worth more than a guess
+    } catch (const std::exception& e) { std::fprintf(stderr, "no guesses: %s\n", e.what()); }
+    if (!draft_) open_weights(work, 0, layers_);
     for (int l = 0; l < layers_; l++) {
         const std::string b = "blk." + std::to_string(l) + "."; Layer& y = L_[l];
         auto M = [&](const char* n) { return d.mats.count(b + n + ".weight") ? ws->mat(b + n + ".weight") : QMat{}; };
@@ -142,8 +148,9 @@ Transformer::Transformer(const Options& o) : Model(o) {
         if (oss) { rule_.normalize = true; rule_.shifted = true; rule_.clamp = 7; }  // it weighs only the chosen ones against each other, which comes to the same
         if ((gating > 2 && !(oss && gating == 3)) || d.i("expert_group_count", 1) > 1) throw std::runtime_error("this model's way of choosing experts is not supported yet");
     }
-    check_shapes(); settle_on_card(); recurrent_ = std::any_of(L_.begin(), L_.end(), [](const Layer& L) { return L.sort != Layer::Attention && L.sort != Layer::Nothing; });
-    if (opt.draft && std::filesystem::exists(fs_path(opt.path + ".guess"))) load_drafter(opt.path + ".guess");
+    check_shapes(); recurrent_ = std::any_of(L_.begin(), L_.end(), [](const Layer& L) { return L.sort != Layer::Attention && L.sort != Layer::Nothing; });
+    if (draft_) try { join_drafter(); } catch (const std::exception& e) { std::fprintf(stderr, "no guesses: %s\n", e.what()); draft_ = nullptr; L_.resize(layers_); }
+    settle_on_card();
 }
 
 void Transformer::check_shapes() const {
@@ -392,8 +399,8 @@ void Transformer::forward(State& base, const int* tokens, int n, float* logits, 
     if (n_logits > 0) {
         if (!made || draft_) norm(out_norm_, all + size_t(n - n_logits) * D, n_logits, xn, eps_);
         if (draft_) s.late.assign(xn, xn + size_t(n_logits) * D);
-        if (!made) mm(head_, xn, D, n_logits, logits, head_.nr);
-        if (logit_scale_ != 1 || final_cap_ > 0) for (size_t i = 0; i < size_t(n_logits) * head_.nr; i++) { logits[i] *= logit_scale_; if (final_cap_ > 0) logits[i] = final_cap_ * std::tanh(logits[i] / final_cap_); }
+        if (!made) words(xn, n_logits, logits);
+        if (logit_scale_ != 1 || final_cap_ > 0) pool.split(n_logits * head_.groups(), [&](int a, int e) { for (size_t i = size_t(a) * kRows; i < size_t(e) * kRows; i++) { logits[i] *= logit_scale_; if (final_cap_ > 0) logits[i] = final_cap_ * std::tanh(logits[i] / final_cap_); } });
         lap(time.head);
     }
     card_sound(); s.midway = false; s.fresh.assign(tokens, tokens + n); for (int t = 0; t < n; t++) ws->tick();

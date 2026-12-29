@@ -41,7 +41,7 @@ public:
     uint64_t used() const { return used_; }
     uint64_t ram() const { return ram_; }  // of the PC, for the way there and back
     uint64_t range() const { return range_; }  // bytes of a room that programs can look at
-    static bool takes(Fmt f) { return f == Fmt::K5 || f == Fmt::K6 || f == Fmt::B8 || f == Fmt::Q4 || floats(f); }
+    static bool takes(Fmt f) { return f == Fmt::K5 || f == Fmt::K4 || f == Fmt::K6 || f == Fmt::B8 || f == Fmt::Q4 || floats(f); }
     static bool floats(Fmt f) { return f == Fmt::BF || f == Fmt::FF; }  // takes vectors as they are
 
     // What it has done since it was opened. card_s: it computed, by its own clock, 0 if it has none; lists_s: from handing a list over to its end.

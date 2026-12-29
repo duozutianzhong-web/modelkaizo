@@ -59,7 +59,7 @@ protected:
         float scale;                           // of everything, at the end of the layer
         bool full_norm, local, rotate, experts, by_head, paired;  // by_head: og has one gate per head; paired: every query comes with a gate for what it gathers
     };
-    void load_drafter(const std::string& file); std::shared_ptr<const Drafter> draft_;  // its layers stand in L_ behind those of the model
+    void join_drafter(); std::shared_ptr<const Drafter> draft_;  // its layers stand in L_ behind those of the model
     void check_shapes() const;  // throws unless the matrices have the shapes that the numbers in the model file call for
     enum { S_X = S_FIRST, S_N, S_Y, S_MID, S_QX, S_KX, S_VX, S_QKV, S_O, S_THREAD, S_GATE, S_UP, S_SIDE, S_ROUTE, S_OWN, S_ROWS, S_BP, S_LOW, S_CONV, S_KEY, S_QUERY, S_HEAD, S_SHORT, S_SHORTY, S_LAST };
     int64_t window(const Layer& L) const { return L.local ? std::min<int64_t>(window_, capacity_) : capacity_; }

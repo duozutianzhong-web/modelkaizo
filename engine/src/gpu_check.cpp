@@ -75,7 +75,7 @@ private:
     }
     Gpu& g_; std::mt19937 rng_{7}; std::vector<float> x_; Buffer room_;
 };
-const char* name_of(Fmt f) { return f == Fmt::K5 ? "K5" : f == Fmt::K6 ? "K6" : f == Fmt::B8 ? "B8" : f == Fmt::Q4 ? "Q4" : f == Fmt::BF ? "BF" : "FF"; }
+const char* name_of(Fmt f) { return f == Fmt::K5 ? "K5" : f == Fmt::K6 ? "K6" : f == Fmt::B8 ? "B8" : f == Fmt::Q4 ? "Q4" : f == Fmt::K4 ? "K4" : f == Fmt::BF ? "BF" : "FF"; }
 QMat random_mat(Check& c, Fmt f, int nr, int nc, std::vector<uint8_t>& w) { w = c.some(f, nr, nc); QMat m; m.fmt = f; m.nr = nr; m.nc = nc; m.data = w.data(); return m; }
 }  // namespace
 
@@ -89,7 +89,7 @@ bool check_gpu(const std::string& model, bool* none) {
         for (int plain = i.dot ? 0 : 1; plain < 2; plain++) try {
             auto g = Gpu::open(which, 0, why, plain); if (!g) { std::printf("  cannot be used: %s\n", why.c_str()); good = false; break; }
             std::printf(" %s fast integer products\n", plain ? "without" : "with"); Check c(*g); std::vector<uint8_t> w; expect(c.numbers());
-            for (Fmt f : {Fmt::K5, Fmt::K6, Fmt::B8, Fmt::Q4, Fmt::BF, Fmt::FF}) for (int n : {1, 3, 8, 13}) { const QMat m = random_mat(c, f, n == 3 ? 272 : 1024, n == 1 ? 256 : 2048, w); expect(c.same(name_of(f), m, n)); if (n == 3) expect(c.same(name_of(f), m, n, 5, 11)); }
+            for (Fmt f : {Fmt::K5, Fmt::K4, Fmt::K6, Fmt::B8, Fmt::Q4, Fmt::BF, Fmt::FF}) for (int n : {1, 3, 8, 13}) { const QMat m = random_mat(c, f, n == 3 ? 272 : 1024, n == 1 ? 256 : 2048, w); expect(c.same(name_of(f), m, n)); if (n == 3) expect(c.same(name_of(f), m, n, 5, 11)); }
             for (Fmt f : {Fmt::K6, Fmt::B8, Fmt::BF, Fmt::FF}) {  // nothing but -0 to add up: the kernels start at 0, so the sum is 0
                 const QMat m = random_mat(c, f, 16, 256, w); const auto L = group_layout(f, m.nc); if (f == Fmt::K6) std::memset(&w[L.scales], 0xff, L.d - L.scales);
                 for (size_t i = f == Fmt::B8 ? L.scales + 1 : f == Fmt::K6 ? L.stride : f == Fmt::FF ? 3 : 1; i < L.stride; i += f == Fmt::FF ? 4 : 2) w[i] |= 0x80;
@@ -103,7 +103,7 @@ bool check_gpu(const std::string& model, bool* none) {
                 }
             }
             { const QMat m = random_mat(c, Fmt::BF, 16, 256, w); std::printf("  there and back: %.3f ms\n", c.time(g->put(m), m, 1)); }
-            for (Fmt f : {Fmt::K5, Fmt::K6, Fmt::B8, Fmt::Q4}) {
+            for (Fmt f : {Fmt::K5, Fmt::K4, Fmt::K6, Fmt::B8, Fmt::Q4}) {
                 const QMat m = random_mat(c, f, 12288, 2048, w); const int card = g->put(m); const double mb = qmat_bytes(f, m.nr, m.nc) / 1e6; std::printf("  %s, %.0f MB:", name_of(f), mb);
                 for (int n : {1, 2, 4, 8}) { const double t = c.time(card, m, n); std::printf("  %d vectors %.2f ms (%.0f GB/s)", n, t, mb / t); }
                 std::printf("\n");
