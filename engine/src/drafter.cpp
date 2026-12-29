@@ -10,12 +10,12 @@
 
 namespace mk {
 
-// Guesses may be rough: 4 bits per weight are enough for them.
-static const bool eight = std::getenv("EIGHT"); static const Fmt kFmt = eight ? Fmt::B8 : Fmt::Q4; static const uint32_t kType = eight ? G_Q8_0 : G_Q4_0; static const size_t kBlock = eight ? 34 : 18;
-static void rough(const uint8_t* bf16, int n, int padded, uint8_t* to) {
-    for (int a = 0; a < padded; a += 32, to += kBlock) {
+// Guesses may be rough. With 8 bits as many are right as with 16; with 4 bits a few less, but that is worth it where all words are looked through.
+static void rough(const uint8_t* bf16, int n, int padded, bool eight, uint8_t* to) {
+    const size_t block = eight ? 34 : 18;
+    for (int a = 0; a < padded; a += 32, to += block) {
         float x[32] = {}, far = 0; for (int i = 0; i < 32 && a + i < n; i++) { uint32_t u = uint32_t(bf16[2 * (a + i)] | bf16[2 * (a + i) + 1] << 8) << 16; std::memcpy(&x[i], &u, 4); if (std::fabs(x[i]) > std::fabs(far)) far = x[i]; }
-        const uint16_t h = float_to_half(eight ? std::fabs(far) / 127 * 1.0005f : far / -8); const float s = half_to_float(h), by = s != 0 ? 1 / s : 0; std::memcpy(to, &h, 2); std::fill(to + 2, to + kBlock, uint8_t(0));
+        const uint16_t h = float_to_half(eight ? std::fabs(far) / 127 * 1.0005f : far / -8); const float s = half_to_float(h), by = s != 0 ? 1 / s : 0; std::memcpy(to, &h, 2); std::fill(to + 2, to + block, uint8_t(0));
         for (int i = 0; i < 32; i++) { if (eight) to[2 + i] = uint8_t(int8_t(std::lround(x[i] * by))); else to[2 + i % 16] |= uint8_t(std::clamp((int)std::lround(x[i] * by) + 8, 0, 15) << (i / 16 * 4)); }
     }
 }
@@ -28,20 +28,21 @@ Drafter::Drafter(const std::string& file, int main) {
         uint64_t want = p.type == "I64" ? 8 : p.type == "BF16" ? 2 : 0; for (int64_t d : p.shape) want *= (uint64_t)d; if (!want || want != p.bytes || p.at + p.bytes > all) throw std::runtime_error("the model for guessing has an unknown form"); return p; };
     const auto read = [&](const Part& p) { std::vector<uint8_t> b(p.bytes); f.read_at(b.data(), b.size(), p.at); return b; };
     const auto vec = [&](const std::string& name, int64_t len) { const Part p = part(name); if (p.type != "BF16" || p.bytes != uint64_t(len) * 2) throw std::runtime_error("the model for guessing has an unknown form"); const auto b = read(p); std::vector<float> v(len); for (int64_t i = 0; i < len; i++) { const uint32_t x = uint32_t(b[2 * i] | b[2 * i + 1] << 8) << 16; std::memcpy(&v[i], &x, 4); } return v; };
+    const bool eight = j.find("masked_embedding.token_ordering");
     const auto mat = [&](const std::string& name, int64_t cols, const std::vector<int32_t>* rows = nullptr) {  // rows: which one stands where
         const Part p = part(name); if (p.type != "BF16" || p.shape.size() != 2 || p.shape[1] != cols || p.shape[0] > 1 << 24) throw std::runtime_error("the model for guessing has an unknown form");
-        const int R = (int)p.shape[0]; const size_t in = size_t(cols) * 2; QMat m; m.fmt = kFmt; m.nr = (int)align_up(R, kRows); m.nc = (int)align_up(cols, kSuper); m.pad = m.nc - (int)cols;
-        const size_t step = group_layout(m.fmt, m.nc).stride, row = size_t(m.nc / 32) * kBlock; own_.push_back(std::make_unique<Buffer>(step * m.groups())); uint8_t* to = own_.back()->p;
+        const int R = (int)p.shape[0]; const size_t in = size_t(cols) * 2; QMat m; m.fmt = eight ? Fmt::B8 : Fmt::Q4; m.nr = (int)align_up(R, kRows); m.nc = (int)align_up(cols, kSuper); m.pad = m.nc - (int)cols;
+        const size_t step = group_layout(m.fmt, m.nc).stride, row = size_t(m.nc / 32) * (eight ? 34 : 18); own_.push_back(std::make_unique<Buffer>(step * m.groups())); uint8_t* to = own_.back()->p;
         std::vector<uint8_t> part(in * kRows), g(row * kRows);  // a piece of the file at a time
         for (int a = 0; a < R; a += kRows) {
             const int k = std::min(kRows, R - a); if (!rows) f.read_at(part.data(), in * k, p.at + in * a); else for (int i = 0; i < k; i++) f.read_at(&part[in * i], in, p.at + in * (*rows)[a + i]);
-            for (int i = 0; i < k; i++) rough(&part[in * i], (int)cols, m.nc, &g[row * i]);
-            pack_group(kType, g.data(), row, k, m.nc, to + step * (a / kRows));
+            for (int i = 0; i < k; i++) rough(&part[in * i], (int)cols, m.nc, eight, &g[row * i]);
+            pack_group(eight ? G_Q8_0 : G_Q4_0, g.data(), row, k, m.nc, to + step * (a / kRows));
         }
         m.data = to; bytes += step * m.groups(); return m;
     };
     dim = (int)part("model.norm.weight").shape.at(0); norm = vec("model.norm.weight", dim); in = mat("pre_projection.weight", 2 * int64_t(main)); out = mat("post_projection.weight", dim);
-    if (j.find("masked_embedding.token_ordering")) {
+    if (eight) {
         const auto b = read(part("masked_embedding.token_ordering")); order.resize(b.size() / 8); std::vector<char> seen(order.size());
         for (size_t i = 0; i < order.size(); i++) { int64_t v; std::memcpy(&v, &b[8 * i], 8); if (v < 0 || v >= (int64_t)order.size() || std::exchange(seen[v], 1)) throw std::runtime_error("the model for guessing is damaged"); order[i] = (int32_t)v; }
         groups = mat("masked_embedding.centroids.weight", dim); const size_t n = (size_t)part("masked_embedding.centroids.weight").shape[0]; run = int(order.size() / n); if (run % kRows || run * n != order.size() || (int64_t)order.size() != part("model.embed_tokens.weight").shape[0]) throw std::runtime_error("the model for guessing has an unknown form");

@@ -85,7 +85,10 @@ Transformer::Transformer(const Options& o) : Model(o) {
     }
     if (opt.context <= 0) while (capacity_ > 4096 && state_bytes() > (opt.ram ? opt.ram : usual_ram_bytes()) / 4) capacity_ = align_up(capacity_ / 2, 64);  // what a conversation may take is set aside at the start
     opt.context = capacity_; const uint64_t work = (uint64_t(200) << 20) + uint64_t(opt.max_batch) * layers_ * own_ * 4; const std::string guess = opt.path + ".guess";
-    if (opt.draft && !opt.hollow && std::filesystem::exists(fs_path(guess))) try { auto d = std::make_shared<Drafter>(guess, dim_); open_weights(work + d->bytes, 0, layers_); draft_ = std::move(d); } catch (const std::exception& e) { std::fprintf(stderr, "no guesses: %s\n", e.what()); }
+    if (opt.draft && !opt.hollow && std::filesystem::exists(fs_path(guess))) try {
+        auto s = std::make_shared<Drafter>(guess, dim_); uint64_t all = 0, experts = 0; for (auto& [n, m] : d.mats) all += m.bytes; for (auto& e : d.experts) for (auto& p : e.part) experts += p.bytes * d.count("expert_count");
+        if (!experts || (opt.ram ? opt.ram : usual_ram_bytes()) > work + state_bytes() + s->bytes + all + experts / 6) { open_weights(work + s->bytes, 0, layers_); draft_ = std::move(s); }  // with less room for experts each of them is worth more than a guess
+    } catch (const std::exception& e) { std::fprintf(stderr, "no guesses: %s\n", e.what()); }
     if (!draft_) open_weights(work, 0, layers_);
     for (int l = 0; l < layers_; l++) {
         const std::string b = "blk." + std::to_string(l) + "."; Layer& y = L_[l];
