@@ -128,17 +128,17 @@ static Mat logits(const std::string& p) {
 
 // A layer whose experts differ in kind. More of them than the smallest cache holds, so that they take turns.
 constexpr int kMany = 200;
-struct Way { int batch, threads; bool least; };
+struct Way { int batch, threads; bool least, spare = false; };
 static Mat logits(const std::string& p, Way w, int n) {
-    Options o; o.path = p; o.ram = uint64_t(1) << 30; o.threads = w.threads; o.context = 512; auto m = open_model(o); if (w.least) { o.ram = m->need().least; m.reset(); m = open_model(o); }
+    Options o; o.path = p; o.ram = uint64_t(1) << 30; o.threads = w.threads; o.context = 512; o.spare = w.spare; auto m = open_model(o); if (w.least) { o.ram = m->need().least; m.reset(); m = open_model(o); }
     auto s = m->new_state("", {}); Mat x(size_t(n) * m->vocab_out()); std::vector<int> ids; for (int i = 0; i < n; i++) ids.push_back(2 + (i * 7 + i / 60) % 60);
     for (int i = 0; i < n; i += w.batch) { const int k = std::min(w.batch, n - i), last = std::min(k, 40); m->forward(*s, &ids[i], k, &x[size_t(i + k - last) * m->vocab_out()], last); m->accept(*s, k); }
     x.erase(x.begin(), x.end() - ptrdiff_t(20) * m->vocab_out()); return x;  // of the last 20
 }
 // Everything the engine does with the cache, in any order: whatever is acquired must be the expert's own weights.
-static void use_cache(const std::string& p, float compact, bool least, const std::vector<std::array<Mat, 3>>& want) {
+static void use_cache(const std::string& p, float compact, bool least, const std::vector<std::array<Mat, 3>>& want, bool spare) {
     const uint64_t lend = 8 << 20; uint64_t ram = uint64_t(1) << 30; if (least) { WeightStore w(p, compact, 2); w.load(ram, 2, lend); ram = w.need().least; }
-    WeightStore w(p, compact, 2); w.load(ram, 2, lend); std::mt19937 r(7); const std::string how = "cache " + std::to_string(compact) + (least ? ", least: " : ", large: "); Buffer guests(40 * 30000); std::vector<int> in; size_t taken = 0, turned = 0;
+    WeightStore w(p, compact, 2, spare); w.load(ram, 2, lend); std::mt19937 r(7); const std::string how = std::string(spare ? "kept by the system, " : "") + "cache " + std::to_string(compact) + (least ? ", least: " : ", large: "); Buffer guests(40 * 30000); std::vector<int> in; size_t taken = 0, turned = 0;
     if (least) refuses(how + "with less", "too small", [&] { WeightStore x(p, compact, 2); x.load(ram - kPage, 2, lend); });
     auto right = [&](int l, int x) { const Expert& e = w.wait(l, x); const QMat* q[3] = {&e.gate, &e.up, &e.down}; for (int k = 0; k < 3; k++) { const QMat& m = *q[k]; const Mat& a = want[size_t(l) * kMany + x][k]; const int inputs = m.nc - m.pad; Mat g(size_t(kRows) * m.nc); bool same = m.nr >= int(a.size()) / inputs; for (int i = 0; same && i < int(a.size()) / inputs; i++) { if (i % kRows == 0) decode_group(m, i / kRows, g.data()); same = !std::memcmp(&g[size_t(i % kRows) * m.nc], &a[size_t(i) * inputs], size_t(inputs) * 4); } if (!same) return false; } return true; };
     bool good = true, lent = true;
@@ -183,9 +183,9 @@ static void mixed(const std::function<std::string(const char*)>& in) {
 
     const std::string plain = in("floats.mkp"); save(in("a"), all(floats)); repack(to, {in("a")}, plain); check("no longer mixed", Pack(plain).d.mixed.empty() && bytes_of(plain).substr(0, 8) == "MKPACK01"); for (const auto& path : {to, old}) for (int n : {40, 300}) {  // 300 by 40 ends with 20
         const Mat first = logits(path, {n, 2, false}, n); if (path == to) { const double e = error(logits(plain, {n, 2, false}, n), first); check("the engine computes with a mixed layer as with floats: " + std::to_string(e), e < 1e-3 && e >= 0 && rms(first.data(), int(first.size())) > 0); }
-        for (int batch : {1, 7, 40, 300}) for (int threads : {1, 2, 3}) for (bool least : {true, false}) if (batch <= n && (n == 40 || batch > 7)) check(std::string(path == to ? "mixed" : "not mixed") + ", logits of " + std::to_string(n) + " tokens by " + std::to_string(batch) + ", " + std::to_string(threads) + " threads" + (least ? ", least RAM" : ""), logits(path, {batch, threads, least}, n) == first);
+        for (int batch : {1, 7, 40, 300}) for (int threads : {1, 2, 3}) for (bool least : {true, false}) if (batch <= n && (n == 40 || batch > 7)) check(std::string(path == to ? "mixed" : "not mixed") + ", logits of " + std::to_string(n) + " tokens by " + std::to_string(batch) + ", " + std::to_string(threads) + " threads" + (least ? ", least RAM" : ""), logits(path, {batch, threads, least, threads == 2}, n) == first);
     }
-    for (float compact : {0.f, .25f, 1.f}) for (bool least : {true, false}) use_cache(to, compact, least, want);
+    for (float compact : {0.f, .25f, 1.f}) for (bool least : {true, false}) for (bool spare : {false, true}) use_cache(to, compact, least, want, spare);
 
     // On top of a mixed file: its other parts stay, and once all are of a kind again it is as if it had never been mixed.
     { std::vector<Named> v; for (int x = 0; x < kMany; x++) v.push_back({"blk.0.ffn_up_exps", x, make(Fmt::N4, want[x][1], 64)}); save(in("a"), all(v)); repack(to, {in("a")}, plain); const Pack x(plain); bool same = x.d.mixed.size() == 2; for (int i = 0; i < kMany; i++) same = same && x.get("blk.0.ffn_up_exps", i).g == v[i].a.g && x.get("blk.0.ffn_down_exps", i).g == q.get("blk.0.ffn_down_exps", i).g && x.get("blk.0.ffn_gate_exps", i).g == q.get("blk.0.ffn_gate_exps", i).g && x.get("blk.1.ffn_down_exps", i).g == q.get("blk.1.ffn_down_exps", i).g; check("another part of a mixed layer", same && logits(plain) != logits(to)); }
@@ -209,7 +209,7 @@ static void mixed(const std::function<std::string(const char*)>& in) {
       repack(old, {one}, plain); const Pack m(plain); const auto same = [](const Made& a, const Made& b) { return a.g == b.g && a.m.fmt == b.m.fmt && a.m.lut == b.m.lut && a.m.pad == b.m.pad && a.rows == b.rows && a.m.nc == b.m.nc; }; bool as_today = true, ours = true;
       auto all_right = [&](const Pack& m, const std::function<int(int)>& way) { for (int x = 0; x < kMany; x++) for (int k = 0; k < 3; k++) { const std::string n = std::string("blk.0.") + kExpertParts[k]; const Made is = m.get(n, x); if (way(x) == 2) as_today = as_today && same(is, p.get(n, x)); else { const Made& a = k == 2 && !way(x) ? small[0][x].a : large[0][k * kMany + x].a; ours = ours && is.g == a.g && is.m.fmt == a.m.fmt; } } };
       all_right(m, way); check("today's experts have today's bytes", as_today); check("and the others ours", ours); check("three ways", m.d.mixed.at(0).ways.size() == 3 && verify_pack(plain));
-      { const Mat first = logits(plain, {40, 2, false}, 40); check("the engine computes the same in any order", logits(plain, {7, 3, true}, 40) == first && logits(plain, {1, 1, true}, 40) == first && first != logits(old, {40, 2, false}, 40)); }
+      { const Mat first = logits(plain, {40, 2, false}, 40); check("the engine computes the same in any order", logits(plain, {7, 3, true}, 40) == first && logits(plain, {1, 1, true}, 40) == first && logits(plain, {7, 2, true, true}, 40) == first && first != logits(old, {40, 2, false}, 40)); }
 
       // A layer without a small `down`.
       put(own, alone); const std::string two = in("alone.groups"), other = in("alone.mkp"); const std::string says = merge(old, {base + ".groups"}, two, 1, keep); std::printf("%s\n", says.c_str()); repack(old, {two}, other); const Pack a(other);
