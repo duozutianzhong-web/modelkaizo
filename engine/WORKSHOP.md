@@ -85,7 +85,16 @@ The files of the conversation are there as well; those sent along are for this r
 
 A refusal before it begins: a status of 400 or 409 with `{"error": "..."}`. When the connection of a run ends, the run is to be stopped: nobody sees it any more. `POST /api/run/input` `{"chat", "run", "text": "花子\n"}` or `{"chat", "run", "end": true}` (end of the input); `POST /api/run/stop` `{"chat", "run"}`: then `done` with `stopped`.
 
-`GET /api/chats/ID/work/PATH` answers with the bytes of the file (PATH: each part percent-encoded), 404 if it is gone.
+**The files of a conversation**, also through the relay (PATH: each part percent-encoded; bodies are JSON, as the relay carries only text)
+
+    GET    /api/chats/ID/work        {"files": [{"path": "main.py", "size": BYTES}]}       // asked when a conversation is opened and after each change; an empty list if there are none
+    GET    /api/chats/ID/work/PATH   the bytes; 404 if it is gone
+    PUT    /api/chats/ID/work/PATH   {"text": "..."} or {"data": BASE64}: written anew; {"from": "old/path"}: that file gets this name, at one stroke. Up to 16 MB, so up to 22 MB of JSON
+    DELETE /api/chats/ID/work/PATH
+
+Each answers `{}`, or 400 with `{"error": "..."}` (a name that is none, too large, no room). A file that is run lies there already: `/api/run` then comes with `files: []` and the command, `python3 'src/a b.py'`.
+
+**The terminal** is `/api/run` once for each line, with `language: "shell"`, `files: []`. The command is three lines: `trap 'printf "\036%s\036" "$PWD"' EXIT`, then `cd '/work/DIR' 2>/dev/null || cd /work` where it was in a folder, then what was typed. The page takes the folder between the two signs 036 out of the output and goes on there; so these signs have to come through, and variables do not last from line to line.
 
 **The steps of the AI**, events in the stream of an answer (`/api/send`, `/live`); whoever listens later gets them again:
 
@@ -109,7 +118,7 @@ Afterwards the same stands in the message as `steps[k].run = [{tool, language, p
     {type: "done", more: true, agent: "ask|paused|stopped|limit"}, or agent: "done"
     in the conversation: agent: {state: "plan|ask|work|check|report|paused|stopped|limit|done", plan: [as above], log: [{step, say, run: {..}, search}], rounds, seconds}, text = the report
 
-What the page takes for granted beyond that: `step` in `log` counts from 1, 0 or nothing means none of them (「そのほかの作業」). One that goes on tells first what there was, as other answers do: `plan`, then what was said and run, in this order; `say`, `run` may carry `step` there, or else they stand under the step that is "now".
+What the page takes for granted beyond that: `step` in `log` counts from 1, 0 or nothing means none of them (「そのほかの作業」). What is said and run stands under the step that is "now", unless the line carries `step`. One that goes on tells only what is new, and its `n` of `run` counts on behind those in `log`; the page keeps what it knew. Who opens the conversation while it goes on does not have that: for him the first `plan` line should bring along what was there when it went on, `log`, `sources`, `searches` as in the conversation. Without them the earlier work is missing there until the conversation is opened again after the end. `steered` need not come for what was told while it stood still. `search` in `log` is a list of texts, and may be empty.
 Wished for, and left out where it is not there: `/api/status` `"agent": {"chat": ID, "step": 2, "steps": 5}` while one works, for the sentence in the list of conversations; in `/api/chats` `agent: "ask|paused|stopped|limit"` for those that can go on (mark 「途中」).
 Settings: `"agent"` of `/api/workshop` is `{start: "show|go", tools: {pc, web, notes, write}, minutes: 5..480, rounds: 10..300}`.
 
