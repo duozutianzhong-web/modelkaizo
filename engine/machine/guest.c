@@ -156,8 +156,9 @@ static void close_net(void) {
     dns = -1; while (doors) close(door[--doors]); while (known) free(names[--known]);
     for (int i = 0; i < CONNECTIONS; i++) if (line[i].open) { of_id('Z', id_of[i], 0, 0); close(line[i].fd); drop(&line[i].out); memset(&line[i], 0, sizeof line[i]); sent[i] = 0; }
 }
-static void open_net(const char *more) {
-    const int usual[] = {80, 443, 22, 9418}; dns = listener(SOCK_DGRAM, 0x7f000001, 53); for (int i = 0; i < 4; i++) if ((door[doors] = listener(SOCK_STREAM, 0, usual[i])) >= 0) doors++;
+static void open_net(const char *more, int all) {  // all: 0: names are answered with "there is none", which is faster than no answer
+    const int usual[] = {80, 443, 22, 9418}; dns = listener(SOCK_DGRAM, 0x7f000001, 53); if (!all) return;
+    for (int i = 0; i < 4; i++) if ((door[doors] = listener(SOCK_STREAM, 0, usual[i])) >= 0) doors++;
     while (*more == ' ' && doors < 32) { const int p = atoi(++more); if (p > 0 && p < 65536 && (door[doors] = listener(SOCK_STREAM, 0, p)) >= 0) doors++; while (*more && *more != ' ') more++; }
 }
 static void answer_name(void) {
@@ -165,7 +166,7 @@ static void answer_name(void) {
     while (at < n && q[at]) { const int l = q[at++]; if (l > 63 || at + l >= n || o + l > 250) return; if (o) name[o++] = '.'; while (l > 0 && at < n) { int k = l; while (k--) name[o++] = tolower(q[at++]); break; } }
     name[o] = 0; if (++at + 4 > n) return;
     const int a_kind = q[at] == 0 && q[at + 1] == 1; at += 4; int i = 0; while (i < known && strcmp(names[i], name)) i++;
-    if (i == known && known < NAMES && strchr(name, '.')) names[known++] = strdup(name);
+    if (doors && i == known && known < NAMES && strchr(name, '.')) names[known++] = strdup(name);
     memcpy(r, q, at); r[2] = 0x81; r[3] = i < known ? 0x80 : 0x83; r[4] = 0; r[5] = 1; memset(r + 6, 0, 6); n = at;
     if (a_kind && i < known) { const u32 is = address(i); const u8 x[] = {0xc0, 12, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4, is >> 24, is >> 16, is >> 8, is}; memcpy(r + n, x, sizeof x); n += sizeof x; r[7] = 1; }
     syscall(__NR_sendto, dns, r, n, MSG_NOSIGNAL, &a, sizeof a);
@@ -233,7 +234,7 @@ static void run(char *body) {
     long v[7] = {0}; char *at = body, *text = strchr(body, '\n'); if (!text || pid) return;
     *text++ = 0; for (int i = 0; i < 7; i++) { v[i] = strtol(at, &at, 10); } const int rows = v[3], columns = v[4], root = v[5];
     struct timespec t = {v[2] / 1000, v[2] % 1000 * 1000000}; if (v[2] > 0) clock_settime(CLOCK_REALTIME, &t);
-    close_net(); if (v[6]) open_net(at);
+    close_net(); open_net(at, v[6]);
     seen_n = 0; cut = 0; walk("/work", remember, 0); walk("/folder", remember, 0);
     mkdir("/sys/fs/cgroup/run", 0755); char b[64]; if (v[1] > 0) { snprintf(b, sizeof b, "%ld", v[1] << 20); write_to("/sys/fs/cgroup/run/memory.max", b); write_to("/sys/fs/cgroup/run/memory.oom.group", "1"); } if (!root) write_to("/sys/fs/cgroup/run/pids.max", "256");
     int i[2] = {-1, -1}, o[2] = {-1, -1}, e[2] = {-1, -1}, tty = -1; const struct winsize w = {rows, columns, 0, 0};

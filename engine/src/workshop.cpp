@@ -88,6 +88,8 @@ const char kDiskScript[] = R"(set -e
 echo 'nameserver 127.0.0.1' > /etc/resolv.conf
 printf 'http://dl-cdn.alpinelinux.org/alpine/v3.25/%s\n' main community > /etc/apk/repositories
 apk add --no-cache --no-progress $PARTS
+echo 'int main(int, char **, char **); int _runmain(int c, char **v, char **e) { return main(c, v, e); }' > /tmp/r.c
+tcc -c /tmp/r.c -o /usr/lib/tcc/runmain.o  # for tcc -run; the package forgets it
 addgroup -g 1000 user; adduser -D -H -u 1000 -G user -h /home/user user
 apk add -q --no-cache --no-progress -p /tmp/tools --initdb --keys-dir /etc/apk/keys --repositories-file /etc/apk/repositories squashfs-tools
 LD_LIBRARY_PATH=/tmp/tools/usr/lib:/tmp/tools/lib /tmp/tools/usr/bin/mksquashfs / /dev/vda -noappend -one-file-system -noI -noD -noF -noX -no-progress -quiet -mem 96M
@@ -293,8 +295,8 @@ void Workshop::remove() {
 }
 void Workshop::rest() { if (std::unique_lock one(in_->one, std::try_to_lock); one) in_->end(); }
 void Workshop::type(std::string_view t) { auto& i = *in_; std::lock_guard l(i.m); if (i.now) i.now->send('I', std::string(t)); else if (i.typing) i.typed += t; }
-void Workshop::end_input() { auto& i = *in_; std::lock_guard l(i.m); if (i.now) i.now->send('C'); else i.ended = true; }
-void Workshop::resize(int r, int c) { auto& i = *in_; std::lock_guard l(i.m); if (i.now) i.now->send('T', std::to_string(r) + " " + std::to_string(c)); else { i.rows = r; i.columns = c; } }
+void Workshop::end_input() { auto& i = *in_; std::lock_guard l(i.m); if (i.now) i.now->send('C'); else if (i.typing) i.ended = true; }
+void Workshop::resize(int r, int c) { auto& i = *in_; std::lock_guard l(i.m); if (i.now) i.now->send('T', std::to_string(r) + " " + std::to_string(c)); else if (i.typing) { i.rows = r; i.columns = c; } }
 
 Workshop::Outcome Workshop::run(const Job& job, const Live& live, const std::atomic<bool>& stop) {
     auto& i = *in_; Outcome r; const auto refuse = [&](const std::string& why) { r.why = why; return r; };
