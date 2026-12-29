@@ -213,7 +213,7 @@ Json ChatEngine::search(const Secret& secret, const std::string& wanted, bool ou
 void ChatEngine::discard(const std::string& p) const {
     std::lock_guard<std::mutex> l(files_); std::error_code ec; for (int i = 0; fs::remove(fs_path(p + "/chat.json"), ec), ec && i < 20; i++) std::this_thread::sleep_for(std::chrono::milliseconds(10));
     if (ec && !missing(p + "/chat.json")) throw std::runtime_error("ほかのプログラムが会話のファイルを開いているため、削除できませんでした。少し待ってからもう一度お試しください。");
-    for (const char* f : {"/chat.json.tmp", "/tokens"}) fs::remove(fs_path(p + f), ec);  // from here on it is no conversation any more. What cannot be removed now, as something has it open, goes with the next clean-up
+    for (const char* f : {"/chat.json.tmp", "/tokens", "/work", "/agent"}) fs::remove(fs_path(p + f), ec);  // from here on it is no conversation any more. What cannot be removed now, as something has it open, goes with the next clean-up
     forget(p); places::remove_files(p + "/files"); fs::remove(fs_path(p), ec);
 }
 
@@ -2209,6 +2209,7 @@ ChatEngine::Copied ChatEngine::copy_plain(const std::string& dir, const Secret& 
             folder(out); for (const Json& m : messages->a) for (const Json* f : files_of(m)) {
                 const std::string n = f->str("id"); if (valid(n) && read(from + "/files/" + n, v, s)) { folder(out + "/files"); put(out + "/files/" + n, s); if (read(from + "/files/" + seen_file(n), v, s)) put(out + "/files/" + seen_file(n), s); } else unread.push_back(id + "/files/" + n);
             }
+            try { for (auto& f : WorkFiles(from, v).all()) { const std::string at = out + "/work/" + f.path; for (size_t i = out.size(); (i = at.find('/', i + 1)) != at.npos;) folder(at.substr(0, i)); put(at, f.data); } } catch (const std::exception&) { unread.push_back(id + "/work"); }
             put(out + "/chat.json", text); any = true; if (unread.empty()) break;
         }
         if (missing(from + "/chat.json")) { fs::remove_all(fs_path(out)); continue; }  // deleted meanwhile, or never one
