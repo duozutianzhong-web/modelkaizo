@@ -8,7 +8,7 @@ if arch in('glm5-next','qwen4exp'):
     import runpy,os; f='make_tiny_glm5.py' if arch=='glm5-next' else 'make_tiny_qwen4.py'; sys.argv=[f]+sys.argv[2:]; runpy.run_path(os.path.join(os.path.dirname(os.path.abspath(__file__)),f)); sys.exit()
 ds=arch=='deepseek2'
 if arch.startswith('gemma4'):  # gemma4: heads by layer, the last layers share the memory of earlier ones, embeddings by layer; gemma4-moe: experts beside a feed-forward part
-    import runpy,os; sys.argv=['gemma4.py',arch,out]; runpy.run_path(os.path.join(os.path.dirname(os.path.abspath(__file__)),'make_tiny_gemma4.py')); sys.exit()
+    import runpy,os; sys.argv=['gemma4.py',*sys.argv[1:]]; runpy.run_path(os.path.join(os.path.dirname(os.path.abspath(__file__)),'make_tiny_gemma4.py')); sys.exit()
 if arch in('nemotron_h','nemotron_h_moe','granitehybrid'):
     import runpy,os; sys.argv=['mamba.py',arch,out]; runpy.run_path(os.path.join(os.path.dirname(os.path.abspath(__file__)),'make_tiny_mamba.py')); sys.exit()
 if arch.startswith('inkling2'):

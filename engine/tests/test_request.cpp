@@ -115,6 +115,10 @@ int main() {
     for (const char* q : {"海辺の灯台守の短い話を書いて。", "雨の日に傘を貸す少女の話を短く書いて。", "俺が竜を拾う短編を書いて。", "雪の村に届いた荷物の話を書いて。", "怖い話を作って", "子どもが寝る前に読む話を考えて", "狐と狸の話を、優しい文体で書いてください", "海賊の掌編を一つ書いてほしい", "桃太郎みたいな昔話を作って", "猫の童話を書いて"}) check(std::to_string(tale(q)), "1", std::string("a tale: ") + q);
     for (const char* q : {"昨日の会議の話を書いて", "電話を書いて残して", "さっきの電話の話を書いておいて", "母との会話を書いて", "今日の話を日記に書いて", "この話を英語で書いて", "上の話をまとめて書いて", "私の仕事の話を書いて残して", "短編映画のおすすめは？", "昔話で有名な桃太郎の発祥地は？", "祖母の世話を考えてくれる施設は？", "田中さんの話を議事録に書いて", "先週の打ち合わせの話を書いて", "話を戻して、見積もりを書いて", "手話を考えた人は誰？", "その話を短く書いて"}) check(std::to_string(tale(q)), "0", std::string("no tale: ") + q);
     for (const char* q : {"いま何時？", "今何時ですか", "３０分後に薬を飲むって教えて", "三時間後の時刻は？", "あとで18時に電話する", "10分たったら知らせて", "What time is it?", "in 20 minutes", "an hour ago I ate; 2 hours from now?"}) check(std::to_string(asks_clock(q)), "1", std::string("needs the time: ") + q);
+    {   // in a text that was pasted it is no question; at its end it is
+        std::string page = "次の文章を要約して\n\n" + std::string(300, 'x') + "\n"; for (int i = 0; i < 60; i++) page += "彼は30分後に駅へ着いた。それから歩いた。\n"; check(std::to_string(asks_clock(page + "これは物語の一部です。" + std::string(600, 'x'))), "0", "a pasted text does not ask what time it is"); check(std::to_string(asks_clock(page + std::string(700, 'x') + "\n\nところで、いま何時？")), "1", "but what stands behind it does");
+        check(std::to_string(asks_clock("今何時？ あと、次の文章を要約して。\n\n" + page)), "1", "and what stands before it"); check(std::to_string(asks_clock(page + std::string(700, 'x') + "\n今何時？")), "1", "今何時？ behind it");
+    }
     for (const char* q : {"30分間煮る", "会議は何時から？", "明日の10時に会議", "東京から大阪まで何時間？", "あとで読む", "2時間の映画", "How long does it take?"}) check(std::to_string(asks_clock(q)), "0", std::string("does not need the time: ") + q);
     for (const char* q : {"その小説の作者は？", "去年書いた小説は？", "明日の予定は？", "調べて、設定をまとめてから物語を書いて", "Who is the author?"}) check(std::to_string(asks_for_text(q)), "0", std::string("asks for something else: ") + q);
     {   const std::string sheet = "# 設定\n## 世界\n- 季節：二月\n## 瀬名廉太（主人公）\n- 年齢：24歳\n- 一人称：俺。口調：ぞんざい。\n- 台詞の例：「朝まで待てるか」\n## 久世夜光\n- 一人称：わたくし。\n", now = "夜光が笑った。";

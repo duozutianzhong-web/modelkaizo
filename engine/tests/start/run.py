@@ -76,7 +76,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     p, text, ask = begin(home)
     try:
         r = ask('status')[1]; check('a first start opens the page at once, without a model and without a question', p.poll() is None and r['none'] and '画面で選んで' in text and '入力してEnter' not in text and not os.path.exists(models) and not asked, f'{text} {r} {asked}')
-        check('and offers what can be loaded', {'small', 'large'} >= {m['id'] for m in ask('models')[1]['shelf']} != set(), str(ask('models')))
+        check('and offers what can be loaded', 'small' in {m['id'] for m in ask('models')[1]['shelf']}, str(ask('models')))
         r = get(ask, 'unknown')[0]; check('refuses a kind of model it does not know', not r['knows'] and 'gpt2' in r['why'], str(r))
         get(ask, 'damaged'); r = through(ask); check('throws a damaged file away', 'job' not in r and '2回' in r.get('why', '') and not [f for f in os.listdir(models) if '.' in f], str(r) + str(os.listdir(models)))
         r = get(ask, 'tiny'); check('says what it loads', r[1][0] == 200 and r[1][1]['job']['id'] == 'tiny model', str(r)); r = through(ask); check('and is through with it', r['job']['step'] == 'later' and sorted(os.listdir(models)) == ['tiny model.mkp'], str(r) + str(os.listdir(models)))

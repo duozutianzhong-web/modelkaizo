@@ -757,7 +757,7 @@ const quit=()=>post("/api/stop",{chat}).then(r=>!away(r),()=>false),
 const number=()=>Date.now()+"-"+Math.floor(Math.random()*1e4);
 function send(text,again,files,more){if(busy)return;turn++;opening=false;
  // The number of a new conversation and the key are made here, so that a question whose reply got lost can be sent once more and still counts once.
- const ask={chat:chat||early.id||number(),new:!chat,key:Math.random().toString(36).slice(2),text,files,again:!!again,more:!!more,options:{effort:$("effort").value,...(ownTemp?{temperature:+$("temp").value}:{}),search:$("web").checked,notes:readsNotes(),one_script:$("pure").checked}};early={};tab.set("sending",JSON.stringify(ask));put(ask)}
+ const ask={chat:chat||early.id||number(),new:!chat,key:Math.random().toString(36).slice(2),text,files,again:!!again,more:!!more,options:{effort:$("effort").value,...(ownTemp?{temperature:+$("temp").value}:{}),search:$("web").checked,notes:readsNotes(),one_script:$("pure").checked}};early={};calm=3e3;tab.set("sending",JSON.stringify(ask));put(ask)}
 function put(ask){const box=$("msgs"),was=[...msgs],asks=!!(ask.text||ask.files?.length);$("hello")?.remove();middle(false);chat=ask.chat;
  if(ask.again||ask.more){while(box.lastElementChild&&!box.lastElementChild.matches(".user"))box.lastElementChild.remove();while(msgs.length&&msgs.at(-1).role!="user")msgs.pop();if(asks){box.lastElementChild?.remove();msgs.pop()}}else for(const b of box.querySelectorAll(".again"))b.remove();
  if(asks){const q={role:"user",text:ask.text,files:ask.files};box.append(question(q));msgs.push(q)}listen(ask,ask.again&&asks,was)}
@@ -806,7 +806,7 @@ document.addEventListener("visibilitychange",()=>{if(!document.hidden){draw();wa
 addEventListener("hashchange",()=>{const id=location.hash.slice(1);if(/^(key|code|e)=/.test(id))location.reload();else if(id=="set=limits")tolimits();else if(id!=chat&&/^[0-9a-z-]{0,40}$/.test(id))openChat(id)});
 
 // --- Writing
-const grow=()=>{const t=$("text");t.style.height="auto";t.style.height=t.scrollHeight+"px";tab.set("draft",t.value)};
+const grow=()=>{const t=$("text");t.style.height="auto";t.style.height=t.scrollHeight+"px";tab.set("draft",t.value);if(typed()||early.text)prepare()};
 $("text").oninput=grow;
 // Files become text here (documents.js) and are kept by the server until a question takes them along. An entry of `attached`: what the server
 // says of the file, or, as long as it is on its way, {name,size,at,stop}.
@@ -817,14 +817,18 @@ function chips(){const u=$("files"),n=total(),s=$("filesay"),had=[...u.children]
  if(had>=0)(u.querySelectorAll("button")[Math.min(had,attached.length-1)]||$("text")).focus();
  s.className=wrong.length?"err":"";s.textContent=wrong.length?wrong.join("\n"):then?"ファイルを読み終えたら送ります。":n>20*reads()?`約${man(Math.round(n/100)*100)}トークン。読むのに${span(n/reads())}${attached.some(f=>f.kind=="image")?"と、画像を見る時間が":""}かかります。`:"";s.hidden=!s.textContent;const kept=attached.filter(f=>!f.stop);tab.set("files",kept.length?JSON.stringify(kept):"");prepare()}
 // The model looks at attached pictures while the question is still being written, as long as the page asks how far it is.
-let watching=false;async function prepare(){looksay();if(watching)return;watching=true;for(;attached.length;await new Promise(r=>setTimeout(r,700))){for(const f of attached.filter(f=>f.kind=="image"&&!f.stop))if(!(f.seen>=1))f.seen=await get("/api/files/"+f.id).then(r=>r.done,()=>1);await ahead();looksay()}watching=false;looksay()}
+let watching=false;async function prepare(){looksay();if(watching)return;watching=true;for(;attached.length||typed()||early.text;await new Promise(r=>setTimeout(r,700))){for(const f of attached.filter(f=>f.kind=="image"&&!f.stop))if(!(f.seen>=1))f.seen=await get("/api/files/"+f.id).then(r=>r.done,()=>1);await ahead();looksay()}watching=false;looksay()}
 // Then it reads all of them, in a new conversation, from two seconds after the last one has come and not on battery nor in a forgotten window. early: the number the
 // conversation will have, how far that is, and when it was asked. What stands before the files depends on the language of the question.
-let early={},had="",came=0,power;navigator.getBattery?.().then(b=>power=b,()=>{});
-async function ahead(){const files=attached.map(f=>f.id),t=$("text").value;if(coming()||had!=files.join()){had=coming()?"":files.join();came=Date.now()}
- if(!had||chat||Date.now()-came<2e3||Date.now()-came>6e5||(early.done>=1&&Date.now()-early.at<5e3)||power?.charging===false)return;
- const e=early;e.id??=number();e.at=Date.now();e.done=await post("/api/early",{chat:e.id,files,text:/[\u3000-\u9fff]/.test(t)||t.trim().length<8?"あ":"a",options:{effort:$("effort").value,search:$("web").checked,notes:readsNotes()}}).then(async r=>r.ok?(await r.json()).done:1,()=>1)}
-function looksay(){const l=attached.filter(f=>f.kind=="image"&&!f.stop),n=l.reduce((n,f)=>n+(f.seen||0),0),s=$("looksay"),e=!chat&&attached.length&&early.done;s.textContent=n&&n<l.length?`画像を準備中 ${Math.floor(100*n/l.length)}%。待たずに送れます。`:e>0&&e<1?`ファイルを先に読んでいます ${Math.floor(100*e)}%`:"";s.hidden=!s.textContent;if(e>0&&$("filesay").textContent[0]=="約")$("filesay").hidden=true}
+// So is a long text that stands in the input field, on this PC only: it is not sent through the relay before it is asked. Whoever types on behind it does not wait again; a change further up ends it at once, as all of it would be read for nothing, and the next time it has to rest for longer. early.text: what of it is being read.
+let early={},had="",came=0,calm=3e3,power;navigator.getBattery?.().then(b=>power=b,()=>{});
+const typed=()=>{const t=here&&!chat?$("text").value.trim():"";return t.length>2000?t:""};
+async function ahead(){const files=attached.map(f=>f.id),long=typed(),t=long||$("text").value,on=early.text&&long.startsWith(early.text.slice(0,-60)),now=files.join()+(long?"|"+long:"");
+ if(early.text&&!on){if(early.done>0)calm=15e3;if(!chat)post("/api/early",{chat:early.id,files:[],text:"a"}).catch(()=>{});early={}}
+ if(coming()||had!=now){if(!on||coming())came=Date.now();had=coming()?"":now}
+ if(!had||chat||Date.now()-came<(long?calm:2e3)||Date.now()-came>6e5||(early.done>=1&&Date.now()-early.at<5e3&&(early.text||"")==long)||power?.charging===false)return;
+ const e=early;e.id??=number();e.at=Date.now();e.text=long;e.done=await post("/api/early",{chat:e.id,files,typed:!!long,text:long||(/[\u3000-\u9fff]/.test(t)||t.trim().length<8?"あ":"a"),options:{effort:$("effort").value,search:$("web").checked,notes:readsNotes()}}).then(async r=>r.ok?(await r.json()).done:1,()=>1)}
+function looksay(){const l=attached.filter(f=>f.kind=="image"&&!f.stop),n=l.reduce((n,f)=>n+(f.seen||0),0),s=$("looksay"),e=!chat&&(attached.length||early.text)&&early.done;s.textContent=n&&n<l.length?`画像を準備中 ${Math.floor(100*n/l.length)}%。待たずに送れます。`:e>0&&e<1?`${early.text?"文章":"ファイル"}を先に読んでいます ${Math.floor(100*e)}%`:"";s.hidden=!s.textContent;if(e>0&&$("filesay").textContent[0]=="約")$("filesay").hidden=true}
 // The last question in other words: it goes into the input field, and the draft that was there is kept until it is sent.
 let kept=null;const fill=q=>{$("text").value=q.text;attached=[...q.files||[]];wrong=[];grow();chips()},redo=()=>{$("redo").hidden=!kept;tab.set("kept",kept?JSON.stringify({...kept,files:kept.files.filter(f=>!f.stop)}):"")};
 function rewrite(q){kept??={chat,text:$("text").value,files:attached};fill(q);redo();$("text").focus()}

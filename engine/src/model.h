@@ -115,6 +115,7 @@ public:
     Options opt;
     std::function<void(double)> on_layer;  // told before each layer how much of the pass is done, 0 to 1
     std::atomic<bool> halt{false};  // another thread needs the model: the pass under way ends before its next layer by throwing, and its state is of no use any more
+    bool writes = false;  // the logits asked for are for choosing the next word: exact for all that can be chosen, rough for the rest
 
 protected:
     explicit Model(const Options& o);
@@ -158,6 +159,7 @@ protected:
     void card_sound() const { if (!card_error_.empty()) throw std::runtime_error(card_error_); }
     void inputs(const QMat& m, const float* x, size_t xs, int n, bool here = false);  // to qin_, as m needs them
     void mm(const QMat& m, const float* x, size_t xs, int n, float* out, size_t os);
+    void words(const float* x, int n, float* out);  // the output head
     void mm_ready(const QMat& m, const QInput* in, int n, float* out, size_t os);
     // Every head has its own block of rows in m: out[t][h] = m_h * x[t][h].
     void mm_heads(const QMat& m, int heads, const float* x, size_t xs, size_t xh, int n, float* out, size_t os, size_t oh);
@@ -170,7 +172,7 @@ protected:
     // What it returns asks for them; other threads can go on meanwhile. x: of m tokens, n: all of the pass.
     std::function<void()> expect(const MoeRule& r, const MoeLayer& L, int il, const float* x, int m, int n);
     using Rows = std::function<void(const std::vector<std::pair<int, int>>& groups, float* to)>;
-    void quick_head(const float* x, int most, Guess& g, const Rows& rows = {});  // rows: gives the logits of these groups, in full, instead of the product with x; among the tokens noticed lately and the most common ones
+    void quick_head(const float* x, int most, Guess& g, const Rows& rows = {}, const QMat* head = nullptr);  // rows: gives the logits of these groups, in full, instead of the product with x; among the tokens noticed lately and the most common ones
     // Loads the weights into what the budget leaves after one conversation and `work` bytes of work space. batch: what the longest
     // pass takes on top of it.
     void open_weights(uint64_t work, uint64_t batch, int layers);
@@ -185,6 +187,7 @@ private:
     mutable GpuShare card_share_{3e9};  // products
     mutable std::string card_error_;
     uint64_t besides_ = 0;  // RAM for other things than weights
+    static constexpr int kExact = 256;  // words that get their exact logit where text is written
     static constexpr int kHot = 4096;  // groups of 16 tokens that guesses choose from
     static constexpr int kFew = kUndo;  // guesses take no more
     struct Scratch { Buffer own; uint8_t* p = nullptr; size_t n = 0; };  // p, n: the memory in use, own or borrowed

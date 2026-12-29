@@ -69,7 +69,7 @@ std::vector<std::string> begun(const std::string& id) {  // of an unfinished dow
     std::vector<std::string> r; std::error_code ec; const Source* x = source(id);
     for (const std::string& d : {s.folder, in(s.folder, kAgain)}) for (auto& e : fs::directory_iterator(fs_path(d), ec)) {
         const std::string n = utf8(e.path().filename()); if (e.is_directory(ec)) continue;
-        bool its = id == "eyes" ? n == "vision.gguf.part" : x && (n.starts_with(x->name() + ".mkp.part") || n.starts_with(x->name() + ".mkp.piece-"));
+        bool its = id == "eyes" ? n == "vision.gguf.part" : x && (n.starts_with(x->name() + ".mkp.part") || n.starts_with(x->name() + ".mkp.piece-") || n == x->name() + ".mkp.guess.part" || (n == x->name() + ".mkp.guess" && (d != s.folder || !there(file(id)))));
         if (x) for (auto& f : x->files) its |= n == in_folder("", f) + ".part" || (d != s.folder && n == in_folder("", f));
         if (d != s.folder) its |= id == "eyes" ? n == "vision.gguf" : x && n == x->name() + ".mkp";
         if (its) r.push_back(utf8(e.path()));
@@ -83,18 +83,18 @@ void remove(const std::string& id) {  // throws if it cannot
         std::error_code ec; bool read = false; for (auto& e : fs::directory_iterator(fs_path(s.folder), ec)) if (e.path().extension() == ".mkp" && utf8(e.path().filename()) != x->name() + ".mkp") { const std::string t = table_of(utf8(e.path())); for (auto& f : x->files) read |= !t.empty() && t == in_folder("", f); }
         if (!read) for (auto& f : x->files) fs::remove(fs_path(in_folder(s.folder, f)));
     }
-    fs::remove(fs_path(at)); gone(at); forget(id);
+    fs::remove(fs_path(at + ".guess")); fs::remove(fs_path(at)); gone(at); forget(id);
 }
 void remove_begun(const std::string& id) { for (auto& p : begun(id)) fs::remove(fs_path(p)); std::error_code ec; fs::remove(fs_path(in(s.folder, kAgain)), ec); forget(id); }  // the folder only if it is empty
 void swap(const std::string& id) {  // table first; what is left there after a power cut comes the next time
-    const std::string from = in(s.folder, kAgain); std::vector<std::string> names; if (const Source* x = source(id)) { for (auto& f : x->files) names.push_back(in_folder("", f)); names.push_back(x->name() + ".mkp"); } else names = {"vision.gguf"};
+    const std::string from = in(s.folder, kAgain); std::vector<std::string> names; if (const Source* x = source(id)) { for (auto& f : x->files) names.push_back(in_folder("", f)); if (x->guess.size) names.push_back(x->name() + ".mkp.guess"); names.push_back(x->name() + ".mkp"); } else names = {"vision.gguf"};
     for (auto& n : names) if (there(in(from, n))) replace_file(in(from, n), in(s.folder, n));
     std::error_code ec; fs::remove(fs_path(from), ec);
 }
 uint64_t missing(const std::string& id, bool again) {
     const std::string to = again ? in(s.folder, kAgain) : s.folder; const Source* x = source(id);
     if (!x && id != "eyes") return 0;
-    const uint64_t need = x ? (!again && there(file(id)) ? 0 : space_needed(*x, to)) : kQwen4.eyes.size - std::min(kQwen4.eyes.size, size_of(in(to, "vision.gguf.part"))) + (uint64_t(200) << 20), is = room(places::existing(to)); return is && is < need ? need - is : 0;
+    const uint64_t need = x ? (!again && there(file(id)) ? 0 : space_needed(*x, to) + (again || !there(file(id) + ".guess") ? x->guess.size : 0)) : kQwen4.eyes.size - std::min(kQwen4.eyes.size, size_of(in(to, "vision.gguf.part"))) + (uint64_t(200) << 20), is = room(places::existing(to)); return is && is < need ? need - is : 0;
 }
 // A file of his own, as typed, pasted or chosen from those in our folder: "FILE" with quotes, ~/FILE, or its name there.
 fs::path named(std::string p) {
@@ -130,7 +130,7 @@ void run() {
     };
     try {
         fs::create_directories(fs_path(to));
-        for (bool here = false; !here;) try { if (from) fetch(*from, to, tell, kPiece); else fetch_eyes(to, tell); here = true; }
+        for (bool here = false; !here;) try { if (from) { fetch_guess(*from, to, tell); fetch(*from, to, tell, kPiece); } else fetch_eyes(to, tell); here = true; }
             catch (const Offline&) { { std::lock_guard<std::mutex> l(s.m); s.why = "つながらないので待っています。つながったら続きから始めます。"; } for (int i = 0; i < 600 * kWaits && !stopped(); i++) std::this_thread::sleep_for(std::chrono::milliseconds(100)); if (stopped()) throw; }
         if (eyes) try { way = Way(kQwen4.eyes.size, kQwen4.eyes.size, 0); before = share; share = 1 - share; fetch_eyes(to, tell); } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); }  // without it the chat works all the same, and offers it
         std::lock_guard<std::mutex> l(s.m); const bool model = from.has_value(); Settings to_keep{{"model-fetch", ""}};
@@ -220,7 +220,7 @@ static void first() {
     Settings to{{"model-none", "1"}};
     for (auto& m : places::begun()) if (const fs::path p = fs_path(m); fs::is_directory(p.parent_path(), ec) && !there(m)) {
         const std::string folder = whole(utf8(p.parent_path())); if (folder != s.folder) to["model-at"] = folder;
-        for (const char* i : {"small", "large"}) if (source(i) && source(i)->name() == utf8(p.stem())) to["model-fetch"] = i;
+        for (auto& o : shelf()) if (o.source.name() == utf8(p.stem())) to["model-fetch"] = o.id;
         if (!to.count("model-fetch")) s.why = "「" + utf8(p.stem()) + "」のダウンロードが途中です。「さがす」で同じモデルの同じファイルを選ぶと、続きから始まります。"; break;
     }
     places::change_settings(to);

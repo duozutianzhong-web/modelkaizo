@@ -37,3 +37,18 @@ for l in range(NL):
     else: T(b+'inp_gate.weight',P,D,scale=s*2); T(b+'proj.weight',D,P,scale=0.5); norm(b+'post_norm.weight',D)
 w.add_tokenizer_model('gpt2'); w.add_tokenizer_pre('gpt-2'); w.add_token_list(tok); w.add_token_types([1]*256+[3]*(V-256)); w.add_token_merges(['a b']); w.add_eos_token_id(V-1); w.add_bos_token_id(V-2)
 w.write_header_to_file(); w.write_kv_data_to_file(); w.write_tensors_to_file(); w.close()
+if 'guess' in sys.argv:  # and the small model that guesses for it, as its makers publish it; with groups of words beside the dense one, without beside the other
+    import json,struct
+    E,parts,at=64,{},0; data=b''
+    def put(n,a,t='BF16'):
+        global at,data; b=(np.ascontiguousarray(a,np.float32).view(np.uint32)>>16).astype(np.uint16).tobytes() if t=='BF16' else a.astype(np.int64).tobytes()
+        parts[n]={'dtype':t,'shape':list(a.shape),'data_offsets':[at,at+len(b)]}; at+=len(b); data+=b
+    R=lambda *a:rng.standard_normal(a)*s; one=lambda n:1+0.3*rng.standard_normal(n)
+    put('pre_projection.weight',R(E,2*D)); put('post_projection.weight',R(D,E)); put('model.norm.weight',one(E)); put('model.embed_tokens.weight',R(V,E)*4)
+    if not moe: put('masked_embedding.token_ordering',rng.permutation(V),'I64'); put('masked_embedding.centroids.weight',R(V//16,E))
+    for l in range(4):
+        b,h=f'model.layers.{l}.',16 if l<3 else 32
+        put(b+'self_attn.q_proj.weight',R(H*h,E)); put(b+'self_attn.q_norm.weight',one(h)); put(b+'self_attn.o_proj.weight',R(E,H*h)); put(b+'layer_scalar',one(1))
+        for n,q in (('gate',(FF,E)),('up',(FF,E)),('down',(E,FF))): put(b+f'mlp.{n}_proj.weight',R(*q))
+        for n in ('input','post_attention','pre_feedforward','post_feedforward'): put(b+n+'_layernorm.weight',one(E))
+    j=json.dumps(parts).encode(); open(out[:-5]+'.mkp.guess','wb').write(struct.pack('<Q',len(j))+j+data)

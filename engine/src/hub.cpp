@@ -267,6 +267,10 @@ std::vector<std::string> download(const Source& s, const std::string& folder, co
     return r;
 }
 
+void fetch_guess(const Source& s, const std::string& folder, const Tell& tell) {
+    const std::string to = folder + "/" + s.name() + ".mkp.guess"; if (!s.guess.size || fs::exists(fs_path(to))) return;
+    Working working; Source from; from.repo = s.guess_repo; from.commit = s.guess_commit; download_file(url_of(from, s.guess), s.guess, to, [&](Progress::Step step, uint64_t n, double rate) { tell({step, n, s.guess.size, rate}); });
+}
 void fetch_eyes(const std::string& folder, const Tell& tell) { Working working; const Remote& f = kQwen4.eyes; download_file(url_of(kQwen4, f), f, folder + "/vision.gguf", [&](Progress::Step step, uint64_t n, double rate) { tell({step, n, f.size, rate}); }); }
 
 std::string convert(const std::vector<std::string>& files, bool ours, const Tell& tell) {
