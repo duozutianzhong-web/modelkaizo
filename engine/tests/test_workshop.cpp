@@ -9,6 +9,9 @@
 #include <cstdlib>
 #include <fstream>
 #include <thread>
+#ifndef _WIN32
+#include <unistd.h>
+#endif
 
 using namespace mk; namespace fs = std::filesystem;
 static int bad = 0;
@@ -65,7 +68,18 @@ int main(int argc, char** argv) {
         w.change(Json::object({{"at", f}, {"folder", "read"}})); o = w.run({{}, "cd /folder; find . -type f | sort | tr '\\n' ' '; echo 3 > y; echo 4 > z"}, {}, no); check("a folder of the PC, to be read, without what links lead to", o.out == "./in/x ./y " && is("/y") == "2" && is("/z").empty() && o.made.empty(), shown(o));
         w.change(Json::object({{"folder", "write"}})); o = w.run({{}, "cd /folder; printf 3 > y; mkdir n; printf 4 > n/z; rm in/x; mkdir up; echo bad > up/secret; rm -f link; echo bad > link"}, {}, no);
         check("and to be written to: nothing outside, nothing deleted", is("/y") == "3" && is("/n/z") == "4" && is("/in/x") == "1" && is("/../secret") == "s" && o.made.empty() && o.gone.empty(), shown(o));
-        Workshop::Job j{{}, "ls /folder"}; j.far = true; o = w.run(j, {}, no); check("not for whoever is far away", o.out.empty(), shown(o)); w.change(Json::object({{"folder", "none"}}));
+        Workshop::Job j{{}, "ls /folder"}; j.far = true; o = w.run(j, {}, no); check("not for whoever is far away", o.out.empty(), shown(o));
+        j.command = "echo far > /folder/y; echo far > /folder/new"; o = w.run(j, {}, no); check("who cannot write into it, either", !o.err.empty() && is("/y") == "3" && !fs::exists(f + "/new"), shown(o));
+        std::ofstream(f + "/y.tmp") << "his"; fs::permissions(f + "/y", fs::perms::owner_all, e); const auto rights = fs::status(f + "/y").permissions(); o = w.run({{}, "printf 5 >> /folder/y"}, {}, no); check("a file beside it stays, and so do the rights", is("/y") == "35" && is("/y.tmp") == "his" && fs::status(f + "/y").permissions() == rights && o.err.empty(), shown(o));
+        { std::thread t([&] { std::this_thread::sleep_for(std::chrono::seconds(1)); std::ofstream(f + "/y") << "typed meanwhile"; }); o = w.run({{}, "sleep 2; printf 6 >> /folder/y; printf 7 > /folder/n/z"}, {}, no); t.join(); } check("what he changed meanwhile stays, and it is said", is("/y") == "typed meanwhile" && is("/y (仮想PC)") == "356" && is("/n/z") == "7" && o.err.find("「y (仮想PC)」") != o.err.npos, shown(o));
+#ifndef _WIN32
+        if (geteuid()) {  // root may read everything
+            std::ofstream(f + "/shut") << "a year"; fs::permissions(f + "/shut", fs::perms::owner_write); fs::create_directory(f + "/closed"); fs::permissions(f + "/closed", fs::perms::none); o = w.run({{}, "ls /folder; echo x >> /folder/shut"}, {}, no); for (const char* x : {"/shut", "/shut (仮想PC)"}) fs::permissions(f + x, fs::perms::owner_all, e);
+            fs::permissions(f + "/closed", fs::perms::owner_all);
+            check("what cannot be read is not there, and is not replaced", o.code == 0 && o.out == "in\nn\ny\ny (仮想PC)\ny.tmp\n" && is("/shut") == "a year" && is("/shut (仮想PC)") == "x\n" && o.err.find("2件") != o.err.npos, shown(o));
+        }
+#endif
+        w.change(Json::object({{"folder", "none"}}));
     }
     const std::string ask = "import socket\nfor h in ['example.com', 'localhost.localdomain', 'pypi.org']:\n try:\n  s = socket.create_connection((h, 80), 20); s.sendall(b'HEAD / HTTP/1.0\\r\\nHost: ' + h.encode() + b'\\r\\n\\r\\n'); print(h, s.recv(8))\n except OSError as e: print(h, 'no')\n";
     o = w.run({{{"a.py", ask}}, "python3 a.py"}, {}, no); check("no network", o.out == "example.com no\nlocalhost.localdomain no\npypi.org no\n", shown(o));
