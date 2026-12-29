@@ -1710,7 +1710,7 @@ Json ChatEngine::answer(Answer& a) {
         const int base = given & ~CODE, off = able_ & READ && !(given & NOTES) ? NOTES : able_ & ~given & ~READ & ~CODE; if (tools && off) told = std::string(off & WEB ? "Searching the web is switched off now. " : "") + (off & ~may & NOTES ? "The user's notes are switched off now. " : off & NOTES ? kept_some ? "This is about the story itself, not about the user's notes; do not mention them. " : "Nothing of this story stands in the user's notes; do not mention them. " : "") + (!given ? "Do not call functions." : off & WEB ? "Do not call web_search or open_page." : "Do not call search_notes, open_note, list_notes or change_note.");
         if (able_ & ~given & CODE) told += "The small PC is switched off now: nothing can be run. Do not call run_code, write_file, read_file or run_command, and do not say that anything was run.";
         // What the model is told of the small PC stands with the question that needs it, so that what it is told first stays what it was, and is not read again.
-        std::string of_pc = given & CODE & ~able_ ? tools ? CodeTools::kUse : CodeTools::kUseBlocks : "", lie; const bool at_once = fresh && first && !of_pc.empty() && (!base || fmt_.has_system == ChatFormat::NONE || fmt_.list_at >= ChatFormat::AT_QUESTION); if (lab) lie = lab->there();
+        std::string of_pc = given & CODE & ~able_ ? CodeTools::use(tools, pc->state()) : "", lie; const bool at_once = fresh && first && !of_pc.empty() && (!base || fmt_.has_system == ChatFormat::NONE || fmt_.list_at >= ChatFormat::AT_QUESTION); if (lab) lie = lab->there();
         int news = tools ? base & ~able_ : 0;
         // After a story, a question that only reads the notes does with two functions: all of them take long to read. What was told of before is not told again.
         const bool reads = news == NOTES && !fresh && !VaultTools::orders(text) && !VaultTools::of_tasks(text) && Notes::only_asks(text); if (reads) news = able_ & READ ? 0 : READ; else if (news != NOTES || fresh) news = news ? base : 0;
@@ -2185,6 +2185,7 @@ Json ChatEngine::status(const Secret& secret) const {
     const Owner who(secret); std::lock_guard<std::mutex> l(queue_); Json waiting = Json::array(); for (auto& a : waiting_) if (a->owner.id == who.id) waiting.a.push_back(a->id);
     Json j = Json::object({{"version", update::version()}, {"busy", preparing_ || now_ || !waiting_.empty()}, {"preparing", preparing_}, {"answering", now_ && now_->owner.id == who.id && !now_->gone ? now_->id : ""}, {"waiting", waiting}, {"model", m_.name}, {"thinking", fmt_.thinking == ChatFormat::LEVELS ? "levels" : fmt_.thinking == ChatFormat::SWITCH ? "switch" : "none"}, {"search", web_.on()}, {"images", eyes_ != nullptr}, {"capacity", m_.opt.context}, {"ram", (double)rss_bytes()}, {"kernels", m_.K.name}, {"threads", m_.pool.size()}});
     if (!m_.vocab) j.set("none", true);
+    if (steps_ && !j.str("answering").empty()) j.set("agent", Json::object({{"chat", now_->id}, {"step", at_step_}, {"steps", steps_}}));
     return j;
 }
 
