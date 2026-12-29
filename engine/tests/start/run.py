@@ -120,6 +120,24 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     p, text, ask = begin(lies)
     try: m = ask('models')[1]; check('also when another one is in use', used(m) == ['neu'] and len(seen(m)) == 3, str(m)); m = ask('models', {'delete': 'tiny model'})[1]; check('what was loaded there can be deleted', len(seen(m)) == 2 and not os.listdir(disk), str(m))
     finally: p.kill(); p.wait()
+    # a start that is stopped while it opens a model for the first time says nothing against the model: closed window, power cut
+    halb = os.path.join(d, 'erst'); os.mkdir(halb); p, text, ask = begin(halb, '--new'); get(ask, 'tiny'); through(ask); p.kill(); p.wait(); told = os.path.join(halb, 'settings.txt')
+    def says():  # Windows refuses to open a file in the moment in which another one takes its place
+        for left in range(400, -1, -1):
+            try: return open(told, encoding='utf-8').read()
+            except FileNotFoundError: return ''
+            except PermissionError:
+                if not left: raise
+                time.sleep(.005)
+    def stopped():  # exactly between "this is the model" and "it works"
+        p = subprocess.Popen(command('--data', '.'), cwd=halb, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); was = says(); end = time.time() + 20
+        while p.poll() is None and time.time() < end and (says() == was or 'model-trying' not in says()): pass
+        p.kill(); p.wait(); return says()
+    now = stopped(); check('is stopped while it opens a model for the first time', 'model-trying=1' in now and 'model=' in now, now); p, text, ask = begin(halb); r = ask('status')[1]
+    check('the next start opens it all the same', not r.get('none') and 'model-trying' not in says(), f'{r} {says()}\n{text}'); p.kill(); p.wait()
+    now = re.sub('(?m)^model=', 'model-try=', says()); open(told, 'w', encoding='utf-8').write(now); now = stopped(), stopped(); p, text, ask = begin(halb); r = ask('models')[1]; check('after two such starts the page opens without it, and says why', 'model-trying=2' in now[1] and ask('status')[1].get('none') and '始められなかった' in r.get('why', ''), f'{now} {r}')
+    try: get(ask, 'tiny'); through(ask); p.kill(); p.wait(); p, text, ask = begin(halb); check('and one that is loaded again then is used', not ask('status')[1].get('none') and sorted(os.listdir(os.path.join(halb, 'models'))) == ['tiny model.mkp'], text + says())
+    finally: p.kill(); p.wait()
     # What is being loaded stays noted, also if what is left of others is cleared away before the first piece is there
     os.environ['MK_DAY'] = '0.01'; p, text, ask = begin(lies); del os.environ['MK_DAY']; waits = os.path.join(d, 'waits'); open(waits, 'w').close(); halts.append(waits); lost = os.path.join(lies, 'downloads.json')
     try:

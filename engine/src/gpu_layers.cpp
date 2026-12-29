@@ -117,6 +117,19 @@ void GpuLayers::bring(int l, int64_t from, int64_t to, const Memory& m) {
     for (const bool v : {false, true}) spans(L, from, to, [&](size_t at, size_t bytes) { g_.write({L.room.arena, L.room.at + (v ? L.values : L.keys) + uint32_t(at / 4)}, m(l, v) + at, bytes); });
 }
 
+void GpuLayers::guess(int first, const float* x, int64_t P, const float* const* angles, float* normed, float* next) {
+    P_ = P - 1; n_ = 1; const float one = 1; const int have = ends.in.nc - ends.in.pad; const size_t a = align_up(GpuRun::kReport, 16) * 4, b = a + size_t(s_.dim) * 4;
+    run_.clear(); run_.add({[&](uint32_t) {
+        const auto send = [&](uint32_t to, const float* from, int n) { std::memcpy(g_.there() + size_t(to) * 4, from, size_t(n) * 4); g_.up(size_t(to) * 4, size_t(n) * 4); };
+        send(at_.side, x, have); for (int i = 0; i < 2; i++) if (s_.dims[i]) send(at_.angles[i], angles[i], s_.dims[i]); send(at_.scale, &one, 1); g_.then();
+    }, {}});
+    stage([=, this] { act(0, at_.side, have, 0, 0, have, {{&ends.in, at_.res}}); });
+    for (int l = first; l < int(layer.size()); l++) { attend(layer[l], layer[layer[l].from]); feed_forward(layer[l], l); }
+    stage([=, this] { feed({{&ends.next, at_.y}}, [&](uint32_t to, uint32_t record, int nc) { fit(ends.norm, false, at_.res, kNone, 0, at_.a, kNone, s_.dim, s_.eps, 1); fit(ends.norm, false, at_.res, kNone, 0, to, record, nc, s_.eps, 1); }); });
+    run_.add({[&](uint32_t) { g_.down(size_t(at_.a) * 4, size_t(s_.dim) * 4, a); g_.down(size_t(at_.y) * 4, size_t(ends.next.nr) * 4, b); g_.then(); }, {}});
+    run_.run(); std::memcpy(normed, g_.back() + a, size_t(s_.dim) * 4); std::memcpy(next, g_.back() + b, size_t(ends.next.nr) * 4);
+}
+
 void GpuLayers::run(int first, int last, const Tokens& t, const Memory& m) {
     P_ = t.P; n_ = t.n; const size_t D = size_t(s_.dim) * 4, n = size_t(n_), own = size_t(s_.layers) * s_.own * 4;
     const auto send = [&](uint32_t to, const float* from, size_t bytes) { if (bytes) { std::memcpy(g_.there() + size_t(to) * 4, from, bytes); g_.up(size_t(to) * 4, bytes); } };
