@@ -30,7 +30,7 @@ modules() { "$python" -c 'import numpy, gguf' || { "$python" -m venv "$build/ven
 start() { "$python" "$here/start/run.py" "$program" && "$python" "$here/start/cards.py" "$program" && { [[ $program != *.exe ]] || "$python" "$here/start/bat.py" "$here/../../start.bat"; }; }
 server() { "$python" "$here/server.py" "$program" && "$python" "$here/workshop/serve.py" "$program" "$trial"; }  # the second: files, runs and permissions of the small PC
 workshop() {  # the small PC: made with programs from Alpine, then its host side and its guest
-    local at=$build/tests/pc; rm -rf "$at"; mkdir -p "$at"; "$bin/test_workshop${program#$bin/modelkaizo}" "$at" "$program" machine --translate 0 && "$python" "$here/workshop/guest.py" "$at/pc/kernel" "$at/pc/disk.img" "$program" machine --translate 0
+    local at=$build/tests/pc; rm -rf "$at"; mkdir -p "$at"; "$bin/test_workshop${program#$bin/modelkaizo}" "$at" "$program" machine && "$python" "$here/workshop/guest.py" "$at/pc/kernel" "$at/pc/disk.img" "$program" machine
 }
 older() {
     command -v qemu-x86_64 || { echo 'needs qemu-x86_64'; return 77; }
