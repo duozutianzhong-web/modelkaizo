@@ -76,6 +76,8 @@ def unpack(data, bare=False):  # bare: without a model and settings
     models = os.path.join(home, 'models'); os.mkdir(models); make(os.path.join(home, NAME), models, 'tiny', 'qwen4exp', SCRIPT)
     open(os.path.join(home, 'settings.txt'), 'w', encoding='utf-8').write(f'model={os.path.join("models", "tiny.mkp")}\nport={port}\nram=1\nsearch=off\n')
 
+def open_edge():  # the browser of this person is open already; the program's page goes there
+    if windows: subprocess.run(['cmd', '/c', 'start', 'msedge', 'about:blank'], env=temporary, check=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 class Visit:  # of the page, from the opening of start.bat to the closing of its window. Windows begins with its Japanese code page, with which the start.bat of 1.1.0 could not be opened
     def __init__(s, browser, version):
         file = os.path.join(home, START); s.end, text, ok = window(f'cmd /c "chcp {437 if version == "1.1.0" else 932} > nul & cmd /c ""{file}"""' if windows else [file], ['終わるときは、この窓を閉じてください。']); s.c = None; s.text = text
@@ -116,7 +118,7 @@ def of_windows(f):  # made by a service of Windows, which the program is not: it
     r = subprocess.run(['powershell', '-NoProfile', '-Command', '(Get-Acl -LiteralPath $env:OF).GetOwner([System.Security.Principal.SecurityIdentifier]).Value'], env={**os.environ, 'OF': f}, capture_output=True, text=True).stdout.strip(); return bool(re.fullmatch(r'S-1-5-(18|19|20|80-[\d-]+)', r))
 def nothing_outside(before, his=os.path.join(os.path.realpath(vault), 'modelkaizo')):  # his: a folder in which something may be new
     new = sorted(f for f, s in files().items() if before.get(f, 0) != s and not f.startswith(his + os.sep)); ours = [f for f in new if 'modelkaizo' in f.lower() or not theirs.search(f) and (f.startswith(profile) or not of_windows(f))]; print(f'new or changed outside the folder of the program, besides {len(new) - len(ours)} files of Windows and its browser:', *ours, sep='\n  ')
-    check([os.path.relpath(f, profile) for f in ours] == ['folders.json', 'secret'], 'nothing outside the folder but the key in the profile, which folder it was, and the notes in their own folder of the vault', '\n'.join(about(f) for f in ours if not f.startswith(profile)))
+    check(ours == [os.path.join(profile, f) for f in ('folders.json', 'secret')], 'nothing outside the folder but the key in the profile, which folder it was, and the notes in their own folder of the vault', '\n'.join(about(f) for f in ours if not f.startswith(profile)))
     left = odd(tree(home), ['THIRD_PARTY.md', 'LGPL-2.1.txt', 'はじめかた.txt', re.escape(NAME), re.escape(START), 'settings.txt', r'models/tiny\.(gguf|mkp)', rf'updates/(settings|ready|previous-{re.escape(NAME)})', *('(models/)?chats/' + c for c in CHATS)]); check(not left, 'nothing inside the folder but what belongs there', left)
 class Web:  # in place of the service that searches: it counts who comes, and hangs up
     def __init__(s): s.asked = 0; s.at = socket.create_server(('127.0.0.1', 0)); s.port = s.at.getsockname()[1]; threading.Thread(target=s.hear, daemon=True).start()
@@ -158,7 +160,7 @@ for f in (downloads, profile, vault, lists):
 put(json.dumps({'vaults': {'x': {'path': vault, 'ts': 1}}}), lists, 'obsidian.json'); put('# 鯨\n鯨の好物はイカ。\n', vault, '生き物', '鯨.md'); put('鯨の設定', vault, '.obsidian', 'x.md')
 os.makedirs(temporary['TEMP'])
 check.now('Edge opens')
-if windows: subprocess.run(['cmd', '/c', 'start', 'msedge', 'about:blank'], env=temporary, check=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)  # the browser of this person is open already; the program's page goes there
+open_edge()
 check.now('playwright starts')
 with sync_playwright() as p:
     check.now('the list of all files', 600); before = files(); check.now('the archive is unpacked'); unpack(whole)
