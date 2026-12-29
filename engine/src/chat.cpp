@@ -378,7 +378,7 @@ void ChatEngine::read_ahead(std::unique_lock<std::mutex>& l) {
     const Early e = early_; const Owner& who = *e.who; const Room front = lobby(who), here = room(who, e.dir.substr(e.dir.rfind('/') + 1)); bool all = false, failed = false; reading_early_ = e.dir; storing_ = true; stop_ = again_ = false; l.unlock();
     try {
         const int may = wishes(e.options, who); const bool tools = fmt_.list_at != ChatFormat::NOWHERE; if ((may & WEB) && !need_->known()) throw std::runtime_error("too early");
-        int day = 0; const std::tm date = local_day(day); const int effort = fmt_.thinking == ChatFormat::NEVER ? 0 : effort_of(e.options); const std::string rules = this->rules(who.secret); const auto& known = functions(tools ? may : 0); const std::string told = tidy((may ? tools ? opening(date, may) : today(date) : "") + in_force(rules));
+        int day = 0; const std::tm date = local_day(day); const int effort = fmt_.thinking == ChatFormat::NEVER ? 0 : std::max(effort_of(e.options), int(fmt_.thinking == ChatFormat::ALWAYS)); const std::string rules = this->rules(who.secret); const auto& known = functions(tools ? may : 0); const std::string told = tidy((may ? tools ? opening(date, may) : today(date) : "") + in_force(rules));
         ChatWriter w = first(words(front, e.question), effort, told, known); auto& t = w.tokens;
         const auto a = first(e.question.str("text"), effort, told, known).tokens, b = first("1", effort, told, known).tokens;  // where they part is where what is typed begins; it can change the token before it
         t.resize(t.size() - std::min<size_t>(t.size(), a.end() - std::mismatch(a.begin(), a.end(), b.begin(), b.end()).first + 3)); if (t.empty() || (int64_t)t.size() + m_.opt.max_batch >= m_.opt.context) throw std::runtime_error("too long to be read early");
@@ -1102,8 +1102,9 @@ std::string ChatEngine::not_searched(const std::string& answer, const std::strin
         std::smatch m; const std::string s = std::exchange(l, ""); if (went.empty() && !reached && std::regex_search(s, nothing) && !std::regex_search(s, before)) none = true;
         if (!std::regex_search(s, m, claim) || std::regex_search(s, before)) return; const bool foreign = (unsigned char)m.str()[0] < 0x80 && m.str().find("調べ") == std::string::npos; const size_t p = foreign ? m.position() + m.length() : m.position() + (m.str().find("調べ") == std::string::npos ? 0 : m.str().find("調べ"));
         if (std::regex_search(s.substr(p, s.find("、", p) - p), not_so)) return; const std::string told = foreign ? s.substr(p) : s.substr(0, p);
-        const size_t end = told.rfind("」"), from = end == told.npos ? end : told.rfind("「", end); std::string named;
-        if (!foreign && from != told.npos && told.size() - end < 40) { named = told.substr(from + 3, end - from - 3); std::istringstream in(named); for (std::string w; in >> w;) if (const std::string x = letters(w); !x.empty() && known.find(x) != known.npos) return; if (letters(named).empty() || named.size() > 120) return; }
+        std::string named; size_t from = told.npos, end = 0, wide = 0;  // what stands in quotes shortly before
+        for (auto [a, b] : {std::pair<const char*, const char*>{"「", "」"}, {"『", "』"}, {"“", "”"}, {"\"", "\""}}) if (from == told.npos) if (end = told.rfind(b); end != told.npos && end && told.size() - end < 40) wide = strlen(a), from = told.rfind(a, end - 1);
+        if (!foreign && from != told.npos) { named = told.substr(from + wide, end - from - wide); std::istringstream in(named); for (std::string w; in >> w;) if (const std::string x = letters(w); !x.empty() && known.find(x) != known.npos) return; if (letters(named).empty() || named.size() > 120) return; }
         else for (auto& w : kept) if (told.find(w) != told.npos) { named = w; break; }
         if (!named.empty() && wrong.empty()) wrong = named;
     };
@@ -1569,6 +1570,7 @@ Json ChatEngine::answer(Answer& a) {
     int effort = effort_of(opt); if (!effort && talk.anew && !a.more) effort = 1;  // it is planned first
     if (a.more) effort = goes_on ? effort_ : old.str("think").empty() ? 0 : std::max(effort, 1);
     if (fmt_.thinking == ChatFormat::NEVER) effort = 0;
+    if (fmt_.thinking == ChatFormat::ALWAYS && !a.more) effort = std::max(effort, 1);
     if (notes && notes->owner == a.owner.id) {  // what was made of this conversation is known in it
         std::vector<std::string> l; if (const Json* n = chat.find("note")) l.push_back(n->str("file"));
         if (const Json* s = chat.find("saved")) for (const Json& x : s->a) l.push_back(x.s);

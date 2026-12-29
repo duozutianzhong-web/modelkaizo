@@ -1,0 +1,71 @@
+#include "offers.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <regex>
+#include <stdexcept>
+
+#include "chat_format.h"
+
+namespace mk {
+namespace {
+std::string file_title(const std::string& title, const std::string& name) {  // with the kind of its numbers, by which people tell the files of a page apart
+    static const std::regex kind("(^|[-_.])((UD-)?(I?Q[1-8](_[A-Z0-9]+)*|T?Q[12]_0|BF16|F16|F32))$", std::regex::icase); std::smatch m;
+    return std::regex_search(name, m, kind) && title.find(m[2].str()) == std::string::npos ? title + " (" + m[2].str() + ")" : title;
+}
+const char* const kFree = "質問を断りにくくしたモデルです。危険な内容や誤った内容でも答えることがあります。";
+std::string gb(double bytes) { char b[32]; std::snprintf(b, sizeof b, bytes < 9.95e9 ? "%.1fGB" : "%.0fGB", bytes / 1e9); return b; }
+}  // namespace
+
+Json Offer::kept() const {
+    Json files = Json::array(); for (auto& f : source.files) files.a.push_back(Json::object({{"path", f.path}, {"size", double(f.size)}, {"sha256", f.sha256}}));
+    return Json::object({{"id", id}, {"repo", source.repo}, {"commit", source.commit}, {"licence", source.licence}, {"files", files}, {"title", title}, {"maker", maker}, {"family", family}, {"thinks", thinks}, {"note", note}, {"weights", weights}, {"sees", sees}});
+}
+Offer Offer::of(const Json& j) {
+    Offer o; o.id = j.str("id"); o.source.repo = j.str("repo"); o.source.commit = j.str("commit"); o.source.licence = j.str("licence"); o.title = j.str("title"); o.maker = j.str("maker"); o.family = j.str("family"); o.thinks = j.str("thinks"); o.note = j.str("note"); o.weights = j.num("weights"); if (const Json* x = j.find("sees")) o.sees = x->b;
+    if (const Json* f = j.find("files")) for (auto& x : f->a) { const double n = x.num("size"); if (!(n >= 1 && n < 1e15) || x.str("sha256").size() != 64) throw std::runtime_error("a model in the settings has no size or no checksum"); o.source.files.push_back({x.str("path"), (uint64_t)n, x.str("sha256")}); }
+    if (o.source.files.empty() || o.source.repo.empty() || o.source.commit.empty() || o.id != o.source.name()) throw std::runtime_error("a model in the settings is not complete"); o.source.packed = o.source.bytes() * 3 / 2; return o;
+}
+Offer offer_of(const HubPage& p, const Source& s) {
+    Offer o; o.source = s; o.id = s.name(); o.title = file_title(p.title(), o.id); o.maker = p.maker(); o.family = p.family; o.weights = p.weights; o.sees = p.family == "qwen4exp" && o.id.starts_with("Qwen4-35B-A3B");  // for these we have the file with which they see
+    static const std::regex free("uncensored|abliterat|heretic|obliterat|unfiltered|decensored|disinhibit|jailbr[eo]", std::regex::icase); if (std::regex_search(p.repo, free) || std::regex_search(o.id, free)) o.note = kFree;
+    if (!p.layout.empty()) try { const auto t = ChatFormat::detect(p.family, p.layout, p.begins, p.ends, false).thinking; o.thinks = t == ChatFormat::NEVER ? "never" : t == ChatFormat::ALWAYS ? "always" : "can"; } catch (const std::exception&) {}  // a layout that we do not know: nothing is said
+    return o;
+}
+const std::vector<Offer>& shelf() {
+    static const std::vector<Offer> all = [] {
+        std::vector<Offer> r;
+        if (!kQwen4.files.empty()) r.push_back({"small", kQwen4, "Qwen4 35B-A3B 無検閲版 軽量版", "SC117", "標準のモデル。日本語の文章、物語、相談に向き、画像も見られます。", "qwen4exp", "can", kFree, 35e9, true});
+        if (!kQwen8.files.empty()) r.push_back({"large", kQwen8, "Qwen4 35B-A3B 無検閲版 8ビット版", "SC117", "標準のモデルの、より正確な版。そのぶん遅く、場所も多く使います。", "qwen4exp", "can", kFree, 35e9, true});
+        return r;
+    }(); return all;
+}
+
+double used_share(const std::string& name, const std::string& family, double weights, bool& mixed) {
+    static const std::regex parts("([0-9.]+)B-A([0-9.]+)B", std::regex::icase), inner("(^|[-_ ])E([0-9.]+)B", std::regex::icase); std::smatch m; mixed = true;  // 26B-A4B; gemma's E4B leaves a table on the disk of which a token needs a line
+    if (std::regex_search(name, m, parts)) if (const double all = std::atof(m[1].str().c_str()), on = std::atof(m[2].str().c_str()); all > 0 && on > 0 && on < all) return on / all;
+    if (family == "gpt-oss") return weights > 5e10 ? 5.1 / 117 : 3.6 / 21;
+    mixed = family.find("moe") != std::string::npos || family == "glm5-next" || family.starts_with("inkling2") || family == "deepseek2" || family == "step35"; if (mixed) return 0;  // so many that it does not say
+    if (family.starts_with("gemma") && std::regex_search(name, m, inner) && weights > 0) return std::min(1.0, std::atof(m[2].str().c_str()) * 1e9 / weights);
+    return 1;
+}
+// What does not fit is read again for every token: of a model with 0.8 GB, 0.43 GB with 1.0 GB of RAM and 0.27 GB with 1.2, as measured, and 36 tokens a second became 8 and 11.
+// The rest of the RAM goes to the conversation and to what is being computed. With experts, few are needed for a token, and those that come often stay in RAM: measured with the standard model in 5 GB, 5% of what a token
+// uses is read with 2 bits, where 23% of the model fits, and 12% with 8 bits, where 10% fits; the tenth power says rather too much than too little.
+Fit fit_of(double bytes, double weights, const std::string& name, const std::string& family, const Pc& pc) {
+    Fit f; bool mixed = false; const double share = used_share(name, family, weights, mixed), all = mixed ? bytes : bytes * share, room = std::max(0.0, pc.ram * 0.8 - 0.4e9) + pc.card; f.ram = (all + 0.4e9) / 0.8;
+    const auto more = [&](double need) { char b[8]; std::snprintf(b, sizeof b, "%.0f", std::ceil(std::max(1.0, (need - pc.card * 1.25) / 1e9))); return std::string(b); };
+    if (mixed) {
+        if (bytes * 0.05 > pc.most * 0.8 + pc.card) { f.fits = "no"; f.why = "いつもメモリに置く部分だけで、このPCのメモリに収まりません。"; return f; }
+        const double lies = std::min(1.0, room / bytes), read = share * bytes * std::pow(1 - lies, 10), work = pc.copies > 0 ? share * bytes / (0.4 * pc.copies) : 0; f.fits = "yes";
+        if (share > 0 && pc.disk > 0 && pc.copies > 0) f.pace = 1 / (0.02 + work + read / pc.disk);
+        if (share > 0 && (f.pace > 0 ? f.pace < 2 : read > 1e9)) { f.fits = "slow"; f.why = "メモリに入りきらない部分を、1語ごとにSSDから" + gb(read) + "ほど読むため、遅くなります。"; }
+        return f;
+    }
+    if (all <= room) { f.fits = "yes"; if (pc.copies > 0) f.pace = 0.4 * pc.copies / all; return f; }
+    const double read = all - room; f.fits = "slow"; if (pc.disk > 0) f.pace = 1 / (read / pc.disk + (pc.copies > 0 ? all / (0.4 * pc.copies) : 0));
+    f.why = "メモリに入りきらないので、1語書くごとにSSDから約" + gb(read) + "を読みます。とても遅くなります。"; if (f.ram <= pc.most + pc.card) f.why += "「設定」の「使う量の上限」でメモリを" + more(f.ram) + "GBにすると、速くなります。";
+    return f;
+}
+}  // namespace mk
