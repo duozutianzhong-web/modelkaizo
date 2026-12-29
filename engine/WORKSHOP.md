@@ -81,6 +81,8 @@ They lie in one sealed file, `work`, beside chat.json, so that a change is made 
 `run_code(language, code, input)`, `write_file(path, text)`, `read_file(path)`, `run_command(command)`. A question for code: write it, run it with small tests of its own, read
 the error, mend, at most five rounds; then the answer with the code that ran. Output that goes back to the model is cut in the middle (first 2,000 and last 2,000 signs).
 
+After the answer (`CodeTools::closing()`): code that differs from what ran is run once more, together with the blocks of the same language before it, then alone; only what fails both ways gets a remark, and not for a name that a block before it defines. If the model has written no file itself, the longest program of the answer that ran is kept in the conversation's files by the program, without a token: under the name the answer gives it, else that of its first function or class, else `program`; a file that is there is never replaced (`name2.py`).
+
 ## Kernel and licences
 The kernel (GPL-2.0) goes into the packages of the program; the release carries the sources belonging to it (tarball of kernel.org, our config and script). Alpine comes from Alpine, to the user directly.
 

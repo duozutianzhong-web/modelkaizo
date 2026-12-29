@@ -2052,7 +2052,7 @@ Json ChatEngine::answer(Answer& a) {
             std::vector<ChatFormat::Call> l; if (!block.name.empty()) l = {block}; else for (auto& c : fmt_.calls(asked)) if (CodeTools::mine(c.name) && l.size() < 4) l.push_back(c);
             if (!l.empty()) {
                 if (no_more) break;
-                std::string found; Json done = Json::array(); for (auto& c : l) { Json d; const std::string s = lab->call(c, d); done.a.push_back(std::move(d)); found += (found.empty() ? "" : "\n\n") + s; steps.a.back().set("run", done); if (stop_) break; }
+                std::string found; lab->saw(said); Json done = Json::array(); for (auto& c : l) { Json d; const std::string s = lab->call(c, d); done.a.push_back(std::move(d)); found += (found.empty() ? "" : "\n\n") + s; steps.a.back().set("run", done); if (stop_) break; }
                 if (stop_) { natural = false; break; }
                 begin.clear(); rounds = std::min(rounds + 1, 16); no_more = tools && lab->over(); saved = 0; if (only_japanese(text)) found += "\n\n(答えは日本語で書く)"; next(found); continue;
             }
@@ -2151,7 +2151,7 @@ Json ChatEngine::answer(Answer& a) {
         const std::string s = in_japanese(text) ? "\n\n(プログラムからの確認: この返事に物語は書かれていません。前の物語はそのまま残っています。もう一度頼んでください。)" : "\n\n(From the program: no story was written in this answer. The one before is still there. Please ask again.)";
         said += s; emit(Json::object({{"type", "text"}, {"delta", s}})); unchanged = remade = true; for (const size_t i : put_away) std::erase_if(msgs.a[i].o, [](auto& x) { return x.first == "rejected"; });
     }
-    if (natural && !repeats && lab && !said.empty() && (lab->ran() || std::none_of(steps.a.begin(), steps.a.end(), [](const Json& x) { const Json* r = x.find("run"); return r && std::any_of(r->a.begin(), r->a.end(), [](const Json& y) { return y.num("code", -1) >= 0; }); }))) { Json last; const std::string s = lab->closing(said.substr(said_at), in_japanese(text), &last); if (last.type == Json::Object) { Json l = Json::array(); l.a.push_back(last); steps.a.back().set("run", l); } if (!s.empty()) { said += s; emit(Json::object({{"type", "text"}, {"delta", s}})); } }  // of one that goes on it knows only its own runs
+    if (natural && !repeats && lab && !said.empty() && (lab->ran() || std::none_of(steps.a.begin(), steps.a.end(), [](const Json& x) { const Json* r = x.find("run"); return r && std::any_of(r->a.begin(), r->a.end(), [](const Json& y) { return y.num("code", -1) >= 0; }); }))) { Json last = Json::array(); const std::string s = lab->closing(said.substr(said_at), in_japanese(text), &last, said.substr(0, said_at)); if (!last.a.empty()) steps.a.back().set("run", last); if (!s.empty()) { said += s; emit(Json::object({{"type", "text"}, {"delta", s}})); } }  // of one that goes on it knows only its own runs
     if (natural && !story) if (const std::string s = days.closing(in_japanese(text)); !s.empty()) { said += s; emit(Json::object({{"type", "text"}, {"delta", s}})); }
     if (natural && !eat_.empty() && !said.empty()) { const std::string s = eat_.closing(in_japanese(text)); said += s; emit(Json::object({{"type", "text"}, {"delta", s}})); }
     if (natural && !story && !guard.empty()) { std::string f; for (const Json& x : steps.a) if (const std::string r = x.str("result"); r.find(kFromNotes) != r.npos) f += r + "\n"; if (const std::string s = stands_in_notes(said, f); !s.empty()) { said += s; emit(Json::object({{"type", "text"}, {"delta", s}})); } }
