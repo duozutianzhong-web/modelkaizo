@@ -326,6 +326,10 @@ bool Notes::only_web(const std::string& question) {
     static const std::set<std::string> how{"ネット", "ウェブ", "web", "インターネット", "オンライン", "検索", "確認", "一度", "一応", "少", "詳", "上", "願", "search", "look", "up", "online", "too", "also", "now", "internet"};
     if (question.size() > 90 || !asks_web(question) || question.find("://") != question.npos) return false; const auto l = subjects(question); return std::all_of(l.begin(), l.end(), [](auto& w) { return how.count(lower(w)) > 0; });
 }
+bool Notes::only_on(const std::string& question) {
+    static const std::regex on("^((はい|うん|ええ|いいよ|いいです|わかった|了解|それで|では|じゃあ|ok|okay|yes|please|早く|はやく|急いで|そのまま|どんどん|もっと|全部|最後まで|お願い(します|する)?|頼む|頼みます|任せ(る|た|ます)|(進め|すすめ|続け|つづけ|始め|はじめ)(ろ|よ|て|る)?|やれ|やって|やろう|して|しろ|続き|つづき|続行|再開|作業|開始|実行|しといて|いって|いけ|くれ|ください|下さい|ね|よ|を|も|から|go on|go ahead|continue|proceed|do it|carry on)( |\\n|、|。|！|!|,|\\.|…|〜|ー)*)+$", std::regex::icase);
+    return question.size() <= 90 && std::regex_search(question, on);
+}
 // It only knows words. What is likely to be in notes counts as own, and in doubt it is.
 // What all the world talks about.
 static bool of_all(const std::string& s) {

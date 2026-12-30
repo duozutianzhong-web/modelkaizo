@@ -125,7 +125,7 @@ const char* const CodeTools::kUse = R"T(You have a small PC of your own (Linux, 
 1. 頼まれたコードに、結果を print する小さなテスト(ふつうの場合と、空・0・負の数などの端の場合)を付けて実行する。試すコードは run_code の中にだけ書き、その前の文には書かない(同じものを二度書かない)。
 2. 出力を読む。エラーや思った結果との違いがあれば、原因を考えてコードを直し、もう一度実行する。実行は1回の返事で5回まで。
 3. 正しく動いたら、実行したコードをそのまま答えに一度だけ書き(前の文に書いてあれば、もう書かない)、何を試してどうなったかを一、二文で書く。
-What the PC prints is the truth, not what you expected. Say that code was run or tested only if it was, and give its real output. Use write_file and run_command only for something made of several files, or for a file that the user wants to have; change a file that is there already with edit_file. 実行の要らない質問(言葉の意味、考え方)には、そのまま答える。)T";
+What the PC prints is the truth, not what you expected. Say that code was run or tested only if it was, and give its real output. Use write_file and run_command only for something made of several files, or for a file that the user wants to have; change a file that is there already with edit_file. 頼まれた物がファイル(設定ファイル、スクリプト、文書など)なら、中身を答えに書かず、write_file で1つずつ作る。答えには、何のファイルかだけを書く。 実行の要らない質問(言葉の意味、考え方)には、そのまま答える。)T";
 const char* const CodeTools::kUseBlocks = R"T(You have a small PC of your own (Linux) in which code is run. %p It has no window, and nobody types into it.
 プログラムを書く・直す・試す依頼では、答えの前に実行して確かめる。実行したいコードは、言語名の後に run と書いたコードブロックに書き、そこで止まる:
 ```python run
@@ -134,12 +134,17 @@ print(1 + 1)
 すると、次のメッセージで実際の出力が届く。頼まれたコードに、結果を print する小さなテストを付ける。エラーや思った結果との違いがあれば、直してもう一度実行する(5回まで)。正しく動いたら、run を付けないコードブロックに完成したコードを書いて答える。
 What the PC prints is the truth. Never write an output yourself, and say that code was run only if it was.)T";
 
+#ifdef _WIN32
+static const char* const kSystem = ", Windows";
+#else
+static const char* const kSystem = ", Linux";
+#endif
 std::string CodeTools::has(const Workshop::State& s, bool far) {
     const std::string folder = utf8(fs_path(s.rules.at).filename());
     const auto is = [&](const char* id) { return std::any_of(s.parts.begin(), s.parts.end(), [&](auto& p) { return p.id == id && p.there; }); }; const bool cpp = is("cpp"), node = is("node"), science = is("science"), data = is("data"), git = is("git"); std::string none;
     for (auto& [there, name] : {std::pair{science, "numpy, matplotlib, scipy, sympy"}, {data, "pandas, openpyxl, Pillow, requests, beautifulsoup4, lxml"}, {cpp, "C++"}, {node, "Node.js"}, {git, "git"}}) if (!there) none += (none.empty() ? "" : ", ") + std::string(name);
     return std::string("There: Python 3 with its standard library") + (science ? ", numpy, matplotlib (Japanese in charts works as it is: choose no font), scipy, sympy" : "") + (data ? ", pandas, openpyxl, Pillow, requests, beautifulsoup4, lxml" : "") + " and pytest, " + (cpp ? "C and C++ (gcc, g++), " : "C (gcc is tcc), ") + (node ? "JavaScript (Node.js), " : "plain JavaScript (node FILE runs with QuickJS, no Node modules), ") + "shell, SQLite, make" + (git ? ", git" : "") + ". No pip, no apt." + (science ? "" : " Charts: write an SVG file by hand.") + (none.empty() ? "" : " Only if the user adds them in the settings of the virtual PC: " + none + ".") +
-        " It is not the user's PC: of theirs there are only the files that they attach" + (s.rules.folder == WorkshopRules::No || far ? ". Nothing else of their PC can be seen or changed from here." : " and the folder " + (folder.empty() ? s.rules.at : folder) + ", which lies here as /folder" + (s.rules.folder == WorkshopRules::Write ? " and can be changed there. A file for the folder belongs into /folder, such as /folder/a.txt." : " and can only be read."));
+        " It is a virtual PC with a processor of its own (riscv64) and not the user's PC, which is an ordinary one (x86-64" + std::string(far ? "" : kSystem) + "): that a program is not there, cannot be loaded or does not start here says nothing about theirs, so never make or change anything for riscv64 because of it. To the user call it 仮想PC, never このPC. Nobody can reach it from outside, and what runs in it ends with the run: a server or a program that the user wants to keep running is made as files for their PC (for Windows and Linux as they need it, with a start script and the commands to type), not installed or started here. " + std::string(s.rules.net == WorkshopRules::None || far ? "It has no internet: nothing can be loaded into it. " : "") + "Of theirs there are only the files that they attach" + (s.rules.folder == WorkshopRules::No || far ? ". Nothing else of their PC can be seen or changed from here." : " and the folder " + (folder.empty() ? s.rules.at : folder) + ", which lies here as /folder" + (s.rules.folder == WorkshopRules::Write ? " and can be changed there. A file for the folder belongs into /folder, such as /folder/a.txt." : " and can only be read."));
 }
 std::string CodeTools::use(bool tools, const Workshop::State& s, bool far) { std::string r = tools ? kUse : kUseBlocks; return r.replace(r.find("%p"), 2, has(s, far)); }
 
@@ -180,8 +185,8 @@ bool CodeTools::about(const std::string& question) {
     std::string s = lower(question), wish = s; if (s.size() > 3000) { wish = s.substr(0, 1000) + "\n" + s.substr(s.size() - 1000); wish = whole(wish); }
     static const std::regex known("(^|[^a-z])(python3?|numpy|javascript|js|node\\.?js|typescript|sqlite3?|sql|bash|sh|shell ?script|makefile|c\\+\\+|cpp|regex|regexp|json|csv)(?![a-z])|(^|[^a-z])c(言語| (program|code|function)|で(書|作|実装))|シェルスクリプト|正規表現|パイソン"),
         other("(^|[^a-z])(java|rust|golang|go言語|swift|kotlin|ruby|php|perl|c#|\\.net|vba|gas|react|vue|flutter|unity|css|html|cobol|fortran|haskell|scala|matlab|r言語)(?![a-z])|マクロ|google apps script|excel"),
-        thing("クエリ|プログラム(?!を(見|観|録画)|番組)|スクリプト|ソースコード|(^|[^ァ-ヶー])コード(?![ァ-ヶー])|関数|アルゴリズム|バグ|デバッグ|実装|コマンド|クラスを|単体テスト|ユニットテスト|(^|[^a-z])(code|program|script|function|algorithm|bug|debug|unit tests?|one-liner|query)(?![a-z])"),
-        does("書い|書け|書き|作っ|作り|作れ|作成|つくっ|直し|直せ|なおし|修正|実装|実行|動か|動き|動く|試し|試せ|テスト|確かめ|検証|変換して|計算して|デバッグ|リファクタ|高速化|改良|改善|追加して|書き換|移植|エラー|おかしい|うまくいかない|頼む|お願い|ください|下さい|ほしい|欲しい|(^|[^a-z])(write|make|create|implement|fix|run|test|try|debug|build|refactor|optimi[sz]e|solve|convert|add|check|verify|compute|execute|port|need|want|gives|fails|error)(?![a-z])"),
+        thing("クエリ|プログラム(?!を(見|観|録画)|番組)|スクリプト|ソースコード|(^|[^ァ-ヶー])コード(?![ァ-ヶー])|関数|アルゴリズム|バグ|デバッグ|実装|コマンド|クラスを|単体テスト|ユニットテスト|(設定|構成)ファイル|サーバー(を)?(立て|建て|作|構築)|dockerfile|docker[ -]?compose|[a-z0-9_-]\\.(ya?ml|toml|ini|conf|env|bat|ps1|md|service)(?![a-z])|(^|[^a-z])(code|program|script|function|algorithm|bug|debug|unit tests?|one-liner|query)(?![a-z])"),
+        does("書い|書け|書き|作っ|作り|作れ|作成|つくっ|直し|直せ|なおし|修正|実装|実行|動か|動き|動く|試し|試せ|テスト|確かめ|検証|変換して|計算して|デバッグ|リファクタ|高速化|改良|改善|追加して|立て|建て|構築|書き換|移植|エラー|おかしい|うまくいかない|頼む|お願い|ください|下さい|ほしい|欲しい|(^|[^a-z])(write|make|create|implement|fix|run|test|try|debug|build|refactor|optimi[sz]e|solve|convert|add|check|verify|compute|execute|port|need|want|gives|fails|error)(?![a-z])"),
         only_word("^[^\\n]{0,60}(とは|って何|ってなに|の意味|の違い|どう違|の歴史|の作者|の読み方|おすすめの(本|サイト|言語)|what is|what are|who made)[^\\n]{0,40}$"),
         tv("番組|放送|コンサート|音楽会|運動会|式典|研修プログラム|ポイントプログラム|qrコード|バーコード|ドレスコード|コード進行|ギター|ピアノ|三角関数|二次関数|一次関数|指数関数|対数関数|微分|積分|証明");
     const bool block = s.find("```") != s.npos, lang = std::regex_search(wish, known), named = std::regex_search(wish, thing), works = std::regex_search(wish, does);
@@ -241,7 +246,7 @@ std::string CodeTools::work(const ChatFormat::Call& c, Json& done) {
     done = Json::object({{"tool", c.name}}); calls_++; const int n = shown_++; const auto refuse = [&](const std::string& why) { done.set("code", -1); done.set("why", why); return why; };
     const auto tell = [&](const char* type, Json x) { x.o.insert(x.o.begin(), {{"type", type}, {"n", n}}); host_.tell(x); };
     if (c.name == "write_file" || c.name == "read_file" || c.name == "edit_file") {
-        const std::string path = trimmed(arg("path")); done.set("path", path);
+        std::string path = trimmed(arg("path")); if (c.name == "write_file") { if (path.starts_with("/work/") && path.size() > 6) path.erase(0, 6); while (path.starts_with("./")) path.erase(0, 2); } done.set("path", path);  // as the page knows it
         try {
             if (c.name == "write_file") {
                 std::string text = bare(whole(arg("text"))); if (text.starts_with(path + ":\n")) text.erase(0, path.size() + 2);  // the name that read_file puts above a file, copied with it
@@ -333,6 +338,53 @@ bool CodeTools::claims_run(const std::string& answer) {
     return false;
 }
 
+bool CodeTools::claims_files(const std::string& answer) {
+    static const std::regex of("ファイル|フォルダ|スクリプト|/work/|\\b(files?|folders?|scripts?)\\b|[^\\s/]\\.(py|js|ts|html|css|sh|bat|ps1|ya?ml|json|toml|ini|env|md|txt|csv|c|cpp|h|java|template)\\b", std::regex::icase),
+        says("(作成|改善|更新|修正|保存|生成|用意|追加|配置|変更|実装|整備)(を|が|は)?(すべて|全て|全部)?((いた)?しました|した(。|$)|完了|済み|できました)|(作り|書き|直し|書き直し|書き込み|書き換え|まとめ|そろえ|揃え)ました|(作って|書いて|直して)(おき|あり)ました|"
+            "\\b(i|we)( have|'ve)? (just |also |now )?(created|written|wrote|made|updated|saved|added|generated|improved)\\b|\\b(was|were|have been|has been) (created|written|updated|saved|generated)\\b", std::regex::icase),
+        not_so("前回|前の返事|先ほど|さっき|すでに|既に|以前|ません|ていない|なかった|ください|あなたが|利用者が|ユーザーが|\\b(not|never|n't|earlier|before|already|you)\\b", std::regex::icase);
+    std::istringstream in(answer); bool code = false; for (std::string l; std::getline(in, l);) {
+        if (l.find("```") != l.npos) { code = !code; continue; }
+        if (!code && l.size() < 1200 && std::regex_search(l, of) && std::regex_search(l, says) && !std::regex_search(l, not_so)) return true;
+    }
+    return false;
+}
+
+std::vector<std::pair<std::string, std::string>> CodeTools::named(const std::string& answer) {
+    static const std::regex line("^(?:#+ +|[-*] +)?(?:`|\\*|「|ファイル|:|：| |\\(?\\d+[.)] +)*((?:[\\w.-]+/|/work/)*[\\w.-]+)(?:`|\\*|」)*(?: *(?:\\([^()]*\\)|（.*）))?(?:`|\\*|:|：| )*$"),
+        file("^(?:.*/)?(?:Dockerfile|Makefile|\\.gitignore|\\.dockerignore|\\.env(?:\\.\\w+)?|[\\w.-]+\\.(?:py|js|mjs|ts|tsx|jsx|html?|css|sh|bat|cmd|ps1|ya?ml|json|toml|ini|cfg|conf|env|md|txt|csv|tsv|sql|c|cc|cpp|h|hpp|java|kt|go|rs|rb|php|xml|svg|properties|service|template|example|gradle))$", std::regex::icase);
+    std::vector<std::pair<std::string, std::string>> r; std::istringstream in(answer); std::string before, name, text; size_t ticks = 0, depth = 0; bool md = false;
+    for (std::string l; std::getline(in, l);) {
+        const std::string t = trimmed(l); const size_t n = t.starts_with("```") ? std::min(t.find_first_not_of('`'), t.size()) : 0; const std::string info = n ? trimmed(t.substr(n)) : "";
+        if (!ticks) {
+            if (!n) { if (!t.empty()) before = t; continue; }
+            ticks = n; depth = 0; md = info.starts_with("markdown") || info.starts_with("md"); text.clear(); name.clear(); std::smatch m;
+            if (const size_t p = info.find(':'); p != info.npos && before.size() < 400 && std::regex_match(info.substr(p + 1), file)) name = info.substr(p + 1);
+            else if (before.size() < 200 && std::regex_match(before, m, line) && std::regex_match(m[1].str(), file)) name = m[1];
+            continue;
+        }
+        if (n >= ticks && md && !info.empty()) depth++;  // a block within a text in Markdown
+        else if (n >= ticks && info.empty()) {
+            if (!depth) {
+                if (name.starts_with("/work/")) name.erase(0, 6); while (name.starts_with("./")) name.erase(0, 2);
+                if (!name.empty() && name[0] != '/' && ("/" + name + "/").find("/../") == name.npos && !trimmed(text).empty()) { std::erase_if(r, [&](auto& x) { return x.first == name; }); r.push_back({name, text}); }
+                ticks = 0; before.clear(); continue;
+            }
+            depth--;
+        }
+        text += l + "\n";
+    }
+    return r;
+}
+void CodeTools::keep_named(const std::string& answer, const std::string& wish, Json& done) {
+    static const std::regex order("作って|作る|作れ|作り|作成|書いて|書け|実装|改善|用意|直して|直せ|修正|変更|立てて|組んで|\\b(build|create|write|make|implement|improve|fix|set up|change)\\b", std::regex::icase);
+    if (begun() || !std::regex_search(wish, order)) return; const auto there = host_.files();
+    for (auto& [path, text] : named(answer)) {
+        const auto old = std::find_if(there.begin(), there.end(), [&, p = path](auto& f) { return f.path == p; }); if (old != there.end() && (text.size() * 10 < old->data.size() * 7 || text == old->data)) continue;
+        Json d; ChatFormat::Call c; c.name = "write_file"; c.args = {{"path", path}, {"text", text}}; try { call(c, d); done.a.push_back(d); } catch (const std::exception&) {} if (over()) return;
+    }
+}
+
 bool CodeTools::shown_above(const Json& done) const {  // the code that ran, but perhaps for its tests
     const auto ran = lines(done.str("text")); const Way w = way(done.str("language")); if (!w.file || ran.size() < 3) return false; std::set<std::string> seen;
     for (auto& b : blocks(said_)) if (std::string_view(b.file) == w.file) { const auto l = lines(b.code); if (l.size() * 2 >= ran.size() && std::all_of(l.begin(), l.end(), [&](auto& x) { return ran.count(x) > 0; })) return true; }
@@ -343,6 +395,7 @@ bool CodeTools::of_files(const std::string& question) { static const std::regex 
 std::string CodeTools::not_run(bool ja) { return ja ? "\n\n(プログラムからの確認: この返事では、コードは実行されていません。)" : "\n\n(From the program: no code was run in this answer.)"; }
 std::string CodeTools::closing(const std::string& answer, bool ja, Json* done, const std::string& above) {
     const bool claims = claims_run(answer);
+    if (!begun() && !claims && claims_files(answer)) return ja ? "\n\n(プログラムからの確認: この返事では、ファイルは1つも作られていません。)" : "\n\n(From the program: no file was made or changed in this answer.)";
     if (!ran_) {  // it says so all the same: then what it shows is run now, and what really comes out stands behind its claim
         const std::string not_run = CodeTools::not_run(ja);
         if (!claims) return ""; if (!done || host_.asks || refused_ || !done_.empty() || blocks(answer).empty()) return not_run;

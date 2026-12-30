@@ -81,6 +81,7 @@ public:
     static bool about_eating(const std::string& question);  // it is about food or a meal: what somebody must not eat may matter
     static bool asks_web(const std::string& question);     // it asks for the web itself
     static bool only_web(const std::string& question);     // and names nothing: the question before is meant
+    static bool only_on(const std::string& question);      // 「進めろ」「続けて」「はい、お願いします」: nothing but that the question before is to be done
     // The conversation is a story or a role play, and this message is a part of it, not a question about the user's own life or notes. asked: his messages before.
     static bool in_story(const std::vector<std::string>& asked, const std::string& text);
     // Whether a short question or order between the parts of a story is none of it: the notes speak of what it names, and the story does not.

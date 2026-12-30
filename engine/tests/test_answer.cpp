@@ -64,6 +64,15 @@ int main() {
         const std::string on = "朝になって霧が晴れた。\n\n"; check(told_twice(start + scene + on) == std::string::npos, "told once"); check(told_twice(start + scene + on + scene) == (start + scene + on).size(), "told twice it is cut where it begins again");
         check(told_twice(start + scene + on + "老人は、また階段を昇った。\n" + scene) != std::string::npos && told_twice(start + scene + on + scene.substr(0, scene.size() / 3)) == std::string::npos, "a few lines may come back"); check(told_twice("") == std::string::npos && told_twice("はい\nはい\nはい\nはい\nはい\nはい\nはい\nはい\nはい\n") == std::string::npos, "nor do short ones count");
     }
+    {  // what the real Qwen4 wrote once its calls were used up
+        const char* ends[] = {"run the tests.", "test everything now.", "run the tests now.", "test everything.", "run tests."}; std::string l = "Now let me test everything. Note I spotted a typo in setup.sh.\n25565 works on the VPS but not locally. Let me test the scripts now.\n"; const size_t good = l.size(); int k = 0;
+        for (; k < 60 && goes_round(l) == l.npos; k++) l += std::string("Let me fix the relay design and ") + ends[(k * 7 + k / 3) % 5] + "\n";
+        check(k < 40 && goes_round(l) >= good && goes_round(l) < good + 200, ("the same few sentences in any order are noticed after " + std::to_string(k)).c_str()); check(announced(l) > 5 && announces(l), "and that they only announce");
+        std::string list = "結果:\n"; for (int i = 0; i < 40; i++) list += "- テスト" + std::to_string(i) + "番目の入力では、答えが合っていました。\n"; check(goes_round(list) == list.npos, "a list of like lines does not go round");
+        std::string code = "```\n"; for (int i = 0; i < 40; i++) code += "print('one more line of it')\n"; check(goes_round(code) == code.npos && goes_round("") == std::string::npos, "nor does a program");
+        for (const char* x : {"Let me read the existing files first, then do the research and implementation.", "ファイルを読みました。次に、テストを実行します。", "I'll fix the script now.", "まず、いまのファイルを確認します"}) check(announces(x), (std::string("only announces: ") + x).c_str());
+        for (const char* x : {"Let me know if it works.", "次に、何を作りますか？", "テストは全部通りました。", "I will not change it. All tests pass.", "これからの予定は決まっています。", ""}) check(!announces(x), (std::string("announces nothing: ") + x).c_str());
+    }
     { const std::vector<int> end{60, 61, 62, 63}; check(repeated(times({50, 51}, end, 32 * 4)) == 31 * 4, "of 32 times （了） one is left"); }
     {   // a list that goes round counts on; counting does not go round, and a form has more lines
         const std::vector<int> three = times({}, {kNumber, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, kNumber, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, kNumber, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56}, 51 * 6);

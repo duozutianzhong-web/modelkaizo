@@ -32,6 +32,11 @@ size_t plan_before(const std::string& said);  // where the story begins behind t
 // out. All of it if nothing else has come. 0: there is none, or it may be the story. Only for lines that are through, the last one if `over`.
 size_t search_before(const std::string& said, bool over);
 constexpr size_t kSameLines = 8, kSameBytes = 450;
+// Where a text began to say the same few sentences in turns, however they are mixed: of its last 12 nearly all were said four times or more. Programs, tables
+// and headings do not count. npos: it does not.
+size_t goes_round(const std::string& said);
+// Sentences that only say what will be done next: "Let me fix it and run the tests.", 「次に、テストを実行します。」. announces: the last one is such a sentence.
+int announced(const std::string& said); bool announces(const std::string& said);
 size_t sentence_end(const std::string& said, size_t from);  // from, or where the sentence it stands in ends
 
 // Thoughts that only go round, in however long a circle: nearly all of the last kRound tokens stand in groups of six that were there twice before.

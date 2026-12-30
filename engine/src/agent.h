@@ -33,6 +33,7 @@ public:
     std::string kept() const;
 
     // --- What is kept
+    std::string before;                           // what the person said in the conversation before the goal, and the last answer
     std::string goal, wait; Phase phase = PLAN;   // wait: why it does not go on by itself: "ask", "paused", "stopped", "limit", "search": the search service refuses more for a while; empty: it does
     std::vector<Step> plan; std::vector<std::string> wishes;  // wishes: what the person said meanwhile
     Json now = Json::array();                     // the rounds that the model still sees: {say, call, result}
@@ -64,11 +65,16 @@ public:
     std::string changed(const std::string& path) const;  // in which step a file of the user was changed last, for the check
     static bool of_web(const std::string& goal);  // it asks for a search
     bool needs_web() const;                       // it does, nothing was found so far, and the person has not said to go on without
+    bool web = false;                             // the web can be searched; not kept
     int shut = 0;                                 // for so many minutes the web cannot be searched; not kept
     static bool of_his(const std::string& goal);  // it is about files that lie on the person's own PC
     std::vector<std::string> lacks(const std::string& said) const;  // what a check has found; empty: all is right
     void mend(const std::vector<std::string>& what);  // a step for what the check has found
     bool enough(const std::string& said) const;  // while a check is written: more of it would not be used, or it says the same again
+    // Of what a search is to ask, only what this work has not asked before, each once and 4 at most: a small model asks the same again and again, each time with more
+    // of the same behind it. False: there is nothing new in it.
+    bool fresh(std::string& goal, std::vector<std::string>& queries) const;
+    static constexpr const char* kAsked = "These words were searched for already";  // so begins the answer to one without
     static std::string shorter(const Json& now, size_t i);          // the result of round i, cut if it is an older one
 
     // --- Whether it gets anywhere

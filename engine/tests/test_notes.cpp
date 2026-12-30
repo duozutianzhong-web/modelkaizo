@@ -152,6 +152,8 @@ void reading(const fs::path& d) {
         for (auto& [n, w] : std::vector<std::pair<const char*, const char*>>{{"松本に2泊。松本城を見る", "松本"}, {"大谷選手の試合を見た", "大谷"}, {"大谷翔平の本を読んだ", "大谷翔平"}, {"石川と富山を回る", "石川"}, {"藤原家の歴史を読む", "藤原"}, {"藤井九段の棋譜", "藤井"}, {"森を歩く", "森"}, {"推しは桜井、歌がうまい", "桜井"}, {"# 登場人物\n柏木は探偵。相棒は倉橋", "柏木"}, {"本田の車を見に行く", "本田"},
                 {"川崎が鹿島を破った", "川崎"}, {"福島は桃の産地", "福島"}, {"高島屋で買い物", "高島"}, {"田中町の歯医者", "田中"}, {"伊藤園のお茶", "伊藤"}, {"会議は水曜。資料を送る", "会議"}, {"渋谷で飲み会", "渋谷"}, {"成田から出発", "成田"}, {"泉の水がきれい", "泉"}}) check(Notes::names(n, w) == Notes::WORLD, std::string("nobody he knows: ") + n);
         for (const char* q : {"ネットでも調べて", "ウェブで検索して", "ネットで詳しく調べてください", "Search the web"}) check(Notes::only_web(q), std::string("the web for the question before: ") + q);
+        for (const char* q : {"進めろ", "進めて", "続けて", "続けろ。", "はい、お願いします", "やれ", "そのまま進めてください", "いいよ、続けて", "go on", "OK"}) check(Notes::only_on(q), std::string("the order before: ") + q);
+        for (const char* q : {"妹の誕生日は？", "表を作って", "続きを書いて", "話を進めて", "それは何？", ""}) check(!Notes::only_on(q), std::string("something else: ") + q);
         for (const char* q : {"京都の宿をネットで調べて", "調べて", "ネットの速度を調べて"}) check(!Notes::only_web(q), std::string("names something itself: ") + q);
         for (const char* q : {"その車の燃費はどれくらい？", "そこの定休日はいつ？", "じゃあ、あの店は日曜もやってる？", "その病院って駐車場ある？", "そこまで電車で何分？", "What is its mileage?", "When does that shop close?"}) check(Notes::points_at(q), std::string("it points at a thing: ") + q);
         for (const char* q : {"その人に贈る退職祝いの相場は？", "その日の東京の天気は？", "プリウスの燃費は？", "そのまま食べられる野菜は？", "そのほかの方法は？", "そこそこ安い宿は？", "What is the mileage of a Prius?"}) check(!Notes::points_at(q), std::string("it points at nothing: ") + q);

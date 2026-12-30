@@ -37,10 +37,24 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     with Server(program, helper, os.path.join(d, 'h')) as s:  # what the agent wrote only for trying
         a = send(s, text='xを出して。', new=True, agent=True, temperature=0); a = Answer(list(s.listen('/api/send', {'chat': a.id, 'more': True, 'options': {'agent': True, 'temperature': 0}}))) if a.done.get('agent') == 'ask' else a
         gone = [x.get('gone') for x in runs(a) if x.get('gone')]; check(any('tmp_old.py' in x.get('made', []) for x in runs(a)) and gone == [['tmp_old.py']] and not s.get(f'/api/chats/{a.id}/work')['files'], 'what is only for trying is gone at the end, and the page is told', runs(a))
+    says = 'Let me fix the relay design and run the tests.\n'; tells = pack('tells', json.dumps({'</think>': says, says: '<|im_end|>'}))
+    with Server(program, tells, os.path.join(d, 't')) as s:  # it says what it will do, and does nothing
+        a = send(s, text=ORDER, new=True, max_tokens=600); cut = runs(a, 'cut'); check([x['text'] for x in cut] == [says] * 2 and a.text.strip().startswith(says.strip()) and not a.done['stopped'], 'who only says what comes next is told to do it, twice at most', a.events)
+        a = send(s, text='東京の人口は？', new=True, max_tokens=300); check(not runs(a, 'cut'), 'not for another question', a.events)
+    ends = pack('ends', calls('run_code', says * 3, language='python', input='-', code='print(3)'))
+    with Server(program, ends, os.path.join(d, 'z')) as s:  # nothing can be run any more, and it goes on saying that it will
+        a = send(s, text=ORDER, new=True, max_tokens=2000); m = s.get('/api/chats/' + a.id)['messages'][-1]; check(len(runs(a)) == 5 and 'もう道具を呼び出せない' in m['steps'][4]['result'] and len(runs(a, 'cut')) == 2 and m['text'].count('Let me fix') == 3, 'after its last run it is told to write the report, and what it only announces is taken back', a.events)
     boast = '試した結果、答えは7でした。\n'; more = 'コードはこうです。\n'; dream = pack('dream', json.dumps({'</think>': boast, boast: more, more: '<|im_end|>'}))
     with Server(program, dream, os.path.join(d, 'w')) as s:  # it tells of an outcome, and nothing was run
         a = send(s, text=ORDER, new=True, max_tokens=300); cut = runs(a, 'cut'); check(len(cut) == 1 and cut[0]['text'] == boast and boast.strip() in a.text and '実行されていません' in a.text, 'a claim before any run is taken back at once, and it is asked to run the code; only once', a.events)
         kept = s.get('/api/chats/' + a.id)['messages'][-1]['text']; check(kept.count('試した結果') == 1, 'what was taken back is not kept', kept); a = send(s, text='東京の人口は？', new=True, max_tokens=300); check(not runs(a, 'cut'), 'not for another question', a.events)
+    boast = '`/work/a/` の改善完了。7ファイルを作成しました。\n'; dream = pack('files', json.dumps({'</think>': boast, boast: more, more: '<|im_end|>'}))
+    with Server(program, dream, os.path.join(d, 'f')) as s:  # it reports files, and none was written
+        a = send(s, text=ORDER, new=True, max_tokens=300); cut = runs(a, 'cut'); check(len(cut) == 1 and cut[0]['text'] == boast and 'ファイルは1つも作られていません' in a.text, 'files that were never written are taken back at once, and it is told to write them; only once', a.events)
+    shows = '### `conf/a.yml`\n```yaml\na: 1\n```\n'; only = pack('shows', json.dumps({'</think>': shows, shows: more, more: '<|im_end|>'}))
+    with Server(program, only, os.path.join(d, 'b')) as s:  # it shows a file, and writes none
+        a = send(s, text='設定ファイルを作って。', new=True, max_tokens=300); l = s.get(f'/api/chats/{a.id}/work')['files']; check([(f['path'], f['size']) for f in l] == [('conf/a.yml', 5)] and [x['made'] for x in runs(a)] == [['conf/a.yml']] and s.get('/api/chats/' + a.id)['messages'][-1]['steps'][-1]['run'][0]['made'] == ['conf/a.yml'], 'a file that is only shown under its name is there as a file, too', a.events)
+        a = send(s, text='設定ファイルとは？', new=True, max_tokens=300); check(not s.get(f'/api/chats/{a.id}/work')['files'], 'not if nothing was to be made', a.events)
     apart = pack('apart', calls('run_code', language='python', input='-', code="import os; print('apart' if os.environ.get('APART') else 'free')")); vault = os.path.join(d, 'vault'); os.makedirs(os.path.join(vault, '.obsidian')); open(os.path.join(vault, '鯨.md'), 'w', encoding='utf-8').write('# 鯨\n鯨の好物はイカ。\n')
     with Server(program, apart, os.path.join(d, 'n')) as s:
         notes.own(s); s.ask('POST', '/api/notes', {'path': vault, 'folder': ''}); go = {'notes': True, 'max_tokens': 2000}; a = send(s, text='鯨の好物は？', new=True, **go); check(s.get('/api/chats/' + a.id).get('notes') == 'read', 'the notes were read', a.events)

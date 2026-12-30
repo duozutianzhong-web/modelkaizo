@@ -18,7 +18,7 @@ public:
     static const std::vector<Function> kFunctions; static const char* const kUse;
     static std::string use(bool tools, const Workshop::State& s, bool far = false);  // one of these two, with what the PC has
     static const char* const kUseBlocks;  // for a model that knows no functions: it marks a code block that is to be run
-    static constexpr int kRuns = 5, kCalls = 12, kSlips = 3;  // in one answer. kSlips: runs whose program never began, which do not count
+    static constexpr int kRuns = 5, kCalls = 24, kSlips = 3;  // in one answer. kSlips: runs whose program never began, which do not count
     static bool mine(const std::string& function);
     static bool runs(const std::string& function);
     static bool needs_pc(const ChatFormat::Call& c);  // something runs for it: a program, or a file in the folder of the user, which only the PC reaches
@@ -48,6 +48,9 @@ public:
     // It is tried with the blocks before it, too, also with those `above`: what the same answer said before its last run. The program that ran is kept
     // among the files of the conversation if the model has written none itself; `done` is a list then, like that of a step.
     std::string closing(const std::string& answer, bool japanese, Json* done = nullptr, const std::string& above = "");
+    // Files that an answer only shows, each under its name, become files of the conversation: whoever orders seven files does not want to copy them out one by one.
+    // Only if `wish` orders something to be made and nothing was written with a function. One that is there is replaced only by a whole one, not by a piece.
+    void keep_named(const std::string& answer, const std::string& wish, Json& done);
     void saw(std::string said) { said_ = std::move(said); }  // what the person has read of this answer: code that stands there is not written twice
 
     // --- For themselves
@@ -58,6 +61,8 @@ public:
     static bool of_files(const std::string& question);  // it speaks of files or a folder: if one is opened, that is work for the small PC, too
     static std::string not_run(bool ja);  // what is put behind an answer that claims a run without one
     static bool claims_run(const std::string& answer);
+    static bool claims_files(const std::string& answer);  // that files were made or changed; for an answer in which none was
+    static std::vector<std::pair<std::string, std::string>> named(const std::string& answer);  // the blocks that stand under the name of a file: name and text
     static std::string told(const Workshop::Outcome& r);  // for the model
 
 private:
