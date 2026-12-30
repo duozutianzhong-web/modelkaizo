@@ -85,6 +85,7 @@ public:
     // --- Whether it gets anywhere
     // How often this call has had this outcome in the open step, this time included.
     int same(const std::string& call, const std::string& outcome);
+    int nothing_new(int step) const;  // runs of this step that ended well and have only shown what an earlier one had, since a file was last changed
     // What has to be said behind the report: runs, searches and files that there were not. files: those that lie in /work.
     std::string closing(const std::string& report, const std::vector<std::string>& files) const;
     static std::string summary(const Json& agent);  // of one that has no report yet, for a later question

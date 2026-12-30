@@ -267,6 +267,13 @@ std::string CodeTools::doubts(const std::string& path, const std::string& text, 
     return r;
 }
 
+// A batch file whose lines end with LF alone goes wrong on Windows now and then (labels, goto). The real Qwen4 tried for ten rounds to put that right, in a copy.
+bool CodeTools::for_windows(const std::string& path) { static const std::regex r("\\.(bat|cmd)$", std::regex::icase); return std::regex_search(path, r); }
+std::string CodeTools::line_ends(const std::string& path, const std::string& text) {
+    if (!for_windows(path)) return text;
+    std::string r; for (char c : text) if (c == '\n') r += "\r\n"; else if (c != '\r') r += c; return r;
+}
+
 std::string CodeTools::with_sources(const std::string& path, const std::string& text, const std::map<int, std::pair<std::string, std::string>>& sources) {
     static const std::regex prose("\\.(md|markdown|txt)$", std::regex::icase), number("\\[(\\d{1,3})\\](?![(:\\d])"); if (sources.empty() || !std::regex_search(path, prose)) return text;
     std::set<int> named; std::istringstream in(text); bool code = false; for (std::string l; std::getline(in, l);) {
@@ -295,12 +302,12 @@ std::string CodeTools::work(const ChatFormat::Call& c, Json& done) {
                 std::string text = bare(whole(arg("text"))); if (text.starts_with(path + ":\n")) text.erase(0, path.size() + 2);  // the name that read_file puts above a file, copied with it
                 if (!text.empty() && !text.ends_with('\n')) text += '\n';
                 text = with_sources(path, text, sources_);
-                done.set("text", text); tell("run", done); host_.change({{path, text}}, {}); wrote_ = true; Json made = Json::array(); made.a.push_back(path); done.set("code", 0); done.set("made", made); tell("outcome", Json::object({{"code", 0}, {"made", made}}));
+                done.set("text", text); tell("run", done); host_.change({{path, line_ends(path, text)}}, {}); wrote_ = true; Json made = Json::array(); made.a.push_back(path); done.set("code", 0); done.set("made", made); tell("outcome", Json::object({{"code", 0}, {"made", made}}));
                 std::string doubt = doubts(path, text, host_.files(), known_); if (!doubt.empty() && !doubted_.insert(doubt).second) doubt.clear();  // said once
-                return "Written: " + path + " (" + size_of(text.size()) + "). It was not run yet." + (doubt.empty() ? "" : "\n" + doubt);
+                return "Written: " + path + " (" + size_of(text.size()) + "). It was not run yet." + (for_windows(path) ? " Its lines end with CR LF, as Windows wants it, so nothing is left to do about that. It cannot be run here, and need not be tried: the user has to be told that." : "") + (doubt.empty() ? "" : "\n" + doubt);
             }
             if (c.name == "edit_file") {  // for the page and the checks it is the writing of the whole file, with what was changed in it
-                std::string to = path; if (to.starts_with("/work/")) to.erase(0, 6); while (to.starts_with("./")) to.erase(0, 2); const auto l = host_.files(); const auto f = std::find_if(l.begin(), l.end(), [&](auto& x) { return x.path == to; }); if (f == l.end()) throw std::runtime_error("There is no file " + path + ". " + there());
+                std::string to = path; if (to.starts_with("/work/")) to.erase(0, 6); while (to.starts_with("./")) to.erase(0, 2); auto l = host_.files(); const auto f = std::find_if(l.begin(), l.end(), [&](auto& x) { return x.path == to; }); if (f == l.end()) throw std::runtime_error("There is no file " + path + ". " + there()); if (for_windows(to)) std::erase(f->data, '\r');
                 if (!valid_utf8(f->data) || f->data.find('\0') != f->data.npos) throw std::runtime_error(path + " is no text.");
                 const std::string old = whole(arg("old")); std::string put = whole(arg("new")); if (!put.empty() && old.ends_with('\n') != put.ends_with('\n')) { if (old.ends_with('\n')) put += '\n'; else put.pop_back(); }  // whole lines stay whole lines
                 if (trimmed(old).empty()) throw std::runtime_error("Nothing was changed: old is empty. A whole file is written with write_file."); if (old == put) throw std::runtime_error("Nothing was changed: old and new are the same.");
@@ -311,10 +318,11 @@ std::string CodeTools::work(const ChatFormat::Call& c, Json& done) {
                     for (size_t i = 0; i < all.size(); i++) if (trimmed(first).size() > 3 && all[i].find(trimmed(first)) != all[i].npos) { s += " From line " + std::to_string(i + 1) + " on there is:\n"; const size_t n = std::count(old.begin(), old.end(), '\n') + 3; for (size_t k = i; k < all.size() && k < i + std::min<size_t>(n, 40); k++) s += all[k] + "\n"; throw std::runtime_error(s); }
                     throw std::runtime_error(s + " Look at it with read_file, and copy the lines from there."); }
                 std::string text = f->data; text.replace(p.at, p.size, p.put); done.set("text", text); done.set("tool", "write_file"); done.set("path", to); done.set("old", f->data.substr(p.at, p.size)); done.set("new", p.put); tell("run", done);
-                host_.change({{to, text}}, {}); wrote_ = true; Json made = Json::array(); made.a.push_back(to); done.set("code", 0); done.set("made", made); tell("outcome", Json::object({{"code", 0}, {"made", made}})); return "Changed: " + to + ", from line " + std::to_string(p.lines[0]) + " on. It was not run since.";
+                host_.change({{to, line_ends(to, text)}}, {}); wrote_ = true; Json made = Json::array(); made.a.push_back(to); done.set("code", 0); done.set("made", made); tell("outcome", Json::object({{"code", 0}, {"made", made}})); return "Changed: " + to + ", from line " + std::to_string(p.lines[0]) + " on. It was not run since.";
             }
             tell("run", done); std::string want = path; if (want.starts_with("/work/")) want.erase(0, 6); while (want.starts_with("./")) want.erase(0, 2);
-            const auto l = host_.files(); const auto find = [&] { return std::find_if(l.begin(), l.end(), [&](auto& x) { return x.path == want; }); }; auto f = find(); size_t part = 1; if (const size_t i = want.rfind('#'); f == l.end() && i != want.npos) part = std::max(1, std::atoi(&want[i + 1])), want.resize(i), f = find(); if (f == l.end()) throw std::runtime_error("There is no file " + path + ". " + there());
+            auto l = host_.files(); const auto find = [&] { return std::find_if(l.begin(), l.end(), [&](auto& x) { return x.path == want; }); }; auto f = find(); size_t part = 1; if (const size_t i = want.rfind('#'); f == l.end() && i != want.npos) part = std::max(1, std::atoi(&want[i + 1])), want.resize(i), f = find(); if (f == l.end()) throw std::runtime_error("There is no file " + path + ". " + there());
+            if (for_windows(want)) std::erase(f->data, '\r');
             const bool text = valid_utf8(f->data) && f->data.find('\0') == f->data.npos; done.set("code", 0); tell("outcome", Json::object({{"code", 0}}));
             if (!text) return path + " is no text (" + size_of(f->data.size()) + "). Look at it with a program.";
             done.set("out", middle_cut(f->data, 20000)); std::string s = f->data; const auto cut = [](const std::string& x, size_t at) { at = std::min(at, x.size()); while (at && at < x.size() && (x[at] & 0xC0) == 0x80) at--; return at; };

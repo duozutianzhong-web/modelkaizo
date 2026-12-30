@@ -63,6 +63,8 @@ public:
 
     void cites(const Json& sources) { for (const Json& x : sources.a) if (const int n = (int)x.num("n"); n > 0 && !x.find("note")) sources_[n] = {x.str("title"), x.str("url")}; }  // what the numbers in a text stand for
     // --- For themselves
+    static bool for_windows(const std::string& path);  // a batch file: nothing here can run it
+    static std::string line_ends(const std::string& path, const std::string& text);  // as they have to be in such a file
     static std::string with_sources(const std::string& path, const std::string& text, const std::map<int, std::pair<std::string, std::string>>& sources);  // a text with numbers such as [1] gets the list of them at its end: outside of the conversation they say nothing
     // What cannot be right, or was only guessed, in a file for another program: the name of an image that nothing has shown, and ${NAME} where nobody puts the value in. Empty: nothing.
     static std::string doubts(const std::string& path, const std::string& text, const std::vector<Workshop::File>& all, const std::string& known);

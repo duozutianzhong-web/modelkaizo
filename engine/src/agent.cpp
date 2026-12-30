@@ -207,6 +207,15 @@ int AgentWork::same(const std::string& call, const std::string& outcome) {
     for (auto& [x, n] : seen_) if (x == k) return ++n;
     seen_.push_back({k, 1}); return 1;
 }
+// The same two scripts were tried twelve times over, each time with another word in the command, though they had done what they should and nothing was changed in between.
+int AgentWork::nothing_new(int step) const {
+    std::set<std::string> had; int n = 0;
+    for (const Json& x : log.a) if (const Json* r = x.find("run"); r && (int)x.num("step") == step + 1) {
+        if (const Json* m = r->find("made"); m && !m->a.empty()) { had.clear(); n = 0; continue; }
+        if (!CodeTools::runs(r->str("tool")) || r->num("code", -1) != 0) continue;
+        const std::string out = r->str("out") + '\0' + r->str("err"); if (!had.insert(out.size() < 24 ? r->str("text") + '\0' + out : out).second) n++; }  // "OK" alone may come from anything
+    return n;
+}
 std::vector<std::string> AgentWork::tidy(const std::vector<std::string>& there) {
     std::set<std::string> made; Json* last = nullptr; for (Json& x : log.a) if (Json* r = const_cast<Json*>(x.find("run"))) { last = r; if (const Json* m = r->find("made")) for (const Json& f : m->a) made.insert(f.s); }
     std::vector<std::string> l; for (auto& p : there) if (made.count(p) && p.substr(p.rfind('/') + 1).starts_with("tmp_")) l.push_back(p);
