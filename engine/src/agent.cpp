@@ -72,7 +72,7 @@ static std::optional<Hidden> hidden(const std::string& goal) {
     if (!std::regex_search(goal, m, r)) return {}; const Hidden h{m[1], m[4], m[5]}; if (h.of.find("、") != h.of.npos || h.of.find("。") != h.of.npos || h.of.find(h.who) != h.of.npos) return {}; return h;
 }
 static std::string turned(const std::string& goal) {
-    const auto h = hidden(goal); return !h ? "" : "(読み方: 隠すのは「" + h->of + "の" + h->what + "」で、隠す相手は「" + h->who + "」。逆ではなく、" + h->who + "の" + h->what + "を隠す話ではない。)\n";
+    const auto h = hidden(goal); return !h ? "" : "(読み方: 隠すのは「" + h->of + "の" + h->what + "」で、隠す相手は「" + h->who + "」。逆ではなく、" + h->who + "の" + h->what + "を隠す話ではない。" + (h->what.starts_with("IP") ? "間に入る中継や借りたサーバーのアドレス(例: ○○.example.net)は、" + h->of + "を動かすPCのIPではないので、教えてよい。" : "") + ")\n";
 }
 // It turned it round all the same, right below these words.
 static std::string righted(const std::string& goal, std::string step) {
@@ -213,8 +213,10 @@ bool AgentWork::fresh(std::string& goal, std::vector<std::string>& queries) cons
     std::erase_if(queries, [&](auto& q) { return bare(q).empty() || !note(q); }); if (queries.size() > 4) queries.resize(4);
     if (!queries.empty() && had.count(bare(goal))) goal = queries[0]; return !queries.empty();
 }
+static const std::regex& looks_up() { static const std::regex r("調べ|調査|検索|探す|web_search|\\b(look(ing)? (up|for)|search|research)\\b", std::regex::icase); return r; }
+bool AgentWork::to_look(int step) const { return step >= 0 && step < (int)plan.size() && std::regex_search(plan[step].text, looks_up()); }
 bool AgentWork::to_make(int step) const {
-    static const std::regex looks("調べ|調査|検索|探す|\\b(look(ing)? (up|for)|search|research)\\b", std::regex::icase);
+    const std::regex& looks = looks_up();
     if (step < 0 || step >= (int)plan.size()) return false; std::string t = plan[step].text; for (std::smatch m; std::regex_search(t, m, looks);) t = m.suffix();  // 「作り方を調べる」 makes nothing, 「調べたことから設定ファイルを作る」 does
     static const std::regex writes("書く|書き出|書き込|保存する"); if (std::regex_search(t, writes)) t += " write files"; else if (t.find("/work") != t.npos) t += " file";
     if (!CodeTools::of_making(t)) return false;
@@ -278,10 +280,12 @@ std::string AgentWork::closing(const std::string& report, const std::vector<std:
     if (searches.a.empty() && (of_web(goal) || std::regex_search(report, std::regex("(ネット|ウェブ|web)(で|を|から)?(検索|調べ|調査)(し|て|た|まし)|searched the web|web search (found|shows)", std::regex::icase))) && !std::regex_search(report, std::regex("(検索|調べ|調査)(して|は|でき)?(いません|していない|ませんでした)|not search", std::regex::icase))) say("ネットは調べていません。", "the web was not searched.");
     if (away) say("あなたのPCの中のファイルは、見ても変えてもいません。使わせるには、会話に添付するか、「設定」の「仮想PC」で使わせるフォルダを選んでください。", "nothing on your own PC was seen or changed. Attach the files, or choose a folder for the virtual PC in the settings.");
     // Names of files in the report that say they are there.
-    std::set<std::string> named; const std::regex name("`(?:/work/)?([^`\\s/][^`\\s]*\\.[A-Za-z][A-Za-z0-9]{0,4})`"); for (std::sregex_iterator i(report.begin(), report.end(), name), e; i != e; ++i) named.insert((*i)[1]);
+    std::set<std::string> named; const std::regex name("`(?:/work/|\\./)*([^`\\s/][^`\\s]*\\.[A-Za-z][A-Za-z0-9]{0,4})`"); for (std::sregex_iterator i(report.begin(), report.end(), name), e; i != e; ++i) named.insert((*i)[1]);
     static const std::regex later("ダウンロード|初回|起動(後|時|すると|したら)|自動(で|的に)|生成され|download|first (start|run)|generated", std::regex::icase);  // `eula.txt`, which the server writes when it is first started
     std::set<std::string> here; { std::istringstream in(report); for (std::string x; std::getline(in, x);) if (!std::regex_search(x, later)) for (auto& n : named) if (x.find("`" + n + "`") != x.npos || x.find("/" + n + "`") != x.npos) here.insert(n); }
-    std::string none; for (auto& n : here) if (std::none_of(files.begin(), files.end(), [&](auto& f) { return f == n || f.ends_with("/" + n); }) && goal.find(n) == goal.npos && n.find('(') == n.npos && n.find("://") == n.npos && std::regex_search(n, std::regex("\\.(txt|md|csv|json|py|js|c|cpp|h|html|css|sql|sh|png|svg|xml|yaml|yml|ini|log|tsv)$"))) none += (none.empty() ? "" : ", ") + n;
+    // Nor what a script that was written makes when it runs: `playit.log`, `eula.txt`
+    const auto by_script = [&](const std::string& n) { static const std::regex script("\\.(sh|bat|cmd|ps1|py|js|ya?ml)$"); const std::string base = n.substr(n.rfind('/') + 1); return base == "eula.txt" || std::any_of(log.a.begin(), log.a.end(), [&](const Json& x) { const Json* r = x.find("run"); return r && r->str("tool") == "write_file" && std::regex_search(r->str("path"), script) && r->str("text").find(base) != std::string::npos; }); };
+    std::string none; for (auto& n : here) if (!by_script(n) && std::none_of(files.begin(), files.end(), [&](auto& f) { return f == n || f.ends_with("/" + n); }) && goal.find(n) == goal.npos && n.find('(') == n.npos && n.find("://") == n.npos && std::regex_search(n, std::regex("\\.(txt|md|csv|json|py|js|c|cpp|h|html|css|sql|sh|png|svg|xml|yaml|yml|ini|log|tsv)$"))) none += (none.empty() ? "" : ", ") + n;
     if (!none.empty()) say("次のファイルはありません: " + none, "these files are not there: " + none);
     return s;
 }
