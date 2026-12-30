@@ -61,9 +61,15 @@ static std::string elsewhere(const std::string& goal) {
     static const std::regex r("マイクラ|マイクら|minecraft|docker|(^|[^a-z])java([^a-z]|$)|nginx|apache|cloudflare|(^|[^a-z])vps([^a-z]|$)|サーバー(を|)(立て|建て)", std::regex::icase);
     return !std::regex_search(goal, r) ? "" : japanese(goal) ? "\n(この仮想PCには Java も Docker も無く、入れることもできない。外からもつなげない。だから、サーバーをここで起動する段や、Java などを探す段は作らず、探しもしない。利用者のPCは別のPCで、どちらも入れられる。そこで動かすファイルと手順を、write_file で作る。)\n" : "\n(There is no Java and no Docker in this virtual PC, nor can they be had, and nobody can reach it from outside. So there is no step for starting the server here or for looking for them. The user's own PC is another one, and both can be installed there. Make the files and the instructions for it with write_file.)\n";
 }
+// 「参加者はサーバーのIPわからないように」 became "hide the IP of the players" in a plan, and so in the title of what was written.
+static std::string turned(const std::string& goal) {
+    static const std::regex r("(参加者|相手|友達|友人|仲間|視聴者|プレイヤー|メンバー|ユーザー|みんな|全員|他の人|ほかの人)(たち|達|)(には|からは|は|が|に|から)([^\\n]{3,60}?)の(IPアドレス|IP|ip|アドレス|住所)(が|は|を|も|)(わ|分|解|見|知|バレ|ばれ)"); std::smatch m;
+    if (!std::regex_search(goal, m, r)) return ""; const std::string who = m[1], of = m[4], what = m[5]; if (of.find("、") != of.npos || of.find("。") != of.npos || of.find(who) != of.npos) return "";
+    return "(読み方: 隠すのは「" + of + "の" + what + "」で、隠す相手は「" + who + "」。逆ではなく、" + who + "の" + what + "を隠す話ではない。)\n";
+}
 static const char* const kMend[] = {"Mend what the check has found:", "確認で見つかった点を直す:"};  // a step for what a check has found begins so
 std::string AgentWork::so_far() const {
-    std::string s = (before.empty() ? "" : "Said in this conversation before. It is done, and tells only what the goal means:\n" + before + "\n") + "Goal, in the user's own words:\n" + goal + "\n"; if (!wishes.empty()) { s += "\nSaid by the user meanwhile; it counts more than the plan:\n"; for (auto& w : wishes) s += "- " + w + "\n"; }
+    std::string s = (before.empty() ? "" : "Said in this conversation before. It is done, and tells only what the goal means:\n" + before + "\n") + "Goal, in the user's own words:\n" + goal + "\n" + turned(goal); if (!wishes.empty()) { s += "\nSaid by the user meanwhile; it counts more than the plan:\n"; for (auto& w : wishes) s += "- " + w + "\n"; }
     if (plan.empty()) return s;
     s += "\nPlan:\n"; for (size_t i = 0; i < plan.size(); i++) { const Step& p = plan[i]; s += std::to_string(i + 1) + ". " + (p.state == "done" ? "[done] " : p.state == "failed" ? "[failed] " : p.state == "now" ? "[open now] " : "[later] ") + p.text + "\n"; if (!p.result.empty()) s += "   -> " + p.result + "\n"; }
     return s;
@@ -82,7 +88,7 @@ std::string AgentWork::to_work(const std::string& files) const {
 std::string AgentWork::to_check(const std::string& contents) const {
     std::string later, found, mended; const bool code = built(); for (auto& x : wishes) later += "\n- " + x; for (auto& p : plan) if (!p.result.empty() && (!code || p.state == "failed")) found += "- " + (p.state == "failed" ? "failed: " : std::string()) + p.result + "\n";
     if (checks) for (auto& p : plan) for (auto k : kMend) if (p.text.starts_with(k)) mended = p.text.substr(std::string(k).size());  // what the first check has found
-    const bool ja = japanese(goal), runs = code && ran; std::string s = "You check this work. You did not do it yourself.\n\nWhat was asked for, in the user's own words:\n" + goal + "\n" + (later.empty() ? "" : "\nAnd later:" + later + "\n") + "\nWhat there is:\n" + contents + (found.empty() ? "" : "\nWhat was found out and noted during the work (what was only to be found out or explained is told to the user from this; what was to be made has to be above):\n" + found);
+    const bool ja = japanese(goal), runs = code && ran; std::string s = "You check this work. You did not do it yourself.\n\nWhat was asked for, in the user's own words:\n" + goal + "\n" + turned(goal) + (later.empty() ? "" : "\nAnd later:" + later + "\n") + "\nWhat there is:\n" + contents + (found.empty() ? "" : "\nWhat was found out and noted during the work (what was only to be found out or explained is told to the user from this; what was to be made has to be above):\n" + found);
     if (code) s += "\nWhat the work has found out, such as what was wrong and why, is told to the user in a report that is written later. It is not shown here: neither that it is missing nor how it will be told is a fault. You look at the files and at what the runs showed.\n";  // else the real Qwen4 finds fault with the notes and has them worded anew
     // What was seen comes first in a line, and the verdict last. With the verdict first, or in boxes to tick, the real Qwen4 found fault with every good work and passed every bad one.
     if (ja) {
