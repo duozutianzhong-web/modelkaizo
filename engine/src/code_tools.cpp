@@ -387,6 +387,11 @@ std::vector<std::pair<std::string, std::string>> CodeTools::named(const std::str
     }
     return r;
 }
+bool CodeTools::wrote() const { return refused_ || std::any_of(done_.begin(), done_.end(), [](const Json& d) { const Json* m = d.find("made"); return m && !m->a.empty(); }); }
+bool CodeTools::unwritten(const std::string& answer) const {
+    if (wrote() || !claims_files(answer)) return false; if (!begun()) return true; const auto there = host_.files();  // it may speak of those of an earlier answer
+    return std::none_of(there.begin(), there.end(), [&](auto& f) { return answer.find(f.path.substr(f.path.rfind('/') + 1)) != answer.npos; });
+}
 static const std::regex kOrder("作って|作る|作れ|作り|作成|書いて|書け|実装|改善|用意|直して|直せ|修正|変更|立てて|組んで|\\b(build|create|write|make|implement|improve|fix|set up|change)\\b", std::regex::icase);
 // 「では、ファイルを作成します。」: the real Qwen4 went on with their contents as plain text, or with the same table again, and made none.
 bool CodeTools::to_files(const std::string& line) {
@@ -402,7 +407,7 @@ bool CodeTools::of_making(const std::string& wish) {
     return std::regex_search(wish, kOrder) && std::regex_search(wish, what) && !std::regex_search(wish, only);
 }
 void CodeTools::keep_named(const std::string& answer, const std::string& wish, Json& done) {
-    if (begun() || !std::regex_search(wish, kOrder)) return; const auto there = host_.files();
+    if (wrote() || !std::regex_search(wish, kOrder)) return; const auto there = host_.files();
     for (auto& [path, text] : named(answer)) {
         const auto old = std::find_if(there.begin(), there.end(), [&, p = path](auto& f) { return f.path == p; }); if (old != there.end() && (text.size() * 10 < old->data.size() * 7 || text == old->data)) continue;
         Json d; ChatFormat::Call c; c.name = "write_file"; c.args = {{"path", path}, {"text", text}}; try { call(c, d); done.a.push_back(d); } catch (const std::exception&) {} if (over()) return;
@@ -420,7 +425,7 @@ std::string CodeTools::not_run(bool ja) { return ja ? "\n\n(プログラムか�
 std::string CodeTools::none_made(bool ja) { return ja ? "\n\n(プログラムからの確認: この返事では、ファイルは1つも作られていません。)" : "\n\n(From the program: no file was made or changed in this answer.)"; }
 std::string CodeTools::closing(const std::string& answer, bool ja, Json* done, const std::string& above) {
     const bool claims = claims_run(answer);
-    if (!begun() && !claims && claims_files(answer)) return none_made(ja);
+    if (!claims && unwritten(answer)) return none_made(ja);
     if (!ran_) {  // it says so all the same: then what it shows is run now, and what really comes out stands behind its claim
         const std::string not_run = CodeTools::not_run(ja);
         if (!claims) return ""; if (!done || host_.asks || refused_ || !done_.empty() || blocks(answer).empty()) return not_run;

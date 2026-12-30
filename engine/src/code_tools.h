@@ -42,6 +42,9 @@ public:
     std::string call(const ChatFormat::Call& c, Json& done);
     bool over() const { return (host_.bounded && (beyond_ > 1 || calls_ >= kCalls)) || refused_; }  // the answer has to be written now. After the last run files can still be written: a server of seven files stopped short of them
     bool begun() const { return ran_ || refused_ || !done_.empty(); }  // something was run or written, or was to be
+    bool beyond() const { return beyond_ > 0; }    // a run was asked for after the last one
+    bool wrote() const;                            // a file was made or changed. A look at what is there (ls) is none, and was taken for the beginning of the work
+    bool unwritten(const std::string& answer) const;   // it reports files, and there are none
     bool ran() const { return ran_; } bool good() const { return last_good_; }  // the last run ended well
     // What has to be said behind an answer: that it was not run, though it says so; that the last run failed; that the code shown is not the one that ran. Else empty.
     // Such code is run first, just as it is shown, and also if nothing was run at all, unless the person is asked before a run: `done` gets what became of it. Then nothing is said if it ran.
