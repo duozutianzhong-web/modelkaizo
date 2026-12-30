@@ -20,6 +20,7 @@ public:
     static const char* const kUseBlocks;  // for a model that knows no functions: it marks a code block that is to be run
     static constexpr int kRuns = 5, kCalls = 24, kSlips = 3, kLooks = 4;  // in one answer. kSlips: runs whose program never began, which do not count; kLooks: nor do those that only look at files
     static bool mine(const std::string& function);
+    static ChatFormat::Call fit(ChatFormat::Call c);  // with the names of its arguments as they are here: a model calls the text of a file "content" now and then
     static bool runs(const std::string& function);
     static bool needs_pc(const ChatFormat::Call& c);  // something runs for it: a program, or a file in the folder of the user, which only the PC reaches
     static bool about(const std::string& question);  // it wants a program written, mended, tried or run, in a language that the PC knows. Not for what a word of programming means, nor for a search

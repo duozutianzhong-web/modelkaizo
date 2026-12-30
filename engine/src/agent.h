@@ -52,6 +52,7 @@ public:
     std::string step_done(const std::string& result, bool failed = false);
     bool built() const;  // whether it wrote or changed a program or a page
     std::vector<std::string> untried() const;
+    std::string strewn() const;  // for the model, if its last run has put a data file among the user's files: whether that is only from trying
     std::vector<std::string> tidy(const std::vector<std::string>& there);  // what it made only for trying and is to be deleted at the end: notes that in the record      // programs that it has written and never run
     void add(const std::string& step);             // one that a check has asked for
     void wish(const std::string& what);            // what the person says meanwhile

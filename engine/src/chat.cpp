@@ -2083,7 +2083,7 @@ Json ChatEngine::answer(Answer& a) {
             steps.a.back().set("result", found); ChatWriter x(m_.tok, fmt_.cut); x.tokens = pending_; x.text(e.take_tail()); x.add(fmt_.result(result_of(here, steps.a.back()), asked.empty() ? block : first_call(asked), number++)); ponder = begin.empty() && think && !too_long(); if (begin.empty()) { x.add(fmt_.answer(ponder, true)); if (!ponder && !opening_.empty()) x.text(opening_ + "\n\n"); } else { x.add(fmt_.answered("", "", tools, true)); x.add(begin, true); } x.flush(); t = std::move(x.tokens); unseen_.insert(unseen_.end(), x.pictures.begin(), x.pictures.end());
         };
         if (lab) {
-            std::vector<ChatFormat::Call> l; if (!block.name.empty()) l = {block}; else for (auto& c : fmt_.calls(asked)) if (CodeTools::mine(c.name) && l.size() < 4) l.push_back(c);
+            std::vector<ChatFormat::Call> l; if (!block.name.empty()) l = {block}; else for (auto& c : fmt_.calls(asked)) if (CodeTools::mine(c.name) && l.size() < 4) l.push_back(CodeTools::fit(c));
             if (!l.empty()) {
                 if (no_more) break;
                 std::string found; lab->saw(said); Json done = Json::array(); for (auto& c : l) { Json d; const std::string s = lab->call(c, d); done.a.push_back(std::move(d)); found += (found.empty() ? "" : "\n\n") + s; steps.a.back().set("run", done); if (stop_) break; }

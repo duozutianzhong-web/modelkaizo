@@ -165,7 +165,7 @@ Json ChatEngine::work_as_agent(Answer& a) {
             x.flush(); t = start(std::move(x.tokens), known); anew = false;
         } else t = std::exchange(next_, {});
         const Spoken s = speak(t, think, known, open, opt, "say", number + 10 * w.rounds, emit); count(s); if (stop_) { anew = true; continue; }
-        w.rounds++; w.plan[step].rounds++; const std::string asked = text_of(s.call); std::vector<ChatFormat::Call> l; if (!s.call.empty() && s.natural) l = fmt_.calls(asked); if (l.size() > 4) l.resize(4);
+        w.rounds++; w.plan[step].rounds++; const std::string asked = text_of(s.call); std::vector<ChatFormat::Call> l; if (!s.call.empty() && s.natural) for (auto& c : fmt_.calls(asked)) l.push_back(CodeTools::fit(c)); if (l.size() > 4) l.resize(4);
         Json entry = Json::object({{"step", step + 1}}); if (!s.text.empty()) entry.set("say", s.text); std::string found; const auto put = [&](const std::string& x) { found += (found.empty() ? "" : "\n\n") + x; }; bool moved = false; std::vector<Call> looks; const size_t searched = w.searches.a.size(), sourced = w.sources.a.size();
         for (auto& c : l) {
             const auto arg = [&](const char* k) { const auto i = c.args.find(k); return i == c.args.end() ? std::string() : i->second; };
@@ -200,7 +200,7 @@ Json ChatEngine::work_as_agent(Answer& a) {
             idle = 0; const int times = w.same(asked, found); if (times >= 5) { w.step_done(ja ? "同じことを繰り返して進まなかった" : "It went round in circles", true); w.phase = AgentWork::REPORT; w.log.a.push_back(Json::object({{"step", step + 1}, {"say", ja ? "同じ操作を繰り返したので、ここで止めました。" : "It repeated itself, so it was ended here."}})); tell_plan(); save(true); continue; }
             if (times >= 3) found += "\n\nThis is the same call with the same result for the " + std::to_string(times) + "th time. Do something else: another way, a smaller piece, or step_done with failed: and why.";
             else if (times == 2) found += "\n\nThis call has come out just the same before. If nothing was changed since, you know it already: go on with what comes next, or call step_done. If something was changed, it has made no difference here.";
-            const int had = w.plan[step].rounds; if (had >= kInStep + kAhead) { w.step_done(ja ? "手数がかかりすぎたので打ち切った" : "It took too many rounds and was ended", true); w.now.a.clear(); anew = true; tell_plan(); if (w.open() < 0) w.phase = AgentWork::CHECK; save(true); continue; }
+            found += w.strewn(); const int had = w.plan[step].rounds; if (had >= kInStep + kAhead) { w.step_done(ja ? "手数がかかりすぎたので打ち切った" : "It took too many rounds and was ended", true); w.now.a.clear(); anew = true; tell_plan(); if (w.open() < 0) w.phase = AgentWork::CHECK; save(true); continue; }
             if (had >= kInStep) found += "\n\nThis step has taken " + std::to_string(had) + " rounds. Bring it to an end within " + std::to_string(kInStep + kAhead - had) + ": call step_done with what there is.";
         }
         w.now.a.push_back(Json::object({{"say", s.over ? CodeTools::middle_cut(s.text, 200) : s.text}, {"result", found}})); if (!s.call.empty()) w.now.a.back().set("call", call); if (s.over) anew = true;  // what goes round in the memory is written again

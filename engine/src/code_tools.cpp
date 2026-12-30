@@ -176,6 +176,16 @@ std::vector<std::string> CodeTools::failing(const std::vector<Json>& runs) {
     return r;
 }
 
+ChatFormat::Call CodeTools::fit(ChatFormat::Call c) {
+    const auto f = std::find_if(kFunctions.begin(), kFunctions.end(), [&](auto& x) { return x.name == c.name; }); if (f == kFunctions.end()) return c;
+    const auto known = [&](const std::string& k) { return std::any_of(f->args.begin(), f->args.end(), [&](auto& a) { return a.first == k; }); };
+    for (const bool paths : {true, false}) for (auto& [k, what] : f->args) if ((k == "path") == paths && k != "input" && k != "language" && (k == "new" ? !c.args.count(k) : trimmed(c.args.count(k) ? c.args[k] : "").empty())) {
+        static const std::regex of_path("path|file_?name|^file$|^name$", std::regex::icase), was("old|before|search|find|from", std::regex::icase); auto best = c.args.end();
+        for (auto i = c.args.begin(); i != c.args.end(); ++i) if (!known(i->first) && std::regex_search(i->first, of_path) == paths && !(k == "new" && std::regex_search(i->first, was)) && !(k == "old" && !std::regex_search(i->first, was)) && (best == c.args.end() || i->second.size() > best->second.size())) best = i;
+        if (best != c.args.end()) { std::string v = best->second; c.args.erase(best); c.args[k] = std::move(v); }
+    }
+    return c;
+}
 bool CodeTools::mine(const std::string& f) { return std::any_of(kFunctions.begin(), kFunctions.end(), [&](auto& x) { return x.name == f; }); }
 bool CodeTools::runs(const std::string& f) { return f == "run_code" || f == "run_command"; }
 bool CodeTools::needs_pc(const ChatFormat::Call& c) { const auto i = c.args.find("path"); return runs(c.name) || (mine(c.name) && i != c.args.end() && trimmed(i->second).starts_with("/folder/")); }
@@ -258,6 +268,9 @@ std::string CodeTools::work(const ChatFormat::Call& c, Json& done) {
         std::string path = trimmed(arg("path")); if (c.name == "write_file") { if (path.starts_with("/work/") && path.size() > 6) path.erase(0, 6); while (path.starts_with("./")) path.erase(0, 2); } done.set("path", path);  // as the page knows it
         try {
             if (c.name == "write_file") {
+                if (static const std::regex bare_file("(^|/)(__init__\\.py|\\.[^/]*keep|[^/]*\\.(txt|log))$"); trimmed(arg("text")).empty() && !std::regex_search(path, bare_file)) {  // 200 seconds of writing ended as a file of 0 bytes, and the real Qwen4 looked for the fault in the program
+                    std::string had; for (auto& [k, v] : c.args) had += (had.empty() ? "" : ", ") + k + " (" + size_of(v.size()) + ")"; return refuse("Nothing was written: the call brought no text for " + path + ". It had only: " + had + ". Call write_file again with path and text, and all of the file in text. If it is to be empty: run_command with touch.");
+                }
                 std::string text = bare(whole(arg("text"))); if (text.starts_with(path + ":\n")) text.erase(0, path.size() + 2);  // the name that read_file puts above a file, copied with it
                 if (!text.empty() && !text.ends_with('\n')) text += '\n';
                 done.set("text", text); tell("run", done); host_.change({{path, text}}, {}); wrote_ = true; Json made = Json::array(); made.a.push_back(path); done.set("code", 0); done.set("made", made); tell("outcome", Json::object({{"code", 0}, {"made", made}}));

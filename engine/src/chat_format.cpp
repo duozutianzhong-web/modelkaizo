@@ -337,6 +337,7 @@ std::vector<ChatFormat::Call> ChatFormat::calls(const std::string& s) const {
         Call c; next = p += before.size(); while (p < s.size() && (s[p] == ' ' || (json && (s[p] == ':' || s[p] == '"')))) p++;
         c.name = read(p); while (p + 1 < s.size() && s[p] == ':' && std::isalpha((unsigned char)s[p + 1])) c.name = read(++p);  // call:look
         const size_t end = std::min({s.find(before, p), key.empty() ? s.size() : s.find(close, p), s.size()});
+        std::string* last = nullptr; const auto stray = [&](size_t from, size_t to) { if (last && last->empty() && from < to) *last = trimmed(s.substr(from, to - from)); };  // what stands behind an argument that was closed while it was empty
         if (const size_t i = name_b.find("%i"); i != std::string::npos && starts(s, name_b.substr(0, i), p)) { p += i; c.id = read(p); }
         if (const std::string& q = around_text; !q.empty()) {  // {name:<text>,name:<text>}
             size_t a = p; while (a < s.size() && s[a] == ' ') a++;
@@ -356,10 +357,11 @@ std::vector<ChatFormat::Call> ChatFormat::calls(const std::string& s) const {
                 }
             }
             next = std::max(next, std::min(a, s.size()));
-        } else if (!key.empty()) for (size_t a, b, e; (a = s.find(key, p)) < end; p = next = e + (e < end ? value_end.size() : 0)) {
+        } else if (!key.empty()) { for (size_t a, b, e; (a = s.find(key, p)) < end; p = next = e + (e < end ? value_end.size() : 0)) {
+            stray(p, a);
             a += key.size(); b = s.find(key_end, a); if (b >= end) break;
-            e = std::min(s.find(value_end, b), end); c.args[trimmed(s.substr(a, b - a))] = trimmed(s.substr(b + key_end.size(), e - b - key_end.size())); c.end = e < end ? e + value_end.size() : 0;
-        } else if (size_t a = json ? std::min(s.find("\"arguments\"", p), s.find("\"parameters\"", p)) : p; a < end && (a = s.find('{', a)) < end) {
+            e = std::min(s.find(value_end, b), end); (last = &c.args[trimmed(s.substr(a, b - a))])->assign(trimmed(s.substr(b + key_end.size(), e - b - key_end.size()))); c.end = e < end ? e + value_end.size() : 0;
+        } stray(p, end); } else if (size_t a = json ? std::min(s.find("\"arguments\"", p), s.find("\"parameters\"", p)) : p; a < end && (a = s.find('{', a)) < end) {
             size_t e = a; int depth = 0; for (bool in = false; e < s.size(); e++) { if (in) { if (s[e] == '\\') e++; else in = s[e] != '"'; } else if (s[e] == '"') in = true; else if (s[e] == '{') depth++; else if (s[e] == '}' && !--depth) break; }
             if (e < s.size()) try {
                 for (auto& [k, v] : Json::parse(s.substr(a, e + 1 - a)).o) { std::string& x = c.args[k]; if (v.type == Json::Array) for (const Json& y : v.a) x += (x.empty() ? "" : "\n") + (y.type == Json::String ? y.s : y.dump()); else x = v.type == Json::String ? v.s : v.dump(); }

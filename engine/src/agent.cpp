@@ -48,7 +48,7 @@ const char* const AgentWork::kUse = R"T(あなたは、利用者から任され�
 - 計画の、いま開いている一つの段だけに取り組む。毎回、道具を一つ呼び出す。終わったら step_done を呼び出し、わかった事実・数字・ファイルの名前を result に書く。前の段の細かい出力は消えるので、後で要ることは result かファイルに残す。
 - 作った物は write_file で /work に置く。利用者が受け取るのは /work のファイルと最後の報告である。
 - コードは、頼まれたことができる、いちばん短くて読みやすい形で書く。引数を一つずつ説明する長いコメント、同じことの繰り返し、頼まれていない機能は書かない。テストは、頼まれた動きと間違った入力を確かめる物を、10個くらいまでにする。
-- 作った物を試すときは、run_command で、そのまま続けて動かす(例: python3 a.py add x && python3 a.py show)。試すためだけの長いコードは書かない。一度に全部の動きを試し、もう確かめたことは繰り返さない。
+- 作った物を試すときは、run_command で、/tmp に写して続けて動かす(例: cp a.py /tmp && cd /tmp && python3 a.py add x && python3 a.py show)。/work で動かすと、試しに入れたデータが利用者のファイルに混ざって残る。試すためだけの長いコードは書かない。一度に全部の動きを、組み合わせ(消した後に足すなど)も含めて試し、もう確かめたことは繰り返さない。
 - もうあるファイルを直すときは、edit_file で変わる所だけを直す。write_file で全部を書き直すのは、ほとんどの行が変わるときだけにする。
 - 試すためだけの物(比べるための元の写し、試しのデータなど)は、名前を tmp_ で始める。仕事の終わりに自動で消えるので、利用者には残らない。
 - ほかの人がつなぐサーバーや、仮想PCに無いプログラム(Java、Docker、Windowsのソフトなど)が要る物は、仮想PCでは動かせない。探したり入れたりせず、利用者のPCで動かすためのファイルと手順を作り、ここでは書き方の間違いだけを確かめる。動かして確かめていないことは、そう書く。
@@ -151,9 +151,12 @@ std::vector<std::string> AgentWork::lacks(const std::string& said) const {
     static const std::regex fine("(できている|できています|できました|直っている|直っています|\\bOK|としてある|構成されている|実装されている|書かれている|記載されている|報告されている|含まれている|含まれる|満たしている|満たす|対応している|正しい|正しく(出る|出ている|動く|動いている)|動いている|効いている|通っている|成功している|見当たらない|見当たりません|矛盾しない|矛盾(は)?ない|一致している|一致しています|言い切れない|範囲外(とする|である|だ|です)?|対象外(とする|である|だ|です)?|(要求|依頼|指示)(して|されて)いない|求められていない|(食い違い|不一致|矛盾|問題|誤り|間違い|不足)(は|も)(確認できない|見られない|見つからない|ありません)|余計な変更は(加え|し)ない|とはしない|問題(は)?ない|問題ありません|out of scope|not (asked for|required|requested|needed)|nothing is (missing|wrong))(。|\\.|\\)|）|\\s)*$", std::regex::icase);  // it opens a line and then says itself that nothing is to be done
     static const std::regex doubt("(確認|検討|再考|区別|明示|言及|明確に)(する|す)?べき|最終確認|修正済み(。|（|\\(|で|$)|根拠(が|は)(示|書|な)|確認(が|する)必要|かどうか(を|の)|望ましい|堅実|不明瞭|怪しい|とは言い難い|証拠(が|は)?(ない|無い|なし|不足)|記録に(は)?(残っていない|残されていない|ない|無い)|報告に(は)?(書|含|入れ|載せ|示)|(全体|中身|コード|本文|差分)(が|は)(提示|掲載|表示)されていない|のか(を|も)?(明記|明確)|最終報告|final report|実害(が|は)?(ない|無い|なし|ゼロ|出ない)|無害化され|曖昧|顕在化し(ない|てい)|伝わ(る|ら|って)|should be (checked|clarified|considered)|(it is |may be )unclear|no real harm", std::regex::icase);  // no fault that was shown, only a wish to look once more or to word the report in another way
     static const std::regex bad("できていない|できていません|\\bWRONG\\b"), good("(→|->) *(\\*\\*|「)?(できている|できています|OK\\b)"); static const std::regex told("^(報告|記録|メモ|the (report|notes|record))(書|文)?(の|に|は|が|で|と| )|説明(が|は)?(されていない|不足|足りない|ない|無い)", std::regex::icase);  // the report is written after this
+    // Where the lines have their verdicts, one without any counts only if it says that something is not there or not so: the real Qwen4 also lists what was asked for, or writes that a point gets no line
+    static const std::regex not_so("(て|で)い(ない|ません)|(が|は|も)(ない|無い|ありません)|\\b(not|no|missing|never)\\b", std::regex::icase), no_line("行に(は)?しない|(後|あと)(で|の)(書|報告)|報告に(譲|任)|written later", std::regex::icase); int judged = 0;
+    { std::istringstream in(said); for (std::string l; std::getline(in, l);) judged += std::regex_search(l, good) || std::regex_search(l, bad); }
     std::vector<std::string> r; std::istringstream in(said);
     for (std::string l; std::getline(in, l);) {
-        l = trimmed(l); const bool point = l.starts_with("- ") || l.starts_with("* ") || l.starts_with("・"); if (point) l = trimmed(l.substr(l.starts_with("・") ? 3 : 2));
+        l = trimmed(l); if (judged > 1 && !std::regex_search(l, bad) && (std::regex_search(l, no_line) || !std::regex_search(l, not_so))) continue; const bool point = l.starts_with("- ") || l.starts_with("* ") || l.starts_with("・"); if (point) l = trimmed(l.substr(l.starts_with("・") ? 3 : 2));
         const bool box = std::regex_search(l, open); if (box) l = std::regex_replace(l, open, ""); else if (!point || l.starts_with("[") || (l.find("->") == l.npos && l.find("→") == l.npos && !std::regex_search(l, bad))) continue;
         if (!l.empty() && !std::regex_search(l, nothing) && ((!std::regex_search(l, fine) && !std::regex_search(l, good)) || std::regex_search(l, bad)) && !std::regex_search(l, doubt) && !(std::regex_search(l, told) && goal.find("報告") == goal.npos && goal.find("説明") == goal.npos && goal.find("report") == goal.npos) && std::find(r.begin(), r.end(), l) == r.end()) r.push_back(l);
     }
@@ -193,6 +196,13 @@ std::vector<std::string> AgentWork::tidy(const std::vector<std::string>& there) 
     std::set<std::string> made; Json* last = nullptr; for (Json& x : log.a) if (Json* r = const_cast<Json*>(x.find("run"))) { last = r; if (const Json* m = r->find("made")) for (const Json& f : m->a) made.insert(f.s); }
     std::vector<std::string> l; for (auto& p : there) if (made.count(p) && p.substr(p.rfind('/') + 1).starts_with("tmp_")) l.push_back(p);
     if (l.empty()) return l; Json gone = last->find("gone") ? *last->find("gone") : Json::array(); for (auto& p : l) gone.a.push_back(p); last->set("gone", gone); return l;
+}
+// The household book of an order was handed over with the wages of the trial in it: told once in the long list above, the real Qwen4 tried in /work all the same. Only the model knows whether such a file was asked for, so nothing is deleted for it.
+std::string AgentWork::strewn() const {
+    static const std::regex data("\\.(db|sqlite3?|json|pkl|dat|log)$", std::regex::icase); const auto runs = runs_in(log); if (runs.empty() || !CodeTools::runs(runs.back().str("tool"))) return "";
+    std::string l; const Json* m = runs.back().find("made"); if (!m) return "";
+    for (const Json& f : m->a) if (std::regex_search(f.s, data) && std::none_of(runs.begin(), runs.end() - 1, [&](const Json& r) { const Json* x = r.find("made"); return r.str("path") == f.s || (x && std::any_of(x->a.begin(), x->a.end(), [&](const Json& y) { return y.s == f.s; })); })) l += (l.empty() ? "" : ", ") + f.s;
+    return l.empty() ? "" : japanese(goal) ? "\n\n(" + l + " が、今の実行で利用者のファイルの中にできた。頼まれた結果なら、そのままでよい。試しに入れたデータなら、すぐに rm で消し、続きは /tmp に写して試す。)" : "\n\n(This run has put " + l + " among the user's files. If it is a result that was asked for, leave it. If it holds only what you put in for trying, delete it with rm now, and go on trying with a copy in /tmp.)";
 }
 bool AgentWork::built() const {
     static const std::regex program("\\.(py|js|mjs|ts|c|h|cpp|cc|hpp|sh|html?|css|sql)$", std::regex::icase);
