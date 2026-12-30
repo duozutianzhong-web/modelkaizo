@@ -144,7 +144,7 @@ Json ChatEngine::work_as_agent(Answer& a) {
             phase("check"); ChatWriter x = fresh(w.to_check(contents(8000, 24000)), think, {}); x.add(fmt_.answer(think)); const std::string first = think ? "" : "- "; if (!think) x.text(first), emit(Json::object({{"type", "say"}, {"delta", first}}));  // the first line is begun for it: otherwise the real Qwen4 now and then thinks aloud for minutes instead
             x.flush(); const Spoken s = speak(start(std::move(x.tokens), {}), think, {}, {}, opt, "say", 1000 + w.checks, emit, [&](const std::string& x) { return w.enough(first + x); }); count(s); if (stop_) continue;
             const std::string said = first + s.text; auto l = w.lacks(said); w.log.a.push_back(Json::object({{"step", 0}, {"say", said}})); w.checks++; w.rounds++;
-            if (w.checks == 1) { std::string all; for (auto& f : lab.files()) all += f.path + "\n" + f.data + "\n"; auto more = w.gaps(all); if (const std::string x = w.missing(all); !x.empty()) more = {x}; l.insert(l.begin(), more.begin(), more.end()); }
+            if (w.checks == 1) { std::string all; std::vector<std::pair<std::string, std::string>> each; for (auto& f : lab.files()) all += f.path + "\n" + f.data + "\n", each.emplace_back(f.path, f.data); auto more = w.gaps(all); if (const std::string x = w.missing(all); !x.empty()) more = {x}; else if (const std::string y = w.unwritten(each); !y.empty()) more.push_back(y); l.insert(l.begin(), more.begin(), more.end()); }
             if (l.empty()) { w.phase = AgentWork::REPORT; continue; }
             w.mend(l); w.phase = AgentWork::WORK; tell_plan(); anew = true; save(true); continue;
         }

@@ -82,6 +82,8 @@ public:
     std::string missing(const std::string& files) const;
     // What the instructions for a server leave out though it cannot work without: nothing of it can be tried here, and the model passes them as they are.
     std::vector<std::string> gaps(const std::string& files) const;
+    // Scripts that the instructions tell to start, and that nobody has written: the real Qwen4 told of a start_server.bat, and its own check found it only by chance.
+    std::string unwritten(const std::vector<std::pair<std::string, std::string>>& files) const;
     // Where a text that was to call a function begins to write it in a form of its own, <web_search>, npos: nowhere. Nothing of that is done, and seen once, it is written again and again.
     static size_t like_call(const std::string& said);
     bool enough(const std::string& said) const;  // while a check is written: more of it would not be used, or it says the same again

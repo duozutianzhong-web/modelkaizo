@@ -273,12 +273,29 @@ std::string CodeTools::doubts(const std::string& path, const std::string& text, 
     std::string r; std::set<std::string> had;
     for (std::sregex_iterator i(text.begin(), text.end(), image), e; i != e; ++i) if (const std::string x = (*i)[1]; known.find(x) == known.npos && !std::regex_match(x, there)) had.insert(x);
     if (!had.empty()) { for (auto& x : had) r += (r.empty() ? "" : ", ") + x; r = "Not known to exist: " + r + ". This name of an image stands in nothing that was found or said here. Look it up with web_search if that is possible, and mend the file if it is another one. If not, the user has to be told that it was not checked."; }
+    // Services for the VPS and for the PC at home stood in one file, and nothing led from the one to the other. docker compose starts all of them where it is called.
+    static const std::regex service("(^|\\n)[ \\t]+image:"), away("(^|[^A-Za-z])vps([^A-Za-z]|$)", std::regex::icase), home("自宅|家のPC|(^|[^A-Za-z])home([^A-Za-z/]|$)", std::regex::icase), game("image:[^\\n]*(minecraft|palworld|valheim|terraria|game)", std::regex::icase), relays("image:[^\\n]*(socat|haproxy|nginx|traefik|frps|gost|rinetd|envoy)", std::regex::icase), into_home("(socat|haproxy|nginx|proxy_pass|iptables|ssh)[^\\n]*(home[A-Za-z_-]*ip|自宅[^\\n]{0,12}ip)", std::regex::icase), opened("ポート(の|を|)(開放|転送|開け)|ポートフォワ|ルーター|ルータ|port[ -]?forward|router", std::regex::icase);
+    if (std::regex_search(path, compose) && std::distance(std::sregex_iterator(text.begin(), text.end(), service), std::sregex_iterator()) > 1 && std::regex_search(text, away) && (std::regex_search(text, home) || (std::regex_search(text, game) && std::regex_search(text, relays))))
+        r += (r.empty() ? "" : "\n") + ("This cannot work: " + path + " holds services for two machines, the VPS and the PC at home, and docker compose starts all of them on the one where it is called. Write two files, one for each machine, with only what runs there. Then look at the way between them: from the VPS, what does it connect to, under which address and port, and what at home listens for it or has built the connection from there? cloudflared on the server's side alone does not do that: the VPS would have to run cloudflared access tcp as well. frp, WireGuard and an SSH tunnel (ssh -R) are built from home and need no open port there.");
+    if (std::regex_search(text, into_home) && !std::regex_search(text, opened))
+        r += (r.empty() ? "" : "\n") + ("In " + path + " the relay connects to the address of the home from outside. That reaches the server only if the port is forwarded in the router at home, and the firewall there has to let in nobody but the relay; else whoever finds the address gets in. Say so there with the steps, or let the home build the connection (frp, WireGuard, ssh -R), which needs no open port.");
     static const std::regex agreed("(?:^|\\n)[ \\t]*(?:-[ \\t]+)?(?:accept_?)?eula[ \\t]*[:=][ \\t]*[\"']?true|(?:echo|printf)[^\\n]*eula[ \\t]*=[ \\t]*true[^\\n]*>|s/eula=false/eula=true", std::regex::icase);
     if (std::regex_search(text, agreed)) r += (r.empty() ? "" : "\n") + ("In " + path + " an agreement to the terms of use (EULA) is given in the user's name. Only they can give it. Unless they have said that they agree, write false there, or leave the value to be filled in, and tell them where the terms stand and what to change once they have read them.");
     std::smatch m; const std::string name = path.substr(path.rfind('/') + 1);
     if (std::regex_search(path, config) && !std::regex_search(path, compose) && !std::regex_search(path, actions) && std::regex_search(text, m, value) && std::none_of(all.begin(), all.end(), [&](auto& f) { return f.path != path && (f.data.find("envsubst") != f.data.npos || (f.data.find("sed ") != f.data.npos && f.data.find(name) != f.data.npos)); }))
         r += (r.empty() ? "" : "\n") + ("Nobody puts a value in for ${" + m[1].str() + "} in " + path + ": docker compose does it only in its own file, not in one that it hands on. Either the setup script makes this file and fills the values in (envsubst or sed), or it is written in the way in which the program that reads it takes them from the environment.");
     return r;
+}
+
+// Instructions for something that several machines have a part in. An agent has a check of its own for that.
+bool CodeTools::walks(const std::string& path, const std::string& text, const std::vector<Workshop::File>& all) {
+    static const std::regex prose("\\.(md|markdown|txt)$", std::regex::icase), between("中継|トンネル|リバースプロキシ|(^|[^A-Za-z])(vps|relay|tunnel|frps?|reverse proxy)([^A-Za-z]|$)", std::regex::icase);
+    return std::regex_search(path, prose) && std::regex_search(text, between) && std::any_of(all.begin(), all.end(), [&](auto& f) { return serves(f.path, f.data); });
+}
+// What only runs where Docker, Java or a system with services is
+bool CodeTools::serves(const std::string& path, const std::string& text) {
+    static const std::regex file("(^|/)((docker-)?compose[^/]*\\.ya?ml|Dockerfile|[^/]+\\.service)$"), script("(^|\\n|&&|;)[ \\t]*((sudo|exec|nohup|if|!)[ \\t]+)*(docker|docker-compose|java|systemctl|cloudflared|frp[cs])[ \\t]"), kind("\\.(sh|bat|cmd|ps1)$");
+    return std::regex_search(path, file) || (std::regex_search(path, kind) && std::regex_search(text, script));
 }
 
 // A batch file whose lines end with LF alone goes wrong on Windows now and then (labels, goto). The real Qwen4 tried for ten rounds to put that right, in a copy.
@@ -325,8 +342,11 @@ std::string CodeTools::work(const ChatFormat::Call& c, Json& done) {
                 std::string text = bare(whole(arg("text"))); if (text.starts_with(path + ":\n")) text.erase(0, path.size() + 2);  // the name that read_file puts above a file, copied with it
                 if (!text.empty() && !text.ends_with('\n')) text += '\n';
                 text = with_sources(path, text, sources_);
-                done.set("text", text); tell("run", done); host_.change({{path, line_ends(path, text)}}, {}); wrote_ = true; Json made = Json::array(); made.a.push_back(path); done.set("code", 0); done.set("made", made); tell("outcome", Json::object({{"code", 0}, {"made", made}}));
+                const auto l = host_.files(); const bool same = std::any_of(l.begin(), l.end(), [&](auto& f) { return f.path == path && f.data == line_ends(path, text); });  // told to go on, the real Qwen4 wrote seven files once more, letter by letter, for nine minutes
+                done.set("text", text); tell("run", done); if (!same) host_.change({{path, line_ends(path, text)}}, {}); wrote_ = true; Json made = Json::array(); made.a.push_back(path); done.set("code", 0); done.set("made", made); tell("outcome", Json::object({{"code", 0}, {"made", made}}));
+                if (same) return path + " was there already with exactly this text, so nothing has changed. Do not write the other files that are there again either: " + there() + " Do now what is still missing or does not yet do what was asked for: change the part with edit_file, or write a file that is new. If nothing is left to do, answer.";
                 std::string doubt = doubts(path, text, host_.files(), known_); if (!doubt.empty() && !doubted_.insert(doubt).second) doubt.clear();  // said once
+                if (host_.bounded && doubt.empty() && walks(path, text, host_.files()) && doubted_.insert("walk").second) doubt = "Once all files are there, follow one connection from the player or visitor to the server through them, by thinking and not with a program, which cannot see it: on which machine does each part run, to which address and port does it go on, and what listens there? Does it ask anything of the player that the user has ruled out, such as a program to install? Where the parts do not meet, or this way is not what was asked for, change the files. Then answer, and say plainly that nothing of this was started here: there is no Docker, no Java and no second machine.";
                 return "Written: " + path + " (" + size_of(text.size()) + "). It was not run yet." + reads_well(path, text) + (for_windows(path) ? " Its lines end with CR LF, as Windows wants it, so nothing is left to do about that. It cannot be run here, and need not be tried: the user has to be told that." : "") + (doubt.empty() ? "" : "\n" + doubt);
             }
             if (c.name == "edit_file") {  // for the page and the checks it is the writing of the whole file, with what was changed in it
@@ -496,13 +516,19 @@ bool CodeTools::shown_above(const Json& done) const {  // the code that ran, but
 bool CodeTools::of_files(const std::string& question) { static const std::regex r("フォルダ|ファイル|\\b(folder|file|directory)s?\\b|[^\\s/]\\.(csv|tsv|txt|md|json|py|js|c|cpp|html|xml|log|xlsx|docx|pdf|jpg|png)\\b", std::regex::icase); return std::regex_search(question, r); }
 std::string CodeTools::not_run(bool ja) { return ja ? "\n\n(プログラムからの確認: この返事では、コードは実行されていません。)" : "\n\n(From the program: no code was run in this answer.)"; }
 std::string CodeTools::none_made(bool ja) { return ja ? "\n\n(プログラムからの確認: この返事では、ファイルは1つも作られていません。)" : "\n\n(From the program: no file was made or changed in this answer.)"; }
-std::string CodeTools::closing(const std::string& answer, bool ja, Json* done, const std::string& above) {
+std::string CodeTools::not_started(const std::string& answer, bool ja) const {
+    static const std::regex told("(確かめ|確認し|試し|検証し|テストし|起動し|動かし|実行し|実測し)て(い|)(ない|ません)|未確認|未検証|未実施|(確かめ|確認|検証|実行|起動)でき(ない|ません|なかった)|not (been |yet )*(tested|tried|started|run|verified)|untested", std::regex::icase);
+    if (std::none_of(done_.begin(), done_.end(), [](const Json& x) { return x.str("tool") == "write_file" && x.num("code", -1) == 0 && serves(x.str("path"), x.str("text")); }) || std::regex_search(answer, told)) return "";
+    return ja ? "\n\n(プログラムからの確認: この仮想PCには Docker も Java も無いので、サーバーは起動していません。書いたファイルで本当に動くかは、まだ確かめていません。)" : "\n\n(From the program: there is no Docker and no Java in this virtual PC, so no server was started. Whether these files really work is still to be tried.)";
+}
+std::string CodeTools::closing(const std::string& answer, bool ja, Json* done, const std::string& above) { const std::string s = close(answer, ja, done, above); return s.empty() ? not_started(answer, ja) : s; }
+std::string CodeTools::close(const std::string& answer, bool ja, Json* done, const std::string& above) {
     const bool claims = claims_run(answer);
     if (!claims && unwritten(answer)) return none_made(ja);
     if (!ran_) {  // it says so all the same: then what it shows is run now, and what really comes out stands behind its claim
         const std::string not_run = CodeTools::not_run(ja);
         if (!claims) return ""; if (!done || host_.asks || refused_ || !done_.empty() || blocks(answer).empty()) return not_run;
-        Json l = Json::array(); ran_ = last_good_ = true; const std::string s = closing(answer, ja, &l, above); done->a.insert(done->a.end(), l.a.begin(), l.a.end()); const Json* run = nullptr; for (const Json& x : l.a) if (runs(x.str("tool")) && x.num("code", -1) >= 0) run = &x;
+        Json l = Json::array(); ran_ = last_good_ = true; const std::string s = close(answer, ja, &l, above); done->a.insert(done->a.end(), l.a.begin(), l.a.end()); const Json* run = nullptr; for (const Json& x : l.a) if (runs(x.str("tool")) && x.num("code", -1) >= 0) run = &x;
         if (!run) { ran_ = false; return not_run; }
         if (!s.empty()) return s;
         if (run->num("code") != 0) return ja ? "\n\n(プログラムからの確認: AIはこのコードを実行せずに答えを書きました。プログラムが実行すると、終わりまで動きませんでした。)" : "\n\n(From the program: the answer was written without running this code. When the program ran it, it did not get to its end.)";

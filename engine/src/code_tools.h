@@ -54,6 +54,7 @@ public:
     // It is tried with the blocks before it, too, also with those `above`: what the same answer said before its last run. The program that ran is kept
     // among the files of the conversation if the model has written none itself; `done` is a list then, like that of a step.
     std::string closing(const std::string& answer, bool japanese, Json* done = nullptr, const std::string& above = "");
+    std::string close(const std::string& answer, bool japanese, Json* done, const std::string& above);  // the same without not_started()
     // Files that an answer only shows, each under its name, become files of the conversation: whoever orders seven files does not want to copy them out one by one.
     // Only if `wish` orders something to be made and nothing was written with a function. One that is there is replaced only by a whole one, not by a piece.
     void keep_named(const std::string& answer, const std::string& wish, Json& done);
@@ -71,6 +72,8 @@ public:
     static std::string changes(const std::string& was, const std::string& now);  // the lines that differ: "- " is gone, "+ " is new
     static std::string middle_cut(const std::string& s, size_t most);  // the first and the last half of `most` letters, whole letters, with what is missing between them
     static std::string has(const Workshop::State& s, bool far = false);  // the languages that are there and those that are not, and what of the user's, for the model. far: asked through the relay, so without his folder
+    static bool walks(const std::string& path, const std::string& text, const std::vector<Workshop::File>& all); static bool serves(const std::string& path, const std::string& text);
+    std::string not_started(const std::string& answer, bool japanese) const;  // what is said behind an answer that brings such files and does not tell that nobody has started them
     static std::vector<std::string> untried(const std::vector<Json>& runs);  // programs that were written and then not run once, by the `done` of all calls
     static std::vector<std::string> failing(const std::vector<Json>& runs);  // programs that ended with an error or for their time when they were last started by name
     static bool of_files(const std::string& question);  // it speaks of files or a folder: if one is opened, that is work for the small PC, too
