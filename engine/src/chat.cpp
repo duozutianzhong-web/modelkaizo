@@ -2073,6 +2073,9 @@ Json ChatEngine::answer(Answer& a) {
         if (std::exchange(dreams, false) && !stop_ && made < limit) {
             dreamt = trimmed = true; emit(Json::object({{"type", "cut"}, {"text", said.substr(said_at)}})); said.resize(said_at); t = asked_anew((unwritten ? kWriteFirst : kRunFirst)[in_japanese(text)] + text); ponder = false; begin.clear(); continue;
         }
+        if (const std::string now = said.substr(std::min(said_at, said.size())); natural && tools && !asking && !thinking && !stop_ && !repeats && made < limit && pushed < 2 && (lab ? !no_more && !lab->over() : search) && AgentWork::like_call(now) != now.npos) {  // a call in a form of its own, of which nothing was done
+            pushed++; trimmed = true; emit(Json::object({{"type", "cut"}, {"text", now}})); said.resize(said_at); t = asked_anew(kDoItNow[in_japanese(text)]); ponder = false; begin.clear(); continue;
+        }
         if (const std::string now = said.substr(std::min(said_at, said.size())); lab && !asking && !thinking && !stop_ && made < limit && pushed < 2 && (std::exchange(promises, false) || (repeats && lab->begun()) || (natural && tools && !no_more && !lab->over() && now.size() < 600 && announces(now)))) {
             pushed++; if (repeats) no_more = true; repeats = false; trimmed = true; emit(Json::object({{"type", "cut"}, {"text", now}})); said.resize(said_at); t = asked_anew((no_more ? kReportNow : kDoItNow)[in_japanese(text)]); ponder = false; begin.clear(); continue;
         }
@@ -2096,7 +2099,7 @@ Json ChatEngine::answer(Answer& a) {
                 if (no_more) break;
                 std::string found; lab->saw(said); Json done = Json::array(); for (auto& c : l) { Json d; const std::string s = lab->call(c, d); done.a.push_back(std::move(d)); found += (found.empty() ? "" : "\n\n") + s; steps.a.back().set("run", done); if (stop_) break; }
                 if (stop_) { natural = false; break; }
-                begin.clear(); rounds = std::min(rounds + 1, 16); no_more = tools && lab->over(); saved = 0; if (no_more) found += std::string("\n\n") + kReportNow[in_japanese(text)]; else { if (tools && !was_to && lab->beyond() && !lab->wrote() && CodeTools::of_making(wish)) was_to = true, begin = fmt_.call("write_file", number + 1, "path", ""); if (only_japanese(text)) found += "\n\n(答えは日本語で書く)"; } next(found); continue;
+                begin.clear(); rounds = std::min(rounds + 1, 16); no_more = tools && lab->over(); saved = 0; if (no_more) found += std::string("\n\n") + kReportNow[in_japanese(text)]; else { if (tools && !was_to && lab->beyond() && !lab->wrote() && CodeTools::of_making(wish)) was_to = true, begin = fmt_.call("write_file", number + 1, "path", ""); if (only_japanese(text)) found += "\n\n(答えは日本語で書く)"; } days.read(found, false); next(found); continue;
             }
         }
         auto wanted = calls(fmt_, asked); const auto any_of = [&](auto&& f) { return std::any_of(wanted.begin(), wanted.end(), f); }; const bool tools_too = any_of([](auto& x) { return VaultTools::mine(x.name); }); std::string what; for (auto& x : wanted) { what += x.name + "\n" + x.goal + "\n" + x.page + "\n"; for (auto& q : x.queries) what += q + "\n"; }

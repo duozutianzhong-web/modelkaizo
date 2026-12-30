@@ -215,6 +215,17 @@ ChatFormat::Call CodeTools::marked(const std::string& text) {
     c.name = "run_code"; c.args = {{"language", m[3].str()}, {"input", "-"}, {"code", text.substr(a, e + 1 > a ? e + 1 - a : 0)}}; c.end = e + 1 + m[2].length(); return c;
 }
 
+std::string CodeTools::changes(const std::string& was, const std::string& now) {
+    const auto lines = [](const std::string& s) { std::vector<std::string> r; std::istringstream in(s); for (std::string l; std::getline(in, l);) { if (l.ends_with('\r')) l.pop_back(); r.push_back(l); } return r; };
+    const auto a = lines(was), b = lines(now); size_t p = 0, q = 0; while (p < a.size() && p < b.size() && a[p] == b[p]) p++; while (q < a.size() - p && q < b.size() - p && a[a.size() - 1 - q] == b[b.size() - 1 - q]) q++;
+    const size_t n = a.size() - p - q, m = b.size() - p - q, w = m + 1; const bool fine = n * m <= 4000000; std::vector<uint32_t> same(fine ? (n + 1) * w : 0);  // the most lines in common from i and k on; too large, all of it counts as new
+    if (fine) for (size_t i = n; i-- > 0;) for (size_t k = m; k-- > 0;) same[i * w + k] = a[p + i] == b[p + k] ? same[(i + 1) * w + k + 1] + 1 : std::max(same[(i + 1) * w + k], same[i * w + k + 1]);
+    std::string r; for (size_t i = 0, k = 0; i < n || k < m;) {
+        if (fine && i < n && k < m && a[p + i] == b[p + k]) i++, k++;
+        else if (i < n && (k == m || !fine || same[(i + 1) * w + k] >= same[i * w + k + 1])) r += "- " + a[p + i++] + "\n";
+        else r += "+ " + b[p + k++] + "\n"; }
+    return r;
+}
 std::string CodeTools::middle_cut(const std::string& s, size_t most) {
     const size_t n = letters_of(s); if (n <= most) return s;
     const auto at = [&](size_t letter) { size_t i = 0, k = 0; for (; i < s.size(); i++) if ((s[i] & 0xC0) != 0x80 && k++ == letter) break; return i; };

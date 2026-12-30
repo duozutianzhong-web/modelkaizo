@@ -34,6 +34,7 @@ public:
 
     // --- What is kept
     std::string before;                           // what the person said in the conversation before the goal, and the last answer
+    std::string means;                            // the goal in full words, by the model: 「マイクら」 told as it was typed, a step on its own did not know what server was meant
     std::string goal, wait; Phase phase = PLAN;   // wait: why it does not go on by itself: "ask", "paused", "stopped", "limit", "search": the search service refuses more for a while; empty: it does
     std::vector<Step> plan; std::vector<std::string> wishes;  // wishes: what the person said meanwhile
     Json now = Json::array();                     // the rounds that the model still sees: {say, call, result}
@@ -62,6 +63,9 @@ public:
 
     // --- What the model is told. files: of /work, as CodeTools::there() tells them
     std::string to_plan(const std::string& files) const;
+    static std::string to_mean(const std::string& goal);  // behind it: first the goal in full words. What comes is given to mean()
+    static std::string then_plan(const std::string& goal);
+    void mean(const std::string& said);
     std::string to_work(const std::string& files) const;
     std::string to_check(const std::string& contents) const;
     std::string to_report(const std::string& contents) const;
@@ -74,6 +78,12 @@ public:
     static bool of_his(const std::string& goal);  // it is about files that lie on the person's own PC
     std::vector<std::string> lacks(const std::string& said) const;  // what a check has found; empty: all is right
     void mend(const std::vector<std::string>& what);  // a step for what the check has found
+    // What was asked for by its name and stands in none of the files (path and text): another thing was made. Empty: all is right, or it is not known.
+    std::string missing(const std::string& files) const;
+    // What the instructions for a server leave out though it cannot work without: nothing of it can be tried here, and the model passes them as they are.
+    std::vector<std::string> gaps(const std::string& files) const;
+    // Where a text that was to call a function begins to write it in a form of its own, <web_search>, npos: nowhere. Nothing of that is done, and seen once, it is written again and again.
+    static size_t like_call(const std::string& said);
     bool enough(const std::string& said) const;  // while a check is written: more of it would not be used, or it says the same again
     // Of what a search is to ask, only what this work has not asked before, each once and 4 at most: a small model asks the same again and again, each time with more
     // of the same behind it. False: there is nothing new in it.

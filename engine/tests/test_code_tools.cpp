@@ -10,7 +10,12 @@ using namespace mk;
 static int bad = 0;
 static void check(const std::string& what, bool ok) { if (!ok) bad++, std::printf("WRONG: %s\n", what.c_str()); }
 
+static void changed_lines() {
+    check("lines that are different", CodeTools::changes("a\nb\nc\nd\n", "a\nx\nc\nd\ne\n") == "- b\n+ x\n+ e\n" && CodeTools::changes("a\n", "a\n").empty() && CodeTools::changes("a\r\nb\r\n", "a\nb\n").empty() && CodeTools::changes("", "a") == "+ a\n" && CodeTools::changes("a\nb", "") == "- a\n- b\n");
+    std::string x, y; for (int i = 0; i < 3000; i++) x += "x" + std::to_string(i) + "\n", y += "y" + std::to_string(i) + "\n"; const std::string r = CodeTools::changes("same\n" + x + "end\n", "same\n" + y + "end\n"); check("also of a long file", r.starts_with("- x0\n") && r.ends_with("+ y2999\n") && r.find("same") == r.npos);
+}
 int main() {
+    changed_lines();
     for (const char* s : {"JSONの仕様を調べて、Pythonで読むものを作って", "設定ファイルを作って。", "マイクラのサーバー立てて。", "docker-composeを改善して", "README.mdを書いて", "Pythonで素数を100個出すプログラムを書いて", "このコードのバグを直して", "リストを逆順にする関数を書いて", "Write a function that reverses a string.", "C言語でフィボナッチ数列を実装してください", "JavaScriptで配列の重複を消すコードがほしい", "```python\nprint(x)\n```\nエラーになる", "SQLで部署ごとの平均給与を出すクエリを書いて", "正規表現で郵便番号を取り出すものを作って", "二分探索のアルゴリズムをPythonで実装して、テストもして", "Can you fix this bug in my python script?", "数独を解くプログラムを作って", "一次関数のグラフの傾きを求めるPythonのコードを書いて"}) check(std::string("about code: ") + s, CodeTools::about(s));
     for (const char* s : {"Pythonの最新版を調べて", "サーバーとは？", "docker composeって何", "家を建てて住みたい", "レストランのサーバーさんの仕事", "東京の天気は？", "Pythonとは？", "Python", "おすすめのPythonの本", "昨日のテレビのプログラムを教えて", "コードギアスの感想を書いて", "猫の物語を書いて", "バーコードの仕組みを教えてください", "ギターのコードをEmから始めて作って", "Rustで電卓を書いて", "PythonとJavaScriptの違い", "Pythonの最新版を調べて教えてください", "二次関数の問題を作って", "Excelのマクロを作って", "メールの返事を書いて", "What is a function?", "この文章を直して", "テストの点が悪かった。どうすればいい？"}) check(std::string("not about code: ") + s, !CodeTools::about(s));
 

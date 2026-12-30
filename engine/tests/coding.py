@@ -44,6 +44,9 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     ends = pack('ends', calls('run_code', says * 3, language='python', input='-', code='print(3)'))
     with Server(program, ends, os.path.join(d, 'z')) as s:  # nothing can be run any more, and it goes on saying that it will
         a = send(s, text=ORDER, new=True, max_tokens=2000); m = s.get('/api/chats/' + a.id)['messages'][-1]; check(len(runs(a)) == 5 and 'もう道具を呼び出せない' in m['steps'][6]['result'] and len(runs(a, 'cut')) == 2 and m['text'].count('Let me fix') == 3, 'after its last run it is told to write the report, and what it only announces is taken back', a.events)
+    dates = pack('dates', calls('run_code', '5月4日（月）です。', language='python', input='-', code="print('2031-05-04 (日)')"))
+    with Server(program, dates, os.path.join(d, 'y')) as s:  # what its program printed is known better than what it writes
+        a = send(s, text=ORDER, new=True, max_tokens=2000); check(a.text.strip().startswith('5月4日（日）です。'), 'a weekday that its own program showed otherwise is put right', a.text)
     boast = '試した結果、答えは7でした。\n'; more = 'コードはこうです。\n'; dream = pack('dream', json.dumps({'</think>': boast, boast: more, more: '<|im_end|>'}))
     with Server(program, dream, os.path.join(d, 'w')) as s:  # it tells of an outcome, and nothing was run
         a = send(s, text=ORDER, new=True, max_tokens=300); cut = runs(a, 'cut'); check(len(cut) == 1 and cut[0]['text'] == boast and boast.strip() in a.text and '実行されていません' in a.text, 'a claim before any run is taken back at once, and it is asked to run the code; only once', a.events)
@@ -70,6 +73,13 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     mute = pack('mute', json.dumps({'\n': '一つ目', '一つ目': '\n</parameter>', '<think>': '</think>', '</think>': '<|im_end|>'}))
     with Server(program, mute, os.path.join(d, 'm')) as s:  # an agent from which nothing comes
         go = {'agent': True, 'temperature': 0}; a = send(s, text='xを出して。', new=True, **go); a = Answer(list(s.listen('/api/send', {'chat': a.id, 'more': True, 'options': go}))); m = s.get('/api/chats/' + a.id)['messages'][-1]; check(a.done['agent'] == 'done' and m['agent']['rounds'] < 12 and m['agent']['plan'][0]['state'] == 'failed', 'it is not asked the same to the last round', [a.done, m])
+    torn = '<web_search>\nabout>\n猫\n'; tears = pack('torn', json.dumps({'\n': '調べる', '調べる': '\n</parameter>', '<think>': '</think>', '</think>': torn, torn: '<|im_end|>'}))
+    with Server(program, tears, os.path.join(d, 'u')) as s:  # so in a plain answer
+        a = send(s, text=ORDER, new=True, max_tokens=600); check([x['text'] for x in runs(a, 'cut')] == [torn] * 2, 'a call in a form of its own is taken back and asked for again, twice at most', a.events)
+        a = send(s, text='<plan> とは？', new=True, max_tokens=300); check(not runs(a, 'cut'), 'not where nothing can be called', a.events)
+    with Server(program, tears, os.path.join(d, 'r')) as s:  # an agent that writes its calls in a form of its own
+        a = send(s, text='猫を調べて。', new=True, **go); a = Answer(list(s.listen('/api/send', {'chat': a.id, 'more': True, 'options': go}))); m = s.get('/api/chats/' + a.id)['messages'][-1]; p = m['agent']['plan']
+        check(runs(a, 'cut') and all(x['text'].startswith('<web_search>') for x in runs(a, 'cut')) and '<web_search>' not in json.dumps(m['agent']) and p[0]['state'] == 'failed', 'what is no call is taken back, and never passes for what a step has found', [runs(a, 'cut'), m])
     class Found(notes.Door): pass
     web, how, env = notes.service(os.path.join(d, 'web'), Found); heard = notes.Door.heard; seeks = notes.call('web_search', 'Linuxの予定表', 'linux calendar') + '\n</function>\n'; body = 'a.yml作成\n</parameter>\n<parameter=text>\nx = 1\n</parameter>\n</function>\n'
     circle = pack('circle', json.dumps({'<think>': '</think>', '</think>': '<tool_call>', '<tool_call>': seeks, seeks: '</tool_call>', '\n': body, body: '</tool_call>', '</tool_call>': '<|im_end|>'}))
