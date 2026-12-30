@@ -1607,7 +1607,9 @@ std::string ChatEngine::agent_looks(AgentWork& w, std::vector<Call> c, const Jso
     if (search) { for (const Json& x : w.of_notes.a) keep_in(x.str("result")); for (const Json& m : msgs.a) if (const Json* l = m.find("steps")) for (const Json& x : l->a) if (x.find("notes") && x.str("notes") != kNone) keep_in(x.str("result")); for (auto& f : brought) try { if (const std::string s = f.second(); s.size() < 2000000) keep_in(s); } catch (const std::exception&) {} }
     if (search) { bool old = false; std::erase_if(c, [&](Call& x) { return x.name == "web_search" && !w.fresh(x.goal, x.queries) && (old = true); }); if (old && c.empty()) return std::string(AgentWork::kAsked) + ", and what was found stands above. Not again. Open one of the sources for more of it (open_page with its number), look for something else, or call step_done with what is known by now."; }
     if (search && !w.guard.empty()) { Json his = Json::array(); if (!msgs.a.empty()) his.a.push_back(msgs.a.back()); if (words_without_notes(c, text, his, w.searches, "", "") && c.empty()) return "These words were searched for already. Use what was found, or search for something else."; }
-    fetched_.clear(); return look_up(std::move(c), text, msgs, w.of_notes, w.sources, 0, of_persons, {search, (may & NOTES) != 0, w.guard, read, search ? "" : "searching the web is switched off.", false, false}, emit);
+    // The rules of an answer to one question do not hold for a work of many steps: that the words must name what the question is about, and one search only for each of several. They turned a search down without a word on
+    // the page, and the real Qwen4 asked the same eight times, with nothing made in the end. What it has asked before is kept from the service above.
+    fetched_.clear(); asked_.clear(); return look_up(std::move(c), text, msgs, w.of_notes, w.sources, 1, of_persons, {search, (may & NOTES) != 0, w.guard, read, search ? "" : "searching the web is switched off.", false, false}, emit);
 }
 
 Json ChatEngine::answer(Answer& a) {

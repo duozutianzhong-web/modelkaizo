@@ -119,7 +119,7 @@ Json ChatEngine::work_as_agent(Answer& a) {
         return s + "\nSources that were found and read during the work. Their text is not repeated here, and that is no fault of the work:\n" + from; };
     Json last_run; cited_.clear(); const auto cite = [&] { cited_.clear(); for (const Json& x : w.sources.a) cited_.push_back((int)x.num("n")); }; cite();
     const Emit tell = [&](const Json& j) { if (j.str("type") == "search") { std::string s = j.str("goal"), q; if (const Json* l = j.find("queries")) for (const Json& x : l->a) q += (q.empty() ? "" : " / ") + x.s; s += q.empty() ? "" : " (" + q + ")"; w.searches.a.push_back(j.find("notes") ? "ノート: " + s : s); w.went(w.searches.a.back().s, true); } if (j.str("type") == "search_failed" && !w.searches.a.empty()) w.went(w.searches.a.back().s, false); emit(j); };
-    { std::lock_guard<std::mutex> l(ask_m_); pause_ = false; } if (!w.plan.empty()) tell_plan(); std::string hint; int idle = 0, asked_again = 0, looked = 0; bool finish_now = false; bool told_more = false, anew = true;  // anew: the memory has to be filled for this step
+    { std::lock_guard<std::mutex> l(ask_m_); pause_ = false; } if (!w.plan.empty()) tell_plan(); std::string hint; int idle = 0, asked_again = 0, looked = 0; bool finish_now = false, make_now = false; bool told_more = false, anew = true;  // anew: the memory has to be filled for this step
 
     while (w.phase != AgentWork::DONE) {
         w.web = web; w.shut = web ? web_.minutes() : 0;
@@ -154,6 +154,7 @@ Json ChatEngine::work_as_agent(Answer& a) {
         phase("work"); std::vector<int> t; ChatFormat::Pieces open; if (st_ && st_->len() + (int64_t)pending_.size() > kFull * m_.opt.context) anew = true;
         if (search_now) anew = true, open = fmt_.call("web_search", number, "goal", "");  // it only says what for
         if (std::exchange(call_now, false)) anew = search_now = true, open = fmt_.call("", number, "", "");  // it says which one
+        if (std::exchange(make_now, false)) anew = search_now = true, open = fmt_.call("write_file", number, "path", "");  // it has looked for enough
         if (std::exchange(finish_now, false)) anew = search_now = true, open = fmt_.call("step_done", number, "result", "");  // it only says what came out
         if (anew) {
             ChatWriter x = fresh(w.to_work(lab.there()), think, known); bool after = false;
@@ -180,7 +181,10 @@ Json ChatEngine::work_as_agent(Answer& a) {
         if (moved) looked = 0;
         if (!looks.empty() && !stop_ && !moved) {
             const auto of = calls(fmt_, asked); std::vector<Call> c; for (auto& x : of) if (!CodeTools::mine(x.name) && x.name != "plan" && x.name != "step_done") c.push_back(x);
-            const std::string r = agent_looks(w, std::move(c), msgs, brought, (web ? WEB : 0) | (own ? NOTES : 0), may.write, tell); put(r); asked_again = r.starts_with(AgentWork::kAsked) ? asked_again + 1 : 0; if (asked_again > 2 && !think) finish_now = true, asked_again = 0; if (r.find("From the user's notes.") != r.npos || r.find("Done: ") != r.npos) { Json call = Json::array(); for (auto& [mark, x] : s.call) { Json y = Json::array(); y.a = {mark, x}; call.a.push_back(y); } w.of_notes.a.push_back(Json::object({{"think", ""}, {"text", ""}, {"call", call}, {"result", r}, {"notes", true}})); }
+            const bool of_web = std::all_of(c.begin(), c.end(), [](const Call& x) { return x.name == "web_search" || x.name == "open_page"; });
+            const std::string r = agent_looks(w, std::move(c), msgs, brought, (web ? WEB : 0) | (own ? NOTES : 0), may.write, tell); put(r); asked_again = r.starts_with(AgentWork::kAsked) || (of_web && w.searches.a.size() == searched && w.sources.a.size() == sourced) ? asked_again + 1 : 0;  // nothing went out, whatever the reason was
+            if (asked_again > 1 && !think) (w.to_make(step) ? make_now : finish_now) = true, asked_again = 0;
+            if (r.find("From the user's notes.") != r.npos || r.find("Done: ") != r.npos) { Json call = Json::array(); for (auto& [mark, x] : s.call) { Json y = Json::array(); y.a = {mark, x}; call.a.push_back(y); } w.of_notes.a.push_back(Json::object({{"think", ""}, {"text", ""}, {"call", call}, {"result", r}, {"notes", true}})); }
             Json q = Json::array(); q.a.assign(w.searches.a.begin() + searched, w.searches.a.end()); entry.set("search", q); if (w.sources.a.size() != sourced) cite();
             if (const int m = web ? web_.minutes() : 0; m && w.needs_web()) {  // it went on trying for twenty minutes, and wrote from memory in the end
                 const std::string x = in_japanese(w.goal) ? "検索サービスの使える量の上限になりました。約" + std::to_string(m) + "分後に、また使えます。" : "The search service refuses more for now. It can be used again in about " + std::to_string(m) + " minutes.";

@@ -66,6 +66,13 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     mute = pack('mute', json.dumps({'\n': '一つ目', '一つ目': '\n</parameter>', '<think>': '</think>', '</think>': '<|im_end|>'}))
     with Server(program, mute, os.path.join(d, 'm')) as s:  # an agent from which nothing comes
         go = {'agent': True, 'temperature': 0}; a = send(s, text='xを出して。', new=True, **go); a = Answer(list(s.listen('/api/send', {'chat': a.id, 'more': True, 'options': go}))); m = s.get('/api/chats/' + a.id)['messages'][-1]; check(a.done['agent'] == 'done' and m['agent']['rounds'] < 12 and m['agent']['plan'][0]['state'] == 'failed', 'it is not asked the same to the last round', [a.done, m])
+    class Found(notes.Door): pass
+    web, how, env = notes.service(os.path.join(d, 'web'), Found); heard = notes.Door.heard; seeks = notes.call('web_search', 'Linuxの予定表', 'linux calendar') + '\n</function>\n'; body = 'a.yml作成\n</parameter>\n<parameter=text>\nx = 1\n</parameter>\n</function>\n'
+    circle = pack('circle', json.dumps({'<think>': '</think>', '</think>': '<tool_call>', '<tool_call>': seeks, seeks: '</tool_call>', '\n': body, body: '</tool_call>', '</tool_call>': '<|im_end|>'}))
+    with Server(program, circle, os.path.join(d, 's'), *how, env=env) as s:  # an agent that only wants to search, the same again and again
+        a = send(s, text='設定ファイルを作って。', new=True, search=True, **go); a = Answer(list(s.listen('/api/send', {'chat': a.id, 'more': True, 'options': {**go, 'search': True}}))); m = s.get('/api/chats/' + a.id)['messages'][-1]
+        check(len(runs(a, 'search')) == 1 == len(heard) and 'linux calendar' in heard[0] and '1400万' not in m['text'], 'its search goes out, though the order has none of its words, and once only', [runs(a, 'search'), heard])
+        check([f['path'] for f in s.get(f'/api/chats/{a.id}/work')['files']] == ['a.yml作成'] and a.done['agent'] == 'done' and m['agent']['rounds'] < 10, 'then the file is begun for it', [a.done, m])
     apart = pack('apart', calls('run_code', language='python', input='-', code="import os; print('apart' if os.environ.get('APART') else 'free')")); vault = os.path.join(d, 'vault'); os.makedirs(os.path.join(vault, '.obsidian')); open(os.path.join(vault, '鯨.md'), 'w', encoding='utf-8').write('# 鯨\n鯨の好物はイカ。\n')
     with Server(program, apart, os.path.join(d, 'n')) as s:
         notes.own(s); s.ask('POST', '/api/notes', {'path': vault, 'folder': ''}); go = {'notes': True, 'max_tokens': 2000}; a = send(s, text='鯨の好物は？', new=True, **go); check(s.get('/api/chats/' + a.id).get('notes') == 'read', 'the notes were read', a.events)

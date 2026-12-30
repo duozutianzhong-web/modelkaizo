@@ -78,6 +78,7 @@ public:
     bool fresh(std::string& goal, std::vector<std::string>& queries) const;
     void went(const std::string& search, bool well);  // whether it reached the service: one that did not may be made again
     static constexpr const char* kAsked = "These words were searched for already";  // so begins the answer to one without
+    bool to_make(int step) const;                 // files are to be made in this step, and none was so far
     static std::string shorter(const Json& now, size_t i);          // the result of round i, cut if it is an older one
 
     // --- Whether it gets anywhere
