@@ -36,7 +36,7 @@ public:
         std::function<std::vector<std::string>(const Workshop::Outcome&)> keep;  // what a run has left behind; returns the paths of what cannot be kept
         std::function<std::optional<bool>(const Json& what)> allowed;  // {tool, text, files}: asks the person if that is the rule. Nothing: nobody answered
         std::function<void(const Json&)> tell;               // the page: {type: "run"}, {type: "ran"}, {type: "outcome"}
-        bool far = false, asks = false, bounded = true, built = false, many = false, net = false; int shown = 0; std::function<bool()> apart;  // bounded: kRuns and kCalls hold; asks: the person is asked before a run; built: what a compiler makes is kept, too, as it was asked for; many: and hundreds of files from one run; net: the PC reaches the network; shown: how many of them the page has of this answer already
+        bool far = false, asks = false, bounded = true, built = false, many = false, net = false, tries = false; int shown = 0; std::function<bool()> apart;  // bounded: kRuns and kCalls hold; asks: the person is asked before a run; built: what a compiler makes is kept, too, tries: a script may be read through as it is written, as it was asked for; many: and hundreds of files from one run; net: the PC reaches the network; shown: how many of them the page has of this answer already
     };
     explicit CodeTools(Host host) : host_(std::move(host)), shown_(host_.shown) {}
     std::vector<Workshop::File> files() const { return host_.files(); }
@@ -87,6 +87,7 @@ public:
 private:
     std::string work(const ChatFormat::Call& c, Json& done);
     bool shown_above(const Json& done) const;
+    std::string reads_well(const std::string& path, const std::string& text) const;  // what sh finds in a script without running it
     Host host_; std::string said_, known_; std::set<std::string> doubted_; std::map<int, std::pair<std::string, std::string>> sources_; bool wrote_ = false; int runs_ = 0, calls_ = 0, looks_ = 0, beyond_ = 0, shown_;  // beyond_: runs that were asked for after the last one
     bool refused_ = false, last_ = false, ran_ = false, last_good_ = true; int last_code_ = 0; std::string good_; int slips_ = 0; std::vector<Json> done_; std::vector<Workshop::File> built_;  // good_: the code of all runs that ended well, with the files that lay beside it
 };

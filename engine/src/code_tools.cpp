@@ -286,6 +286,15 @@ std::string CodeTools::with_sources(const std::string& path, const std::string& 
     for (const int n : named) r += "- [" + std::to_string(n) + "] " + sources.at(n).first + " " + sources.at(n).second + "\n"; return r;
 }
 
+// Else a step of its own goes into it, with five to ten rounds.
+std::string CodeTools::reads_well(const std::string& path, const std::string& text) const {
+    if (!host_.tries || !path.ends_with(".sh")) return "";
+    Workshop::Job j; j.files = {{"check.sh", text}}; j.command = "sh -n check.sh"; j.seconds = 20; j.far = host_.far; j.apart = true; Workshop::Outcome r; try { r = host_.run(j, [](bool, std::string_view) {}); } catch (const std::exception&) { return ""; }
+    if (r.code == 0 && !r.late && !r.stopped) return " sh -n finds no fault in it, so that need not be tried again.";
+    if (static const std::regex other("^#!.*\\b(bash|zsh|ksh)\\b"); r.code < 1 || r.late || r.stopped || trimmed(r.err).empty() || std::regex_search(text.substr(0, text.find('\n')), other)) return "";  // what sh does not know may be right there
+    std::string e = middle_cut(trimmed(r.err), 600); for (size_t i = 0; (i = e.find("check.sh", i)) != e.npos; i += path.size()) e.replace(i, 8, path); return " sh -n finds a fault in it, which has to be mended:\n" + e;
+}
+
 std::string CodeTools::call(const ChatFormat::Call& c, Json& done) { const std::string r = work(c, done); done_.push_back(done); return r; }
 std::string CodeTools::work(const ChatFormat::Call& c, Json& done) {
     const auto arg = [&](const char* k) { const auto i = c.args.find(k); return i == c.args.end() ? std::string() : i->second; };
@@ -307,7 +316,7 @@ std::string CodeTools::work(const ChatFormat::Call& c, Json& done) {
                 text = with_sources(path, text, sources_);
                 done.set("text", text); tell("run", done); host_.change({{path, line_ends(path, text)}}, {}); wrote_ = true; Json made = Json::array(); made.a.push_back(path); done.set("code", 0); done.set("made", made); tell("outcome", Json::object({{"code", 0}, {"made", made}}));
                 std::string doubt = doubts(path, text, host_.files(), known_); if (!doubt.empty() && !doubted_.insert(doubt).second) doubt.clear();  // said once
-                return "Written: " + path + " (" + size_of(text.size()) + "). It was not run yet." + (for_windows(path) ? " Its lines end with CR LF, as Windows wants it, so nothing is left to do about that. It cannot be run here, and need not be tried: the user has to be told that." : "") + (doubt.empty() ? "" : "\n" + doubt);
+                return "Written: " + path + " (" + size_of(text.size()) + "). It was not run yet." + reads_well(path, text) + (for_windows(path) ? " Its lines end with CR LF, as Windows wants it, so nothing is left to do about that. It cannot be run here, and need not be tried: the user has to be told that." : "") + (doubt.empty() ? "" : "\n" + doubt);
             }
             if (c.name == "edit_file") {  // for the page and the checks it is the writing of the whole file, with what was changed in it
                 std::string to = path; if (to.starts_with("/work/")) to.erase(0, 6); while (to.starts_with("./")) to.erase(0, 2); auto l = host_.files(); const auto f = std::find_if(l.begin(), l.end(), [&](auto& x) { return x.path == to; }); if (f == l.end()) throw std::runtime_error("There is no file " + path + ". " + there()); if (for_windows(to)) std::erase(f->data, '\r');
@@ -321,7 +330,7 @@ std::string CodeTools::work(const ChatFormat::Call& c, Json& done) {
                     for (size_t i = 0; i < all.size(); i++) if (trimmed(first).size() > 3 && all[i].find(trimmed(first)) != all[i].npos) { s += " From line " + std::to_string(i + 1) + " on there is:\n"; const size_t n = std::count(old.begin(), old.end(), '\n') + 3; for (size_t k = i; k < all.size() && k < i + std::min<size_t>(n, 40); k++) s += all[k] + "\n"; throw std::runtime_error(s); }
                     throw std::runtime_error(s + " Look at it with read_file, and copy the lines from there."); }
                 std::string text = f->data; text.replace(p.at, p.size, p.put); done.set("text", text); done.set("tool", "write_file"); done.set("path", to); done.set("old", f->data.substr(p.at, p.size)); done.set("new", p.put); tell("run", done);
-                host_.change({{to, line_ends(to, text)}}, {}); wrote_ = true; Json made = Json::array(); made.a.push_back(to); done.set("code", 0); done.set("made", made); tell("outcome", Json::object({{"code", 0}, {"made", made}})); return "Changed: " + to + ", from line " + std::to_string(p.lines[0]) + " on. It was not run since.";
+                host_.change({{to, line_ends(to, text)}}, {}); wrote_ = true; Json made = Json::array(); made.a.push_back(to); done.set("code", 0); done.set("made", made); tell("outcome", Json::object({{"code", 0}, {"made", made}})); return "Changed: " + to + ", from line " + std::to_string(p.lines[0]) + " on. It was not run since." + reads_well(to, text);
             }
             tell("run", done); std::string want = path; if (want.starts_with("/work/")) want.erase(0, 6); while (want.starts_with("./")) want.erase(0, 2);
             auto l = host_.files(); const auto find = [&] { return std::find_if(l.begin(), l.end(), [&](auto& x) { return x.path == want; }); }; auto f = find(); size_t part = 1; if (const size_t i = want.rfind('#'); f == l.end() && i != want.npos) part = std::max(1, std::atoi(&want[i + 1])), want.resize(i), f = find(); if (f == l.end()) throw std::runtime_error("There is no file " + path + ". " + there());
