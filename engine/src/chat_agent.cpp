@@ -118,8 +118,8 @@ Json ChatEngine::work_as_agent(Answer& a) {
         std::string from; for (const Json& x : w.sources.a) from += "[" + std::to_string((int)x.num("n")) + "] " + x.str("title") + " " + x.str("url") + "\n"; if (from.empty()) return s;
         return s + "\nSources that were found and read during the work. Their text is not repeated here, and that is no fault of the work:\n" + from; };
     Json last_run; cited_.clear(); const auto cite = [&] { cited_.clear(); for (const Json& x : w.sources.a) cited_.push_back((int)x.num("n")); }; cite();
-    const Emit tell = [&](const Json& j) { if (j.str("type") == "search") { std::string s = j.str("goal"), q; if (const Json* l = j.find("queries")) for (const Json& x : l->a) q += (q.empty() ? "" : " / ") + x.s; s += q.empty() ? "" : " (" + q + ")"; w.searches.a.push_back(j.find("notes") ? "ノート: " + s : s); } emit(j); };
-    { std::lock_guard<std::mutex> l(ask_m_); pause_ = false; } if (!w.plan.empty()) tell_plan(); std::string hint; int idle = 0, asked_again = 0; bool finish_now = false; bool told_more = false, anew = true;  // anew: the memory has to be filled for this step
+    const Emit tell = [&](const Json& j) { if (j.str("type") == "search") { std::string s = j.str("goal"), q; if (const Json* l = j.find("queries")) for (const Json& x : l->a) q += (q.empty() ? "" : " / ") + x.s; s += q.empty() ? "" : " (" + q + ")"; w.searches.a.push_back(j.find("notes") ? "ノート: " + s : s); w.went(w.searches.a.back().s, true); } if (j.str("type") == "search_failed" && !w.searches.a.empty()) w.went(w.searches.a.back().s, false); emit(j); };
+    { std::lock_guard<std::mutex> l(ask_m_); pause_ = false; } if (!w.plan.empty()) tell_plan(); std::string hint; int idle = 0, asked_again = 0, looked = 0; bool finish_now = false; bool told_more = false, anew = true;  // anew: the memory has to be filled for this step
 
     while (w.phase != AgentWork::DONE) {
         w.web = web; w.shut = web ? web_.minutes() : 0;
@@ -171,10 +171,12 @@ Json ChatEngine::work_as_agent(Answer& a) {
             if (c.name == "plan") { if (w.checks && w.open() >= 0 && !w.plan[w.open()].said) put("Nothing is planned any more: all steps are done, and only what the check has found is left. Mend these points and nothing else, with as little as they need, then call step_done."); else if (w.lay(arg("steps"))) put("The plan is laid down."), moved = true; else put("There was no step in it. One step per line."); }
             else if (c.name == "step_done" && web && w.searches.a.empty() && !std::exchange(sent_out, true) && AgentWork::of_web(w.goal)) put("Not yet: this asks for the web, and nothing was searched so far. Call web_search now, with the words to look for."), search_now = !think;
             else if (c.name == "step_done") { put(w.step_done(arg("result"))); moved = true; }
-            else if (CodeTools::mine(c.name)) { if (!pc_too && CodeTools::needs_pc(c)) { put("Code cannot be run now."); continue; } Json d; const std::string r = lab.call(c, d); w.log.a.push_back(entry); w.log.a.back().set("run", d); entry.o.resize(1); if (lab.ran()) w.ran = true, w.good = lab.good(); put(r); }
+            else if (CodeTools::mine(c.name)) { if (!pc_too && CodeTools::needs_pc(c)) { put("Code cannot be run now."); continue; } Json d; const std::string r = lab.call(c, d); w.log.a.push_back(entry); w.log.a.back().set("run", d); entry.o.resize(1); if (lab.ran()) w.ran = true, w.good = lab.good(); put(r);
+                looked = c.name == "run_command" && CodeTools::only_looks(arg("command")) ? looked + 1 : 0; if (looked > 3) put("You have only looked around " + std::to_string(looked) + " times in a row. What was not found is not here and cannot be had. Do not look any more: write what is asked for with write_file, or call step_done with what is known."); if (looked > 5 && !think) finish_now = true, looked = 0; }
             else looks.push_back({c, "", "", {}, "", {}});
             if (stop_ || moved) break;
         }
+        if (moved) looked = 0;
         if (!looks.empty() && !stop_ && !moved) {
             const auto of = calls(fmt_, asked); std::vector<Call> c; for (auto& x : of) if (!CodeTools::mine(x.name) && x.name != "plan" && x.name != "step_done") c.push_back(x);
             const std::string r = agent_looks(w, std::move(c), msgs, brought, (web ? WEB : 0) | (own ? NOTES : 0), may.write, tell); put(r); asked_again = r.starts_with(AgentWork::kAsked) ? asked_again + 1 : 0; if (asked_again > 2 && !think) finish_now = true, asked_again = 0; if (r.find("From the user's notes.") != r.npos || r.find("Done: ") != r.npos) { Json call = Json::array(); for (auto& [mark, x] : s.call) { Json y = Json::array(); y.a = {mark, x}; call.a.push_back(y); } w.of_notes.a.push_back(Json::object({{"think", ""}, {"text", ""}, {"call", call}, {"result", r}, {"notes", true}})); }

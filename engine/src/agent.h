@@ -40,6 +40,7 @@ public:
     Json log = Json::array();                     // all of them, for the page: {step, say, run, search}
     Json of_notes = Json::array();                // those that have read the notes, as steps of an answer
     Json sources = Json::array(), searches = Json::array(); std::string guard;
+    std::vector<std::string> failed;                               // those of `searches` that got no answer from the service
     int rounds = 0, checks = 0; double seconds = 0; bool ran = false, good = true, over = false, urged = false, away = false;  // away: it is about what lies on the person's own PC, and nothing of that is here (not kept); ran, good: something was run, the last run ended well; urged: it was told to run what it had not; over: the time or the rounds are at their end
 
     // --- The plan
@@ -74,6 +75,7 @@ public:
     // Of what a search is to ask, only what this work has not asked before, each once and 4 at most: a small model asks the same again and again, each time with more
     // of the same behind it. False: there is nothing new in it.
     bool fresh(std::string& goal, std::vector<std::string>& queries) const;
+    void went(const std::string& search, bool well);  // whether it reached the service: one that did not may be made again
     static constexpr const char* kAsked = "These words were searched for already";  // so begins the answer to one without
     static std::string shorter(const Json& now, size_t i);          // the result of round i, cut if it is an older one
 

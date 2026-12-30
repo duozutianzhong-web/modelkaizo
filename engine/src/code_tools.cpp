@@ -234,9 +234,9 @@ std::string CodeTools::there() const {
     return l.empty() ? "" : "In /work there are now: " + some(all) + "." + tables;
 }
 
-// A command that only looks at what is there: four of the five runs of an answer went into ls.
-static bool only_looks(const std::string& command) {
-    static const std::regex quiet("2>&1|[12]?> */dev/null"), sep("&&|\\|\\|?|;|\\n"), looks("\\s*((ls|find|cat|head|tail|wc|pwd|echo|tree|file|stat|which|grep|cd)\\b.*)?"), changes("[<>`]|\\$\\(|-delete|-exec");
+// Four of the five runs of an answer went into ls, and ten rounds of an agent into looking for Java.
+bool CodeTools::only_looks(const std::string& command) {
+    static const std::regex quiet("2>&1|[12]?> */dev/null"), sep("&&|\\|\\|?|;|\\n"), looks("\\s*((ls|find|cat|head|tail|wc|pwd|echo|tree|file|stat|which|type|command|grep|uname|cd)\\b.*|[\\w./+-]+ +--?v(ersion)?\\s*)?"), changes("[<>`]|\\$\\(|-delete|-exec");
     const std::string s = std::regex_replace(command, quiet, ""); if (s.size() > 400 || std::regex_search(s, changes)) return false;
     for (std::sregex_token_iterator i(s.begin(), s.end(), sep, -1), e; i != e; ++i) if (!std::regex_match(i->str(), looks)) return false;
     return true;
