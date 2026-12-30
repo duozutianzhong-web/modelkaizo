@@ -81,6 +81,13 @@ static bool only_announces(const std::string& sentence) {
 int announced(const std::string& said) { int n = 0; for (auto& x : sentences(said)) n += only_announces(x.second); return n; }
 bool announces(const std::string& said) { const auto l = sentences(said); return !l.empty() && only_announces(l.back().second); }
 
+std::string leaves_open(const std::string& said) {
+    static const std::regex goal("目標|目的|要望|要件|希望|依頼|頼まれ|(^|[^a-z])(goal|request|requirements?)([^a-z]|$)", std::regex::icase), lacks("(には|ために(は)?|ためには)(、|,)?.*(追加|更新|変更|修正|作成|用意|書き換え|書き直|書き足|分け)[^\n]{0,24}(必要(が|です|だ)|しなければ|(し)?てください)|(need|have|has|must)( to)?( be)? (add|updat|chang|writ|rewrit|creat|mend|extend)", std::regex::icase),
+        own("ファイル|スクリプト|説明|手順|構成|コード|セクション|テスト|\\.(md|sh|yml|yaml|py|js|html|json|toml|conf|txt)|(^|[^a-z])(files?|script|section|code|tests?|instructions)([^a-z]|$)", std::regex::icase), his("契約|購入|加入|支払|料金|同意|登録|申し込|アカウント|(^|[^a-z])(buy|pay|purchase|subscribe|sign up|account)([^a-z]|$)", std::regex::icase);
+    for (auto& [at, whole] : sentences(said)) { const std::string s = whole.substr(0, 600); if (std::regex_search(s, goal) && std::regex_search(s, lacks) && std::regex_search(s, own) && !std::regex_search(s, his)) return s; }
+    return "";
+}
+
 size_t sentence_end(const std::string& said, size_t from) {
     const auto ends = [&](size_t i) { if (i < said.size() && (said[i] == '\n' || ((said[i] == '.' || said[i] == '!' || said[i] == '?') && (i + 1 == said.size() || said[i + 1] == ' ' || said[i + 1] == '\n')))) return 1; for (const char* c : {"。", "！", "？", "」", "』"}) if (!said.compare(std::min(i, said.size()), 3, c)) return 3; return 0; };
     size_t last = said.find_last_not_of(" \n", from ? from - 1 : 0); if (!from || last == said.npos || said.find('\n', last) < from) return from;

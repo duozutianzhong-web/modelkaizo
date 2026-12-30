@@ -71,6 +71,8 @@ int main() {
         std::string list = "結果:\n"; for (int i = 0; i < 40; i++) list += "- テスト" + std::to_string(i) + "番目の入力では、答えが合っていました。\n"; check(goes_round(list) == list.npos, "a list of like lines does not go round");
         std::string code = "```\n"; for (int i = 0; i < 40; i++) code += "print('one more line of it')\n"; check(goes_round(code) == code.npos && goes_round("") == std::string::npos, "nor does a program");
         for (const char* x : {"Let me read the existing files first, then do the research and implementation.", "ファイルを読みました。次に、テストを実行します。", "I'll fix the script now.", "まず、いまのファイルを確認します"}) check(announces(x), (std::string("only announces: ") + x).c_str());
+        for (const char* x : {"全部できました。\n目標に完全に合わせるには、README.md の「仕組み」セクションを更新し、VPS中継構成の説明を追加する必要があります。", "To fully meet the goal, the README has to be updated: you need to add a section on the relay."}) check(!leaves_open(x).empty(), (std::string("it leaves open what it could write: ") + x).c_str());
+        for (const char* x : {"目標を実現するには、有料プランを契約し、設定ファイルを変更する必要があります。", "目標は、Cloudflare Tunnelだけでは実現できません。", "使うには、.env を作成する必要があります。", "目標どおりにできました。", ""}) check(leaves_open(x).empty(), (std::string("nothing is left open: ") + x).c_str());
         for (const char* x : {"Let me know if it works.", "次に、何を作りますか？", "テストは全部通りました。", "I will not change it. All tests pass.", "これからの予定は決まっています。", ""}) check(!announces(x), (std::string("announces nothing: ") + x).c_str());
     }
     { const std::vector<int> end{60, 61, 62, 63}; check(repeated(times({50, 51}, end, 32 * 4)) == 31 * 4, "of 32 times （了） one is left"); }

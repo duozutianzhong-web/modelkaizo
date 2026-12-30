@@ -62,6 +62,9 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     with Server(program, does, os.path.join(d, 'o')) as s:  # it says that it makes the files now, and would end there
         a = send(s, text='設定ファイルを作って。', new=True, max_tokens=300); m = s.get('/api/chats/' + a.id)['messages'][-1]; check([(f['path'], f['size']) for f in s.get(f'/api/chats/{a.id}/work')['files']] == [('a.txt', 6)] and m['steps'][0]['text'].strip() == says.strip() and not runs(a, 'cut'), 'the first file is begun for it, behind what it said', a.events)
         a = send(s, a.id, '進めろ', max_tokens=300); check(len(runs(a)) == 1, 'so it is when he only says that it is to go on', a.events)
+    left = '目標に合わせるには、a.txt に説明を追加する必要があります。\nファイルを作成します。\n'; opens = pack('opens', json.dumps({'</think>': left, left: '<|im_end|>', '\n': body, body: '</tool_call>', '</tool_call>': '<|im_end|>'}))
+    with Server(program, opens, os.path.join(d, 'e')) as s:  # it wrote a file, and says what would still have to be written
+        a = send(s, text='設定ファイルを作って。', new=True, max_tokens=600); check([x['text'].strip() for x in runs(a, 'cut')] == [left.strip()] and '必要があります' in a.text and len(runs(a)) == 1, 'what it could write itself is not left to him; it is told so once', a.events)
     asks = 'ファイルを作成しますか？'; first = pack('asks', json.dumps({'</think>': asks, asks: '<|im_end|>', '\n': body, body: '</tool_call>', '</tool_call>': '<|im_end|>'}))
     with Server(program, first, os.path.join(d, 'q')) as s:  # it would end with a question
         a = send(s, text='設定ファイルを作って。', new=True, max_tokens=300); check([(f['path'], f['size']) for f in s.get(f'/api/chats/{a.id}/work')['files']] == [('a.txt', 6)] and [x['text'] for x in runs(a, 'cut')] == [asks], 'who asks for files is not asked whether they are to be made', a.events)
