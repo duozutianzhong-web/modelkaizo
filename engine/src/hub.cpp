@@ -107,7 +107,7 @@ void download_file(const std::string& url, const Remote& f, const std::string& t
             wait_after(failed, [&] { tell(Progress::Waiting, have, 0); });
         }
         tell(Progress::Loading, have, rate); double shown = 0;
-        if (have == f.size && (f.sha256.empty() || sha256(part, [&](uint64_t at) { if (at < f.size && now_s() - shown < 0.5) return; shown = now_s(); tell(Progress::Checking, at, 0); }) == f.sha256)) { fs::rename(fs_path(part), fs_path(to)); return; }
+        if (have == f.size && (f.sha256.empty() || sha256(part, [&](uint64_t at) { if (at < f.size && now_s() - shown < 0.5) return; shown = now_s(); tell(Progress::Checking, at, 0); }) == f.sha256)) { replace_file(part, to, 1500); return; }  // patience: a virus scanner looks into it first
         fs::remove(fs_path(part)); if (broken) throw Stopped("届いたファイルが、配布元が示すものと2回とも違っていました。使わずに消しました。時間をおいて、もう一度試してください。");
         tell(Progress::Broken, 0, 0);
     }
