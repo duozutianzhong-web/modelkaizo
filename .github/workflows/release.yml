@@ -1,17 +1,19 @@
 # Started by hand: publishes the version that prepare.yml has built and tested, in about a minute. That makes the tag, and makes its archives the
 # ones that start.bat and start.sh download, and that programs which run already offer as an update. Its text comes from web/changes.json.
-# The version below is the next one to come out: change it together with web/changes.json, and start prepare.yml with it before.
+# This file does not name the next version: GitHub refuses a release (403) whose commit has other files in .github/workflows than the default branch has now.
+# If one of them was changed since the version was prepared, the release points to a commit with the same program and the files of today. It is made so:
+# git checkout PREPARED && git checkout BRANCH -- .github && git commit, then merged into the branch with `-s ours`.
 name: release
 on:
   workflow_dispatch:
     inputs:
-      version: { description: 'such as 1.2.3', default: '1.3.0' }
+      version: { description: '空のままで、いちばん新しく用意した版になります (empty: the newest one that is prepared)', required: false }
       publish: { description: 'publish it; without: only a draft', type: boolean, default: true }
 permissions:
   contents: write
   actions: write
 env:
-  TAG: v${{ inputs.version }}
+  VERSION: ${{ inputs.version }}
   REPO: ${{ github.repository }}
   GH_TOKEN: ${{ github.token }}
 jobs:
@@ -21,19 +23,29 @@ jobs:
     steps:
       - name: what was prepared
         run: |
-          if gh api "repos/$REPO/releases/tags/$TAG" --jq .published_at > out_already 2>/dev/null; then echo "::error::${TAG#v}はもう公開済みです。何も変えていません。ここの版番号が新しくなってから押してください。(Already published: nothing was changed.)"; exit 1; fi
-          gh api "repos/$REPO/actions/workflows/prepare.yml/runs?branch=$GITHUB_REF_NAME&status=success&event=workflow_dispatch&per_page=50" --jq ".workflow_runs[] | select(.display_title | startswith(\"prepare ${TAG#v} \")) | \"\(.id) \(.display_title | split(\" \")[2])\"" > ready
+          runs() { gh api "repos/$REPO/actions/workflows/prepare.yml/runs?branch=$GITHUB_REF_NAME&status=success&event=workflow_dispatch&per_page=50" --jq '.workflow_runs[] | select(.display_title | startswith("prepare ")) | "\(.id) \(.display_title | split(" ")[1]) \(.display_title | split(" ")[2])"'; }
+          runs > all; [ -n "$VERSION" ] || VERSION=$(head -n 1 all | cut -d ' ' -f 2); TAG=v${VERSION#v}; echo "TAG=$TAG" >> "$GITHUB_ENV"
+          if gh api "repos/$REPO/releases/tags/$TAG" --jq .published_at > out_already 2>/dev/null; then echo "::error::${TAG#v}はもう公開済みです。何も変えていません。新しい版の用意ができてから押してください。(Already published: nothing was changed.)"; exit 1; fi
+          awk -v v="${TAG#v}" '$2 == v { print $1, $3; exit }' all > ready
           read -r run commit < ready || { echo "::error::Version ${TAG#v} is not prepared yet, or a test of it was red (prepare.yml)."; exit 1; }
           echo "COMMIT=$commit" >> "$GITHUB_ENV"; echo "run $run, commit $commit"
           gh run download "$run" --repo "$REPO" --name archives --dir out; gh run download "$run" --repo "$REPO" --name notes
           (cd out && sha256sum -c SHA256SUMS.txt)
+      - uses: actions/checkout@v4
+        with: { path: source, fetch-depth: 0, filter: 'blob:none' }
+      - name: the commit that the release points to  # see above
+        working-directory: source
+        run: |
+          fits() { git diff --quiet "$1" "$GITHUB_SHA" -- .github/workflows && git diff --quiet "$COMMIT" "$1" -- . ':!.github'; }
+          for c in "$COMMIT" $(git rev-list --ancestry-path "$COMMIT..$GITHUB_SHA"); do if fits "$c"; then echo "TARGET=$c" >> "$GITHUB_ENV"; echo "target $c"; exit 0; fi; done
+          echo "::error::公開に使うコミットがありません。何も変えていません。(No commit has the program as it was prepared and the workflows of now: see the head of release.yml.)"; exit 1
       - name: the program knows its version  # one that does not never updates itself
         run: tar -xzf out/modelkaizo-linux.tar.gz && [ "v$(modelkaizo/modelkaizo version)" = "$TAG" ]
       - name: the draft  # one that an earlier start of this has left is replaced
         run: |
           drafts() { gh api "repos/$REPO/releases" --jq ".[] | select(.draft and .tag_name == \"$TAG\") | $1"; }
           for old in $(drafts .id); do gh api -X DELETE "repos/$REPO/releases/$old"; done
-          gh release create "$TAG" --repo "$REPO" --target "$COMMIT" --title "modelkaizo ${TAG#v}" --draft --notes-file notes.md out/*
+          gh release create "$TAG" --repo "$REPO" --target "$TARGET" --title "modelkaizo ${TAG#v}" --draft --notes-file notes.md out/*
           for i in 1 2 3 4 5 6; do  # the checksums that updates are checked with: GitHub makes them
             drafts '.assets[] | select(.name | startswith("modelkaizo-")) | (.digest // "" | ltrimstr("sha256:")) + "  " + .name' > sums
             [ "$(grep -cE '^[0-9a-f]{64} ' sums)" = 2 ] && break; sleep 5
