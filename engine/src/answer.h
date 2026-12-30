@@ -40,6 +40,8 @@ int announced(const std::string& said); bool announces(const std::string& said);
 // A sentence that says what would still have to be written for the goal, though that could be done at once: 「目標に合わせるには、README.md に中継の説明を追加する必要があります。」. Empty: none. What costs money or is for the user to agree to is none.
 // missed: also one that says that what was made does not reach the goal, 「目標は、Cloudflare Tunnelだけでは実現できません。」, by itself or under a heading that speaks of the goal.
 std::string leaves_open(const std::string& said, bool missed = false);
+// Told to go on (「進めろ」), the real Qwen4 gave its last answer once more, line by line, for three minutes. True once some lines of that stand there.
+bool said_before(const std::string& said, const std::string& last);
 size_t sentence_end(const std::string& said, size_t from);  // from, or where the sentence it stands in ends
 
 // Thoughts that only go round, in however long a circle: nearly all of the last kRound tokens stand in groups of six that were there twice before.

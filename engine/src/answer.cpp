@@ -4,6 +4,8 @@
 #include <chrono>
 #include <cstring>
 #include <regex>
+#include <set>
+#include <sstream>
 
 #include "platform.h"
 
@@ -81,6 +83,12 @@ static bool only_announces(const std::string& sentence) {
 int announced(const std::string& said) { int n = 0; for (auto& x : sentences(said)) n += only_announces(x.second); return n; }
 bool announces(const std::string& said) { const auto l = sentences(said); return !l.empty() && only_announces(l.back().second); }
 
+bool said_before(const std::string& said, const std::string& last) {
+    const auto trimmed = [](const std::string& s) { const size_t a = s.find_first_not_of(" \t\r"), e = s.find_last_not_of(" \t\r"); return a == s.npos ? std::string() : s.substr(a, e - a + 1); };
+    std::set<std::string> had; { std::istringstream in(last); for (std::string l; std::getline(in, l);) had.insert(trimmed(l)); }
+    size_t all = 0, same = 0, n = 0; std::istringstream in(said); for (std::string l; std::getline(in, l);) if (l = trimmed(l); l.size() > 12) { all += l.size(); if (had.count(l)) same += l.size(), n++; }
+    return n >= 4 && same >= 500 && same * 10 >= all * 8;
+}
 std::string leaves_open(const std::string& said, bool missed) {
     static const std::regex misses("(達成|実現|満た|叶|届|沿|合い|合って|合わ)[^\\n]{0,12}ません(?!でした)|(達成|実現|満た|叶|届|沿|合い|合って|合わ)[^\\n]{0,12}ない(。|$)|(does not|do not|cannot|can't|doesn't) (meet|reach|achieve|fulfil)", std::regex::icase);
     static const std::regex goal("目標|目的|要望|要件|希望|依頼|頼まれ|(^|[^a-z])(goal|request|requirements?)([^a-z]|$)", std::regex::icase), lacks("(には|ために(は)?|ためには)(、|,)?.*(追加|更新|変更|修正|作成|用意|書き換え|書き直|書き足|分け)[^\n]{0,24}(必要(が|です|だ)|しなければ|(し)?てください)|(need|have|has|must)( to)?( be)? (add|updat|chang|writ|rewrit|creat|mend|extend)", std::regex::icase),

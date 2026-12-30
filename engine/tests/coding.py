@@ -65,6 +65,10 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     left = '目標に合わせるには、a.txt に説明を追加する必要があります。\nファイルを作成します。\n'; opens = pack('opens', json.dumps({'</think>': left, left: '<|im_end|>', '\n': body, body: '</tool_call>', '</tool_call>': '<|im_end|>'}))
     with Server(program, opens, os.path.join(d, 'e')) as s:  # it wrote a file, and says what would still have to be written
         a = send(s, text='設定ファイルを作って。', new=True, max_tokens=600); check([x['text'].strip() for x in runs(a, 'cut')] == [left.strip()] and '必要があります' in a.text and len(runs(a)) == 1, 'what it could write itself is not left to him; it is told so once', a.events)
+    long = [f'- {i}番目の設定ファイルの書き方を、ここまでに一つずつ確かめました。\n' for i in range(12)]; report = dict(zip(['</think>'] + long, long + ['<|im_end|>'])); again = pack('again', json.dumps(report))
+    with Server(program, again, os.path.join(d, 'g')) as s:  # told to go on, it gives the same report once more
+        a = send(s, text='設定ファイルを作って。', new=True, max_tokens=1500); check(not runs(a, 'cut') or 'a1' in a.text, 'the first report stands', a.events); n = len(runs(a, 'cut'))
+        b = send(s, a.id, '進めろ', max_tokens=1500); cut = [x['text'] for x in runs(b, 'cut')]; check(any(x.count('番目の設定ファイル') >= 4 and x.count('番目の設定ファイル') < 12 for x in cut), 'the last answer is not given once more: it is told so while it writes, once', [n, cut])
     asks = 'ファイルを作成しますか？'; first = pack('asks', json.dumps({'</think>': asks, asks: '<|im_end|>', '\n': body, body: '</tool_call>', '</tool_call>': '<|im_end|>'}))
     with Server(program, first, os.path.join(d, 'q')) as s:  # it would end with a question
         a = send(s, text='設定ファイルを作って。', new=True, max_tokens=300); check([(f['path'], f['size']) for f in s.get(f'/api/chats/{a.id}/work')['files']] == [('a.txt', 6)] and [x['text'] for x in runs(a, 'cut')] == [asks], 'who asks for files is not asked whether they are to be made', a.events)
