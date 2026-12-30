@@ -24,7 +24,8 @@ Workshop::Workshop(std::string folder, std::function<void(uint64_t)> lend) : in_
 Workshop::~Workshop() = default;
 Workshop::State Workshop::state() const { State s; s.is = in_->is; s.rules = in_->rules; return s; }
 Json Workshop::told() const { return Json::object({{"is", in_->is}}); }
-void Workshop::change(const Json&) {} void Workshop::make(const std::string&) {} void Workshop::reset() {} void Workshop::remove() {} void Workshop::type(std::string_view) {} void Workshop::end_input() {} void Workshop::resize(int, int) {} void Workshop::rest() {}
+void Workshop::change(const Json&) {} void Workshop::make(const std::string&) {} void Workshop::quit() {}
+void Workshop::reset() {} void Workshop::remove() {} void Workshop::type(std::string_view) {} void Workshop::end_input() {} void Workshop::resize(int, int) {} void Workshop::rest() {}
 static std::string text_of(const fs::path& p) { std::ifstream f(p, std::ios::binary); std::stringstream s; s << f.rdbuf(); return s.str(); }
 Workshop::Outcome Workshop::run(const Job& job, const Live& live, const std::atomic<bool>& stop) {
     std::lock_guard<std::mutex> l(in_->one); Outcome r; char name[] = "/tmp/mk-bench-XXXXXX"; const fs::path root = mkdtemp(name), work = root / "work"; fs::create_directory(work); if (in_->lend) in_->lend(uint64_t(in_->rules.memory) << 20);

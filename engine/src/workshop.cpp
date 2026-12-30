@@ -221,7 +221,7 @@ struct Workshop::Inside {
     mutable std::mutex m; State s;                       // m: for all of this line and the next, never held for long
     std::string typed; bool typing = false, ended = false; int rows = 0, columns = 0; Machine* now = nullptr; double used = 0;
     std::mutex one; std::unique_ptr<Machine> machine; int has = 0;  // one: whoever uses the machine. has: its MB
-    std::thread making, resting; std::condition_variable news; std::atomic<bool> leave{false}; std::atomic<int> resets{0};
+    std::thread making, resting; std::condition_variable news; std::atomic<bool> leave{false}, drop{false}; std::atomic<int> resets{0};  // drop: what is being made is no longer wanted
 
     std::string disk() const { return at + "/disk.img"; }
     std::vector<std::string> parts() const { std::vector<std::string> r; std::ifstream f(long_path(at + "/disk.txt")); for (std::string l; std::getline(f, l);) if (std::any_of(std::begin(kParts), std::end(kParts), [&](auto& k) { return l == k.id; })) r.push_back(l); return r; }
@@ -256,7 +256,7 @@ struct Workshop::Inside {
         auto r = begin(mb, {"--kernel", kernel(), "--disk", disk(), "--save", part}); Machine::Frame f; bool quiet = false, gone = false;
         // It says H when it is up, and again to our N. Kept before all of that is through, the state would begin with the end of a frame, and nobody would understand it any more.
         for (const double until = now_s() + 30; !gone && now_s() < until;) {
-            if (leave) throw Stop{}; const auto c = r->next(f, 0.1); gone = c == Machine::Gone;
+            if (leave || drop) throw Stop{}; const auto c = r->next(f, 0.1); gone = c == Machine::Gone;
             if (c == Machine::Something && f.kind == 'H' && !quiet) { quiet = true; r->send('S'); }  // it ends once that is written
         }
         const bool good = quiet && gone && !r->ended(); r.reset();
@@ -268,7 +268,7 @@ struct Workshop::Inside {
         try {
             auto r = std::make_unique<Machine>(call(mb, more), kWorkshopTrial.machine.empty() ? (uint64_t(mb) * 2 + 512) << 20 : 0); Machine::Frame f; r->send('N', chance());  // which it answers, too, if it starts from a kept state
             for (const double until = now_s() + seconds; now_s() < until;) {
-                const auto c = r->next(f, 0.1); if (leave) throw Stop{};
+                const auto c = r->next(f, 0.1); if (leave || drop) throw Stop{};
                 if (c == Machine::Something && f.kind == 'H') return r;
                 if (c == Machine::Gone) break;
             }
@@ -276,16 +276,21 @@ struct Workshop::Inside {
         } catch (...) { if (lend) lend(0); throw; }
     }
     void end() { machine.reset(); has = 0; if (lend) lend(0); }  // one is held
+    void clear() {  // all of it. one is held
+        std::error_code no;
+        for (auto& e : fs::directory_iterator(long_path(at), no)) { const std::string n = utf8(e.path().filename()); if (n == "disk.img" || n == "disk.txt" || n == "disk.new" || n == "kernel" || n == "kernel.new" || n == "state.new" || n == "root.part" || n.starts_with("state-")) fs::remove(e.path(), no); }
+        fs::remove(long_path(at), no);
+    }
     void make(std::vector<std::string> want);
 };
 
 // one and nothing else is held. Loads the beginning, has the PC make its own disk from it, and puts that in the place of the one before.
 void Workshop::Inside::make(std::vector<std::string> want) {
-    const auto tell = [&](const std::string& what, double done) { std::lock_guard l(m); s.what = what; s.done = done; };
+    const auto tell = [&](const std::string& what, double done) { std::lock_guard l(m); if (drop) throw Stop{}; s.what = what; s.done = done; };
     std::error_code no; fs::create_directories(long_path(at), no); const std::string out = at + "/disk.new"; struct Away { std::string a; ~Away() { std::error_code e; fs::remove(long_path(a), e); } } away{out};
     if (room(at) < (want.empty() ? 400u : 1800u) * 1000000ull) throw std::runtime_error(std::string("ディスクの空きが足りません。") + (want.empty() ? "400MB" : "1.8GB") + "ほど必要です。");
     tell("はじめの部分を読み込んでいます", 0.02);
-    { std::string z(kRootBytes, 0); WebFile f; f.url = kRoot; f.size = kRootBytes; f.read(z.data(), z.size(), 0, at + "/root.part", [&](uint64_t, bool) { if (leave) throw Stop{}; }); Sha256 h; h.add(z.data(), z.size()); const Hash is = h.done(); if (hex(is.data(), is.size()) != kRootIs) throw std::runtime_error("読み込んだファイルが、決められたものと違います。時間をおいて、もう一度お試しください。"); put_file(out, expand(z)); }  // the PC takes it from its disk into its memory, and writes the new one over it
+    { std::string z(kRootBytes, 0); WebFile f; f.url = kRoot; f.size = kRootBytes; f.read(z.data(), z.size(), 0, at + "/root.part", [&](uint64_t, bool) { if (leave || drop) throw Stop{}; }); Sha256 h; h.add(z.data(), z.size()); const Hash is = h.done(); if (hex(is.data(), is.size()) != kRootIs) throw std::runtime_error("読み込んだファイルが、決められたものと違います。時間をおいて、もう一度お試しください。"); put_file(out, expand(z)); }  // the PC takes it from its disk into its memory, and writes the new one over it
     set_size(out, uint64_t(want.empty() ? 300 : 1024) << 20);  // Windows takes this room at once
     std::string names = kUsual; for (auto& w : want) for (auto& k : kParts) if (w == k.id) names += std::string(" ") + k.names;
     tell("仮想PCを起動しています", 0.05); end(); const int mb = want.empty() ? 768 : 1536; auto pc = begin(mb, {"--kernel", kernel(), "--out", out}); const struct Back { std::function<void(uint64_t)>& f; ~Back() { if (f) f(0); } } back{lend};
@@ -293,7 +298,7 @@ void Workshop::Inside::make(std::vector<std::string> want) {
     pc->send('N', chance()); pc->send('R', run_frame(3000, 0, 0, 0, true, true, "", "PARTS='" + names + "'\n" + kDiskScript)); pc->send('C');
     std::string log; Machine::Frame f;
     for (const double until = now_s() + 3100;;) {
-        const auto c = pc->next(f, 0.2); if (leave) throw Stop{};
+        const auto c = pc->next(f, 0.2); if (leave || drop) throw Stop{};
         if (c == Machine::Gone || now_s() > until) throw std::runtime_error("仮想PCが途中で止まりました。もう一度お試しください。");
         if (c == Machine::Nothing || net.take(f.kind, f.body)) continue;
         if (f.kind == 'O' || f.kind == 'E') {
@@ -328,15 +333,18 @@ void Workshop::make(const std::string& part) {
     if (i.making.joinable()) i.making.join();
     i.s.is = "making"; i.s.what = "仮想PCを用意しています"; i.s.done = 0; auto want = i.parts(); if (!part.empty() && std::find(want.begin(), want.end(), part) == want.end()) want.push_back(part);
     i.making = std::thread([&i, want] {
-        std::string why; try { std::lock_guard one(i.one); i.make(want); } catch (const Stop&) {} catch (const std::exception& e) { why = for_guests(e); }
-        std::lock_guard k(i.m); i.look(); i.s.done = why.empty() ? 1 : 0; if (!why.empty()) { if (i.s.is == "none") i.s.is = "broken"; i.s.what = why; }
+        std::string why; {
+            std::unique_lock one(i.one, std::defer_lock); while (!i.leave && !i.drop && !one.try_lock()) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            try { if (one) i.make(want); } catch (const Stop&) {} catch (const std::exception& e) { why = for_guests(e); }
+            if (std::error_code no; one && i.drop) { why.clear(); fs::remove(long_path(i.at + "/root.part"), no); if (!fs::exists(long_path(i.disk()), no)) i.clear(); }
+        }
+        std::lock_guard k(i.m); i.drop = false; i.look(); i.s.done = why.empty() ? 1 : 0; if (!why.empty()) { if (i.s.is == "none") i.s.is = "broken"; i.s.what = why; }
     });
 }
+void Workshop::quit() { auto& i = *in_; std::lock_guard l(i.m); if (i.s.is == "making") i.drop = true, i.s.what = "やめています"; }
 void Workshop::reset() { in_->resets++; std::lock_guard one(in_->one); in_->end(); }
 void Workshop::remove() {
-    auto& i = *in_; { std::lock_guard l(i.m); if (i.s.is == "making") throw std::runtime_error("用意が終わるまでお待ちください。"); } reset(); std::lock_guard one(i.one); std::error_code no;
-    for (auto& e : fs::directory_iterator(long_path(i.at), no)) { const std::string n = utf8(e.path().filename()); if (n == "disk.img" || n == "disk.txt" || n == "disk.new" || n == "kernel" || n == "kernel.new" || n == "state.new" || n == "root.part" || n.starts_with("state-")) fs::remove(e.path(), no); }
-    fs::remove(long_path(i.at), no); std::lock_guard l(i.m); i.look(); if (i.s.is != "none") throw std::runtime_error("仮想PCを消せませんでした。ほかのプログラムがファイルを開いていないか、確かめてください。");
+    auto& i = *in_; { std::lock_guard l(i.m); if (i.s.is == "making") throw std::runtime_error("用意が終わるまでお待ちください。"); } reset(); std::lock_guard one(i.one); i.clear(); std::lock_guard l(i.m); i.look(); if (i.s.is != "none") throw std::runtime_error("仮想PCを消せませんでした。ほかのプログラムがファイルを開いていないか、確かめてください。");
 }
 void Workshop::rest() { if (std::unique_lock one(in_->one, std::try_to_lock); one) in_->end(); }
 void Workshop::type(std::string_view t) { auto& i = *in_; std::lock_guard l(i.m); if (i.now) i.now->send('I', std::string(t)); else if (i.typing) i.typed += t; }

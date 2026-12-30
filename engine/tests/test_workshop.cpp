@@ -37,8 +37,15 @@ int main(int argc, char** argv) {
     std::atomic<uint64_t> lent{0}; Workshop w(at + "/pc", [&](uint64_t n) { lent = n; }); std::atomic<bool> no{false};
     if (w.state().is != "ready") {
         const auto early = w.run({{}, "echo x"}, {}, no); check("nothing runs before it is made, and it says so", early.code == -1 && !early.why.empty() && early.out.empty(), shown(early));
+        {
+            w.make(); const double t = now_s(); while (w.state().is == "making" && !w.state().what.starts_with("プログラムを入れています") && now_s() - t < 120) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            const auto was = w.state(); const double q = now_s(); w.quit(); while (w.state().is == "making" && now_s() - q < 30) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            check("the making can be called off, and nothing of it is left", was.is == "making" && w.state().is == "none" && lent == 0 && !fs::exists(at + "/pc") && now_s() - q < 5, was.what + " -> " + w.state().is + " " + w.state().what);
+        }
         const double from = now_s(); w.make(); std::string last; while (w.state().is == "making") { const auto s = w.state(); if (s.what != last) std::printf("   %3.0f s  %3.0f%%  %s\n", now_s() - from, s.done * 100, (last = s.what).c_str()), std::fflush(stdout); std::this_thread::sleep_for(std::chrono::milliseconds(100)); }
         check("made", w.state().is == "ready" && lent == 0, w.state().what); if (w.state().is != "ready") return 1;
+        w.make("git"); std::this_thread::sleep_for(std::chrono::milliseconds(300)); w.quit(); while (w.state().is == "making") std::this_thread::sleep_for(std::chrono::milliseconds(20)); w.quit();
+        const auto p = w.state().parts; check("an addition that was called off leaves the PC as it was", w.state().is == "ready" && std::none_of(p.begin(), p.end(), [](auto& x) { return x.there; }) && !fs::exists(at + "/pc/disk.new") && !fs::exists(at + "/pc/root.part"), w.state().what);
     }
     double from = now_s(); auto o = w.run({{{"a/b.txt", "old"}, {"c", "1"}}, "cat a/b.txt; printf new > a/b.txt; rm c; echo oops >&2; exit 3"}, {}, no); std::printf("   the first run %.2f s\n", now_s() - from);
     check("files, output, errors, code", o.code == 3 && o.out == "old" && o.err == "oops\n" && o.made.size() == 1 && o.made[0].path == "a/b.txt" && o.made[0].data == "new" && o.gone == std::vector<std::string>{"c"} && o.why.empty(), shown(o)); check("it takes RAM while it waits", lent > 0);

@@ -53,6 +53,7 @@ public:
     Json told() const;                          // the same for the page: {is, what, done, disk, parts: [{id, title, about, bytes, there}], rules: {use, net, hosts, folder, at, memory, seconds}}
     void change(const Json& rules);             // as in told(), any part of it; keeps them. Throws, for people, if something in it cannot be
     void make(const std::string& part = "");    // begins to load and make it, or the addition `part`, on a thread of its own; state() tells how it goes
+    void quit();                                // what is being made is no longer wanted: a PC that was there before stays as it was, else nothing of it is left
     void reset();                               // as it was when it was made: ends what runs in it
     void remove();                              // deletes all of it from the disk
     Outcome run(const Job& job, const Live& live, const std::atomic<bool>& stop);  // one at a time, a second one waits. Does not ask: `use` is for the caller

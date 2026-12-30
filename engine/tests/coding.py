@@ -9,6 +9,7 @@ def calls(name, answer='できました。', **args):  # one call again and agai
     text = f'\n<function={name}>\n' + '\n'.join(f'<parameter={k}>\n{v}\n</parameter>' for k, v in args.items()) + '\n</function>\n'
     return json.dumps({'\n': '一つ目\n二つ目', '一つ目\n二つ目': '\n</parameter>', '<think>': '</think>', '</think>': ['<tool_call>', answer], '<tool_call>': text, text: '</tool_call>', '</tool_call>': '<|im_end|>', answer: '<|im_end|>'})
 def runs(a, kind='outcome'): return [x for x in a.events if x['type'] == kind]
+def printed(a): return {''.join(x['delta'] for x in runs(a, 'ran') if x['n'] == n) for n in {x['n'] for x in runs(a, 'ran')}}  # of each run; it can come in pieces
 ORDER = 'Pythonで3を出すプログラムを書いて。'
 with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     pack = lambda name, script: make(program, d, name, 'qwen4exp', script)
@@ -35,7 +36,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     apart = pack('apart', calls('run_code', language='python', input='-', code="import os; print('apart' if os.environ.get('APART') else 'free')")); vault = os.path.join(d, 'vault'); os.makedirs(os.path.join(vault, '.obsidian')); open(os.path.join(vault, '鯨.md'), 'w', encoding='utf-8').write('# 鯨\n鯨の好物はイカ。\n')
     with Server(program, apart, os.path.join(d, 'n')) as s:
         notes.own(s); s.ask('POST', '/api/notes', {'path': vault, 'folder': ''}); go = {'notes': True, 'max_tokens': 2000}; a = send(s, text='鯨の好物は？', new=True, **go); check(s.get('/api/chats/' + a.id).get('notes') == 'read', 'the notes were read', a.events)
-        a = send(s, a.id, ORDER, **go); check({x['delta'] for x in runs(a, 'ran')} == {'apart\n'}, 'what runs after that reaches no network', a.events); a = send(s, text=ORDER, new=True, **go); check({x['delta'] for x in runs(a, 'ran')} == {'free\n'}, 'in another conversation it may', a.events)
+        a = send(s, a.id, ORDER, **go); check(printed(a) == {'apart\n'}, 'what runs after that reaches no network', a.events); a = send(s, text=ORDER, new=True, **go); check(printed(a) == {'free\n'}, 'in another conversation it may', a.events)
     waits = pack('waits', calls('run_code', language='python', input='-', code='import time; print("a", flush=True); time.sleep(60)'))
     with Server(program, waits, os.path.join(d, 'd')) as s:
         t = time.time(); l = []

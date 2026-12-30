@@ -75,6 +75,10 @@ void opened(Model& m, const std::function<void(int)>& threads) {
     ram.now = tenths(m.opt.ram / 1e9); ram.least = std::ceil(least / 1e8) / 10; ram.usual = tenths((usual < least ? usual_ram_bytes(least) : usual) / 1e9);
     ram.most = std::max({std::floor(total_ram_bytes() * 0.75 / 1e8) / 10, ram.usual, ram.least});  // the rest is for the system and other programs
     s.spare = m.opt.spare; s.file = m.ws && m.ws->file().is_open() ? tenths(double(m.ws->file().size()) / 1e9) : 0; cpu.now = m.pool.most(); cpu.least = 1; cpu.usual = physical_cores(); cpu.most = std::max(cpu.usual, cpu.now);
+    if (m.opt.hollow && m.opt.path.empty()) {  // no model: what the next one will get, not what the stand-in for it takes
+        const auto o = places::settings(); const auto i = o.find("threads"); const int own = i == o.end() ? 0 : std::atoi(i->second.c_str()); if (ram.now <= 0) ram.now = ram.usual;
+        ram.least = std::min(1.0, ram.usual); cpu.now = own > 0 ? own : cpu.usual; cpu.most = std::max(cpu.usual, cpu.now);
+    }
     s.on = m.card != nullptr; if (s.on) { const auto& i = m.card->info(); s.card = {i.name, double(i.memory) / 1e9, double(i.free) / 1e9}; s.ready = s.looked = true; s.used = double(m.ws->card_bytes()) / 1e9; gpu().now = m.opt.card_memory ? double(m.opt.card_memory) / 1e9 : std::floor(s.card.free * 8) / 10; }
     s.view.clear(); if (m.shortened && m.opt.context < 32768) {
         const int64_t k = std::max<int64_t>(1, m.opt.context / 1000); const std::string many = k >= 10 ? std::to_string(k / 10) + "万" + (k % 10 ? std::to_string(k % 10) + "千" : "") : std::to_string(k) + "千";

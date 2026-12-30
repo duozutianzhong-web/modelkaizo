@@ -147,6 +147,7 @@ Json shop_change(Workshop& pc, const Json& q) {
     };
     if (const Json* j = q.find("rules")) pc.change(*j);
     if (const Json* j = q.find("agent")) AgentRules::change(*j);
+    if (on("cancel")) pc.quit();
     if (on("make")) order("base", [&] { pc.make(); });
     if (const std::string p = q.str("add"); !p.empty()) { const auto l = pc.state().parts; if (std::none_of(l.begin(), l.end(), [&](auto& x) { return x.id == p; })) throw std::runtime_error("足せるものの中にありません: " + p); order(p, [&] { pc.make(p); }); }
     if (on("reset")) order("reset", [&] { pc.reset(); });

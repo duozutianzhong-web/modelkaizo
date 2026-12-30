@@ -13,7 +13,7 @@
 #include "workshop.h"
 
 namespace mk {
-struct Workshop::Inside { mutable std::mutex m; std::mutex one; std::condition_variable news; State s; Json rules = Json::object({{"use", "free"}, {"net", "none"}, {"hosts", Json::array()}, {"folder", "none"}, {"at", ""}, {"memory", 256}, {"seconds", 60}}); std::string typed, sizes; bool ended = false; };
+struct Workshop::Inside { mutable std::mutex m; std::mutex one; std::condition_variable news; State s; Json rules = Json::object({{"use", "free"}, {"net", "none"}, {"hosts", Json::array()}, {"folder", "none"}, {"at", ""}, {"memory", 256}, {"seconds", 60}}); std::string typed, sizes, before; int makes = 0; bool ended = false; };
 Workshop::Workshop(std::string, std::function<void(uint64_t)>) : in_(std::make_unique<Inside>()) { in_->s.is = "none"; in_->s.parts = {{"cpp", "C++", "", 5, false}, {"node", "Node.js", "", 6, false}}; }
 Workshop::~Workshop() = default;
 Workshop::State Workshop::state() const { std::lock_guard l(in_->m); return in_->s; }
@@ -23,9 +23,10 @@ Json Workshop::told() const {
 }
 void Workshop::change(const Json& rules) { std::lock_guard l(in_->m); if (rules.find("bad")) throw std::runtime_error("だめです"); for (auto& [k, v] : rules.o) in_->rules.set(k, v); }
 void Workshop::make(const std::string& part) {
-    { std::lock_guard l(in_->m); in_->s.is = "making"; in_->s.what = "用意しています"; in_->s.done = 0.5; }
-    std::thread([this, part] { std::this_thread::sleep_for(std::chrono::milliseconds(300)); std::lock_guard l(in_->m); in_->s.is = "ready"; in_->s.what.clear(); for (auto& p : in_->s.parts) if (p.id == part) p.there = true; }).detach();
+    int n; { std::lock_guard l(in_->m); in_->before = in_->s.is; n = ++in_->makes; in_->s.is = "making"; in_->s.what = "用意しています"; in_->s.done = 0.5; }
+    std::thread([this, part, n] { std::this_thread::sleep_for(std::chrono::milliseconds(300)); std::lock_guard l(in_->m); if (n != in_->makes) return; in_->s.is = "ready"; in_->s.what.clear(); for (auto& p : in_->s.parts) if (p.id == part) p.there = true; }).detach();
 }
+void Workshop::quit() { std::lock_guard l(in_->m); if (in_->s.is == "making") in_->s.is = in_->before, in_->s.what.clear(), in_->makes++; }
 void Workshop::reset() { std::lock_guard l(in_->m); for (auto& p : in_->s.parts) p.there = false; }
 void Workshop::remove() { std::lock_guard l(in_->m); in_->s.is = "none"; }
 Workshop::Outcome Workshop::run(const Job& job, const Live& live, const std::atomic<bool>& stop) {

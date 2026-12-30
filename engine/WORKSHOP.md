@@ -56,7 +56,7 @@ Errors are a status of 400, 403 or 404 with `{"error": "..."}`, plain Japanese. 
 **`GET /api/status`** has for everybody `"workshop": {"made": true, "have": ["cpp"]}`, at home also `"own": true`, `"job": {"id": "base" | an addition | "reset" | "remove", "done": 0.43, "now": "..."}` while something is made, and `"why"` if that failed. Without the key there is no small PC.
 
 **`GET /api/workshop`** (at home only, 403 else): what `Workshop::told()` says, `{is, what, done, disk, parts, rules}`, and `agent: {start: "show" | "go", tools: {pc, web, notes, write}, minutes: 5 to 480, rounds: 10 to 300}` (`agent.h`).
-`POST /api/workshop` with any of `{rules: {only what changes}, agent: {the same}, make: true, add: "cpp", reset: true, remove: true}` answers with the same as `GET`.
+`POST /api/workshop` with any of `{rules: {only what changes}, agent: {the same}, make: true, add: "cpp", cancel: true, reset: true, remove: true}` answers with the same as `GET`. `cancel` ends what is being made: a PC that was there before stays, else nothing is left.
 
 **`POST /api/run`** `{chat, run, command, input, files: [{path, text | base64}], language, code, rows, columns, open}`. `run`: a number made by the page, by which the others below name it. The run gets the files of the conversation; `files` are for this run alone, in the place of those with the same names, and are not kept.
 Without `command` it is made from `language` (python, javascript, c, cpp, sh and their other names) and `code`, or the only one of `files`; C++ without its addition is an error that says so. C is translated to a file first: `tcc -run` needs one that Alpine has in another package. `rows` and `columns`: a terminal. The standard input stays open after `input`, unless `open` is false.

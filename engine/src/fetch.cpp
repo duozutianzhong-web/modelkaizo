@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <map>
 #include <random>
+#include <regex>
 #include <thread>
 
 #include "crypt.h"
@@ -257,7 +258,8 @@ uint64_t loaded_before(const Source& s, const std::string& folder) {
 uint64_t space_needed(const Source& s, const std::string& folder) {
     const Tell none = [](const Progress&) {}; const std::string out = out_of(s, folder); Fetcher f(s, folder, none, 32 << 20); if (s.table >= 0) f.apart = (size_t)s.table;
     const Place at = Plan::load(f.plan_path).source == source_of(s) ? place_in(PackWriter::kept(out)) : Place{};
-    return f.space(s.table >= 0 ? s.packed : s.bytes() / 2, at);  // only float32 can shrink, to half its size
+    static const std::regex kept("(^|[-_.])(i?q[1-8]|b?f16|mxfp)", std::regex::icase); const std::string& path = s.files.at(0).path; const bool same = std::regex_search(path.substr(path.rfind('/') + 1), kept);
+    return f.space(s.table >= 0 ? s.packed : same ? s.bytes() / 10 * 9 : s.bytes() / 2, at);  // only float32 can shrink, to half its size; of the others little is left out
 }
 
 std::string fetch(const Source& s, const std::string& folder, const Tell& tell, uint64_t piece) {

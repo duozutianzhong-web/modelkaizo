@@ -121,15 +121,18 @@ std::string CodeTools::has(const Workshop::State& s, bool far) {
 }
 std::string CodeTools::use(bool tools, const Workshop::State& s, bool far) { std::string r = tools ? kUse : kUseBlocks; return r.replace(r.find("%p"), 2, has(s, far)); }
 
-// Those that are named in what is run count as tried, and what they name themselves.
+// Those that are named in what is run count as tried, and what they name themselves; also those of which every line has run as it is, in code that was no file yet.
 std::vector<std::string> CodeTools::untried(const std::vector<Json>& runs) {
     static const std::regex program("([^/]+)\\.(py|js|mjs|c|cpp|cc|sh)$"), all("\\b(make|pytest|unittest)\\b"); std::vector<std::pair<std::string, std::string>> l;  // path and text
     const auto names = [](const std::string& text, const std::string& path) { std::smatch m; return std::regex_search(path, m, program) && std::regex_search(text, std::regex("\\b" + std::regex_replace(m[1].str(), std::regex("[^\\w]"), "\\$&") + "\\b")); };
+    const auto lines = [](const std::string& t) { std::set<std::string> s; std::istringstream i(t); for (std::string x; std::getline(i, x);) if (x = trimmed(x); !x.empty() && !x.starts_with("# ") && !x.starts_with("#!") && !x.starts_with("//")) s.insert(x); return s; };
+    std::vector<std::set<std::string>> ran; const auto in = [&](const std::string& text, const std::set<std::string>& all) { const auto s = lines(text); return !s.empty() && std::includes(all.begin(), all.end(), s.begin(), s.end()); };
     for (const Json& r : runs) {
         if (r.num("code", -1) < 0) continue;
-        if (r.str("tool") == "write_file") { const Json* m = r.find("made"); const std::string path = m && !m->a.empty() ? m->a[0].s : r.str("path"); std::erase_if(l, [&](auto& x) { return x.first == path; }); if (std::regex_search(path, program)) l.push_back({path, r.str("text")}); continue; }
+        if (r.str("tool") == "write_file") { const Json* m = r.find("made"); const std::string path = m && !m->a.empty() ? m->a[0].s : r.str("path"); std::erase_if(l, [&](auto& x) { return x.first == path; }); if (std::regex_search(path, program) && std::none_of(ran.begin(), ran.end(), [&](auto& x) { return in(r.str("text"), x); })) l.push_back({path, r.str("text")}); continue; }
         if (!CodeTools::runs(r.str("tool")) || r.num("code") == 126 || r.num("code") == 127) continue;
         std::vector<std::string> texts = {r.str("text")}; if (std::regex_search(texts[0], all)) { std::erase_if(l, [&](auto& x) { return !x.first.ends_with(".sh"); }); }
+        if (r.str("tool") == "run_code") { ran.push_back(lines(texts[0])); std::erase_if(l, [&](auto& x) { return in(x.second, ran.back()); }); }
         for (size_t i = 0; i < texts.size(); i++) for (size_t k = 0; k < l.size();) if (names(texts[i], l[k].first)) texts.push_back(l[k].second), l.erase(l.begin() + k); else k++;
     }
     std::vector<std::string> r; for (auto& x : l) r.push_back(x.first); return r;
