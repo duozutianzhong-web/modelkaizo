@@ -84,6 +84,7 @@ Json ChatEngine::work_as_agent(Answer& a) {
     const int effort = fmt_.thinking == ChatFormat::NEVER ? 0 : std::max(effort_of(opt), int(fmt_.thinking == ChatFormat::ALWAYS)); const bool think = effort > 0;
     if (own) { Json kept = Json::array(); if (const Json* l = old.find("changes")) kept = *l; vault->begin(a.id, w.goal, msgs, kept, {}, 0); notes->refresh(); }
     int last_n = -1; CodeTools lab(code_tools(a, here, brought, (int)w.log.a.size(), [&](const Json& j) { if (j.str("type") == "run") last_n = (int)j.num("n"); emit(j); }, [&w, before = chat.str("notes") == "read"] { return before || w.guard == "read"; }, false)); const double begun = now_s(), had = w.seconds; int made = (int)old.num("tokens"), read_n = 0, number = 0; double gen_s = old.num("seconds"), read_s = 0; std::string report; bool finished = false;
+    lab.cites(w.sources); lab.knows(w.goal); for (auto& p : w.plan) lab.knows(p.result); for (const Json& m : msgs.a) lab.knows(m.str("text"));
 
     // The conversation's own memory makes room: one of the two at a time. What was said in it is read again with its next question.
     close(); forget(here.dir); { std::error_code ec; std::filesystem::remove(fs_path(here.dir + "/tokens"), ec); }
@@ -182,7 +183,7 @@ Json ChatEngine::work_as_agent(Answer& a) {
         if (!looks.empty() && !stop_ && !moved) {
             const auto of = calls(fmt_, asked); std::vector<Call> c; for (auto& x : of) if (!CodeTools::mine(x.name) && x.name != "plan" && x.name != "step_done") c.push_back(x);
             const bool of_web = std::all_of(c.begin(), c.end(), [](const Call& x) { return x.name == "web_search" || x.name == "open_page"; });
-            const std::string r = agent_looks(w, std::move(c), msgs, brought, (web && !w.no_web() ? WEB : 0) | (own ? NOTES : 0), may.write, tell); put(r); asked_again = r.starts_with(AgentWork::kAsked) || (of_web && w.searches.a.size() == searched && w.sources.a.size() == sourced) ? asked_again + 1 : 0;  // nothing went out, whatever the reason was
+            const std::string r = agent_looks(w, std::move(c), msgs, brought, (web && !w.no_web() ? WEB : 0) | (own ? NOTES : 0), may.write, tell); put(r); lab.knows(r); lab.cites(w.sources); asked_again = r.starts_with(AgentWork::kAsked) || (of_web && w.searches.a.size() == searched && w.sources.a.size() == sourced) ? asked_again + 1 : 0;  // nothing went out, whatever the reason was
             if (asked_again > 1 && !think) (w.to_make(step) ? make_now : finish_now) = true, asked_again = 0;
             if (r.find("From the user's notes.") != r.npos || r.find("Done: ") != r.npos) { Json call = Json::array(); for (auto& [mark, x] : s.call) { Json y = Json::array(); y.a = {mark, x}; call.a.push_back(y); } w.of_notes.a.push_back(Json::object({{"think", ""}, {"text", ""}, {"call", call}, {"result", r}, {"notes", true}})); }
             Json q = Json::array(); q.a.assign(w.searches.a.begin() + searched, w.searches.a.end()); entry.set("search", q); if (w.sources.a.size() != sourced) cite();

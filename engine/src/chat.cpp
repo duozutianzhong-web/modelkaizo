@@ -1720,7 +1720,7 @@ Json ChatEngine::answer(Answer& a) {
         }
         return notes->leaves(tale, text, after); };
     const bool in_tale = Notes::in_story(his_words, text), kept_some = std::any_of(msgs.a.begin(), msgs.a.end(), [](const Json& m) { const Json* l = m.find("changes"); return l && std::any_of(l->a.begin(), l->a.end(), [](const Json& c) { return c.str("state") == "made"; }); }), notes_first = (may & NOTES) && (!in_tale || (talk.aside && kept_some) || leaves()); const int given = notes_first ? may : may & ~NOTES;  // for a story the model is not told of the notes: else it looks for the story in them, and says that it is not there
-    std::optional<CodeTools> lab; if (may & CODE) { int n = 0; for (const Json& x : list("steps").a) if (const Json* l = x.find("run")) n += (int)l->a.size(); lab.emplace(code_tools(a, here, texts, n, emit, [&guard] { return guard == "read"; })); }
+    std::optional<CodeTools> lab; if (may & CODE) { int n = 0; for (const Json& x : list("steps").a) if (const Json* l = x.find("run")) n += (int)l->a.size(); lab.emplace(code_tools(a, here, texts, n, emit, [&guard] { return guard == "read"; })); lab->knows(text); for (const Json& m : msgs.a) { lab->knows(m.str("text")); if (const Json* l = m.find("sources")) lab->cites(*l); if (const Json* l = m.find("steps")) for (const Json& x : l->a) if (!x.find("run")) lab->knows(x.str("result")); } }
     const bool opened = !ask_first || (!think && !fmt_.call_alone);  // whether to search is asked before the reply is begun if it would begin differently
     std::vector<int> t = pending_;
     if (!goes_on) {
@@ -2132,6 +2132,7 @@ Json ChatEngine::answer(Answer& a) {
         if (begin.empty() && over && goes_on_with_it && !was_to && !lab->wrote() && CodeTools::of_making(wish)) was_to = true, begin = fmt_.call("write_file", number + 1, "path", "");  // told only, it wrote what it would make, and that nothing was made yet
         if (begin.empty() && names.size() > 1 && round + 1 < rounds && (found.find(" はまだ検索していない。続けて") != found.npos || found.find(" have not been searched for yet. Go on") != found.npos)) begin = first(number + 1, open_yet(found, "\n"));  // told only, it went on without them
         if (begin.empty() && search && ((!round && asked_notes) || (turned && !his_tasks)) && needs_web && sources.a.size() == had) { begin = first(number + 1); if (!only_notes && !turned) rounds++; }  // now as if there were no notes
+        if (lab) lab->knows(found), lab->cites(sources);
         mark_notes(); if (tools_too) { rounds = std::min(rounds + 1, 16); saved = 0; }  // one call for each change; what was made is written down soon
         // A page that is opened once more and has nothing to add ends the searching: some models would open it to the end.
         bool spent = !wanted.empty(); for (auto& x : wanted) {

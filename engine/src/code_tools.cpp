@@ -255,6 +255,27 @@ bool CodeTools::only_looks(const std::string& command) {
 
 static bool wants_arguments(const std::string& code) { static const std::regex r("\\bargv\\b|\\bargparse\\b"); return std::regex_search(code, r); }
 
+// Asked for a relay with frp, the real Qwen4 made up the name of the image, and wrote ${VPS_HOST} into a file that only frp reads. Neither can be seen by running it here: there is no Docker.
+std::string CodeTools::doubts(const std::string& path, const std::string& text, const std::vector<Workshop::File>& all, const std::string& known) {
+    static const std::regex image("(?:^|\\n)[ \\t]*(?:-[ \\t]+)?(?:image:|FROM)[ \\t]+[\"']?(?:docker\\.io/)?([a-z0-9._-]+(?:/[a-z0-9._-]+)+)"), value("\\$\\{([A-Z][A-Z0-9_]*)[^}\\n]*\\}"), config("\\.(toml|ini|cfg|conf|properties|json|ya?ml)$"), compose("(^|/)(docker-)?compose[^/]*\\.ya?ml$"), actions("(^|/)\\.(github|gitlab)[^/]*(/|$)");
+    std::string r; std::set<std::string> had;
+    for (std::sregex_iterator i(text.begin(), text.end(), image), e; i != e; ++i) if (const std::string x = (*i)[1]; known.find(x) == known.npos) had.insert(x);
+    if (!had.empty()) { for (auto& x : had) r += (r.empty() ? "" : ", ") + x; r = "Not known to exist: " + r + ". This name of an image stands in nothing that was found or said here. Look it up with web_search if that is possible, and mend the file if it is another one. If not, the user has to be told that it was not checked."; }
+    std::smatch m; const std::string name = path.substr(path.rfind('/') + 1);
+    if (std::regex_search(path, config) && !std::regex_search(path, compose) && !std::regex_search(path, actions) && std::regex_search(text, m, value) && std::none_of(all.begin(), all.end(), [&](auto& f) { return f.path != path && (f.data.find("envsubst") != f.data.npos || (f.data.find("sed ") != f.data.npos && f.data.find(name) != f.data.npos)); }))
+        r += (r.empty() ? "" : "\n") + ("Nobody puts a value in for ${" + m[1].str() + "} in " + path + ": docker compose does it only in its own file, not in one that it hands on. Either the setup script makes this file and fills the values in (envsubst or sed), or it is written in the way in which the program that reads it takes them from the environment.");
+    return r;
+}
+
+std::string CodeTools::with_sources(const std::string& path, const std::string& text, const std::map<int, std::pair<std::string, std::string>>& sources) {
+    static const std::regex prose("\\.(md|markdown|txt)$", std::regex::icase), number("\\[(\\d{1,3})\\](?![(:\\d])"); if (sources.empty() || !std::regex_search(path, prose)) return text;
+    std::set<int> named; std::istringstream in(text); bool code = false; for (std::string l; std::getline(in, l);) {
+        if (trimmed(l).starts_with("```")) { code = !code; continue; }
+        if (!code) for (std::sregex_iterator i(l.begin(), l.end(), number), e; i != e; ++i) if (const auto s = sources.find(std::stoi((*i)[1])); s != sources.end() && !s->second.second.empty() && text.find(s->second.second) == text.npos) named.insert(s->first); }
+    if (named.empty()) return text; std::string r = text; if (!r.ends_with('\n')) r += '\n'; r += std::any_of(text.begin(), text.end(), [](unsigned char x) { return x >= 0xE3 && x <= 0xE9; }) ? "\n## 出典\n\n" : "\n## Sources\n\n";
+    for (const int n : named) r += "- [" + std::to_string(n) + "] " + sources.at(n).first + " " + sources.at(n).second + "\n"; return r;
+}
+
 std::string CodeTools::call(const ChatFormat::Call& c, Json& done) { const std::string r = work(c, done); done_.push_back(done); return r; }
 std::string CodeTools::work(const ChatFormat::Call& c, Json& done) {
     const auto arg = [&](const char* k) { const auto i = c.args.find(k); return i == c.args.end() ? std::string() : i->second; };
@@ -273,8 +294,10 @@ std::string CodeTools::work(const ChatFormat::Call& c, Json& done) {
                 }
                 std::string text = bare(whole(arg("text"))); if (text.starts_with(path + ":\n")) text.erase(0, path.size() + 2);  // the name that read_file puts above a file, copied with it
                 if (!text.empty() && !text.ends_with('\n')) text += '\n';
+                text = with_sources(path, text, sources_);
                 done.set("text", text); tell("run", done); host_.change({{path, text}}, {}); wrote_ = true; Json made = Json::array(); made.a.push_back(path); done.set("code", 0); done.set("made", made); tell("outcome", Json::object({{"code", 0}, {"made", made}}));
-                return "Written: " + path + " (" + size_of(text.size()) + "). It was not run yet.";
+                std::string doubt = doubts(path, text, host_.files(), known_); if (!doubt.empty() && !doubted_.insert(doubt).second) doubt.clear();  // said once
+                return "Written: " + path + " (" + size_of(text.size()) + "). It was not run yet." + (doubt.empty() ? "" : "\n" + doubt);
             }
             if (c.name == "edit_file") {  // for the page and the checks it is the writing of the whole file, with what was changed in it
                 std::string to = path; if (to.starts_with("/work/")) to.erase(0, 6); while (to.starts_with("./")) to.erase(0, 2); const auto l = host_.files(); const auto f = std::find_if(l.begin(), l.end(), [&](auto& x) { return x.path == to; }); if (f == l.end()) throw std::runtime_error("There is no file " + path + ". " + there());

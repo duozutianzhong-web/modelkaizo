@@ -4,6 +4,8 @@
 #include <atomic>
 #include <functional>
 #include <optional>
+#include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -57,7 +59,13 @@ public:
     void keep_named(const std::string& answer, const std::string& wish, Json& done);
     void saw(std::string said) { said_ = std::move(said); }  // what the person has read of this answer: code that stands there is not written twice
 
+    void knows(const std::string& text) { known_ += text + "\n"; }  // what the user has written and what was found: names that stand there are not doubted
+
+    void cites(const Json& sources) { for (const Json& x : sources.a) if (const int n = (int)x.num("n"); n > 0 && !x.find("note")) sources_[n] = {x.str("title"), x.str("url")}; }  // what the numbers in a text stand for
     // --- For themselves
+    static std::string with_sources(const std::string& path, const std::string& text, const std::map<int, std::pair<std::string, std::string>>& sources);  // a text with numbers such as [1] gets the list of them at its end: outside of the conversation they say nothing
+    // What cannot be right, or was only guessed, in a file for another program: the name of an image that nothing has shown, and ${NAME} where nobody puts the value in. Empty: nothing.
+    static std::string doubts(const std::string& path, const std::string& text, const std::vector<Workshop::File>& all, const std::string& known);
     static std::string middle_cut(const std::string& s, size_t most);  // the first and the last half of `most` letters, whole letters, with what is missing between them
     static std::string has(const Workshop::State& s, bool far = false);  // the languages that are there and those that are not, and what of the user's, for the model. far: asked through the relay, so without his folder
     static std::vector<std::string> untried(const std::vector<Json>& runs);  // programs that were written and then not run once, by the `done` of all calls
@@ -77,7 +85,7 @@ public:
 private:
     std::string work(const ChatFormat::Call& c, Json& done);
     bool shown_above(const Json& done) const;
-    Host host_; std::string said_; bool wrote_ = false; int runs_ = 0, calls_ = 0, looks_ = 0, beyond_ = 0, shown_;  // beyond_: runs that were asked for after the last one
+    Host host_; std::string said_, known_; std::set<std::string> doubted_; std::map<int, std::pair<std::string, std::string>> sources_; bool wrote_ = false; int runs_ = 0, calls_ = 0, looks_ = 0, beyond_ = 0, shown_;  // beyond_: runs that were asked for after the last one
     bool refused_ = false, last_ = false, ran_ = false, last_good_ = true; int last_code_ = 0; std::string good_; int slips_ = 0; std::vector<Json> done_; std::vector<Workshop::File> built_;  // good_: the code of all runs that ended well, with the files that lay beside it
 };
 
