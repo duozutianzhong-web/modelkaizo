@@ -21,6 +21,9 @@ int main() {
     w.step_done("failed: ディスクがない"); check("a step has failed", w.plan[1].state == "failed" && w.plan[1].result == "ディスクがない" && w.open() == 2);
     check("another plan for the rest", w.lay("[\"直す\", \"もう一度試す\"]") && w.plan.size() == 4 && w.plan[0].state == "done" && w.plan[2].text == "直す" && w.open() == 2); w.step_done("a"); check("all of it", w.step_done("b") == "All steps are through." && w.open() == -1); w.add("足りない点を直す"); check("one more", w.open() == 4);
     std::string many; for (int i = 0; i < 40; i++) many += "step " + std::to_string(i) + "\n"; AgentWork x("a"); x.lay(many); check("twelve at most", x.plan.size() == 12);
+    { const auto steps = [](const char* p) { AgentWork y("a"); y.lay(p); return y.plan.size(); };
+      check("no step only for the report", steps("直す\n間違いのリストと修正内容を報告する") == 1 && steps("直す\n間違いの内容と直し方を報告する。") == 1 && steps("Mend it\nReport the faults to the user") == 1);
+      check("but one that does something stays", steps("直す\n動かした結果を報告する") == 2 && steps("直す\n速さを調べて報告する") == 2 && steps("調べる\nreport.md にまとめる") == 2 && steps("間違いを報告する") == 1 && steps("書く\n動かす\n表を作る") == 3); }
 
     { AgentWork c("原因を調べて"); c.lay("調べる\n直す"); c.step_done("原因は1行目"); c.step_done("failed: 直せない"); const std::string t = c.to_check("No files.\n"); check("the check sees what was found out", has(t, "- 原因は1行目\n- failed: 直せない\n") && !has(AgentWork("a").to_check("No files.\n"), "found out and noted")); }
     { AgentWork c("足し算のプログラムを作って"); c.lay("作る"); c.step_done("a.py を作った"); const std::string one = c.to_check("Made: a.py\n"); c.checks = 1; c.mend({"負の数: 間違う", "表: ない"}); const std::string two = c.to_check("Made: a.py\n");
