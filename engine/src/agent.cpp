@@ -126,11 +126,12 @@ static constexpr size_t kLacks = 4;  // as many as one step can mend
 std::vector<std::string> AgentWork::lacks(const std::string& said) const {
     static const std::regex nothing("^[(（]*(ok|なし|問題な|特にな|none)", std::regex::icase), open("^(\\[( |　|✗|✘|×|✕|✖|❌|)\\]|✗|✘|×|✕|✖|❌)\\s*");
     static const std::regex fine("(見当たらない|見当たりません|矛盾しない|矛盾(は)?ない|一致している|一致しています|言い切れない|範囲外(とする|である|だ|です)?|対象外(とする|である|だ|です)?|(要求|依頼|指示)(して|されて)いない|求められていない|(食い違い|不一致|矛盾|問題|誤り|間違い|不足)(は|も)(確認できない|見られない|見つからない|ありません)|余計な変更は(加え|し)ない|とはしない|問題(は)?ない|問題ありません|out of scope|not (asked for|required|requested|needed)|nothing is (missing|wrong))(。|\\.|\\)|）|\\s)*$", std::regex::icase);  // it opens a line and then says itself that nothing is to be done
+    static const std::regex doubt("(確認|検討|再考|区別|明示|言及|明確に)(する|す)?べき|確認(が|する)必要|かどうか(を|の)|望ましい|堅実|不明瞭|怪しい|とは言い難い|実害(が|は)?(ない|なし|出ない)|顕在化し(ない|てい)|伝わ(る|ら|って)|should be (checked|clarified|considered)|(it is |may be )unclear|no real harm", std::regex::icase);  // no fault that was shown, only a wish to look once more or to word the report in another way
     std::vector<std::string> r; std::istringstream in(said);
     for (std::string l; std::getline(in, l);) {
         l = trimmed(l); const bool point = l.starts_with("- ") || l.starts_with("* ") || l.starts_with("・"); if (point) l = trimmed(l.substr(l.starts_with("・") ? 3 : 2));
         const bool box = std::regex_search(l, open); if (box) l = std::regex_replace(l, open, ""); else if (!point || l.starts_with("[") || (l.find("->") == l.npos && l.find("→") == l.npos)) continue;
-        if (!l.empty() && !std::regex_search(l, nothing) && !std::regex_search(l, fine) && std::find(r.begin(), r.end(), l) == r.end()) r.push_back(l);
+        if (!l.empty() && !std::regex_search(l, nothing) && !std::regex_search(l, fine) && !std::regex_search(l, doubt) && std::find(r.begin(), r.end(), l) == r.end()) r.push_back(l);
     }
     if (r.size() > kLacks) r.resize(kLacks); return r;
 }
