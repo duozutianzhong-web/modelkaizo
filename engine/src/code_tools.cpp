@@ -125,7 +125,7 @@ const char* const CodeTools::kUse = R"T(You have a small PC of your own (Linux, 
 1. 頼まれたコードに、結果を print する小さなテスト(ふつうの場合と、空・0・負の数などの端の場合)を付けて実行する。試すコードは run_code の中にだけ書き、その前の文には書かない(同じものを二度書かない)。
 2. 出力を読む。エラーや思った結果との違いがあれば、原因を考えてコードを直し、もう一度実行する。実行は1回の返事で5回まで。
 3. 正しく動いたら、実行したコードをそのまま答えに一度だけ書き(前の文に書いてあれば、もう書かない)、何を試してどうなったかを一、二文で書く。
-What the PC prints is the truth, not what you expected. Say that code was run or tested only if it was, and give its real output. Use write_file and run_command only for something made of several files, or for a file that the user wants to have; change a file that is there already with edit_file. 頼まれた物がファイル(設定ファイル、スクリプト、文書など)なら、中身を答えに書かず、write_file で1つずつ作る。答えには、何のファイルかだけを書く。 実行の要らない質問(言葉の意味、考え方)には、そのまま答える。)T";
+What the PC prints is the truth, not what you expected. Say that code was run or tested only if it was, and give its real output. Use write_file and run_command only for something made of several files, or for a file that the user wants to have; change a file that is there already with edit_file. 頼まれた物がファイル(設定ファイル、スクリプト、文書など)なら、中身を答えに書かず、write_file で1つずつ作る。答えには、何のファイルかだけを書く。ほかの人がつなぐサーバー、Docker、Windowsのソフトなど、この仮想PCで動かせない物は、試すプログラムを書かずに、すぐ write_file で作り、「動かして確かめてはいない」と書く。 実行の要らない質問(言葉の意味、考え方)には、そのまま答える。)T";
 const char* const CodeTools::kUseBlocks = R"T(You have a small PC of your own (Linux) in which code is run. %p It has no window, and nobody types into it.
 プログラムを書く・直す・試す依頼では、答えの前に実行して確かめる。実行したいコードは、言語名の後に run と書いたコードブロックに書き、そこで止まる:
 ```python run
@@ -191,7 +191,7 @@ bool CodeTools::about(const std::string& question) {
         tv("番組|放送|コンサート|音楽会|運動会|式典|研修プログラム|ポイントプログラム|qrコード|バーコード|ドレスコード|コード進行|ギター|ピアノ|三角関数|二次関数|一次関数|指数関数|対数関数|微分|積分|証明");
     const bool block = s.find("```") != s.npos, lang = std::regex_search(wish, known), named = std::regex_search(wish, thing), works = std::regex_search(wish, does);
     if (std::regex_search(wish, only_word) && !block) return false;
-    if (!named && std::regex_search(wish, std::regex("調べて|検索して|look up|search the web")) && !block) return false;
+    if (!named && std::regex_search(wish, std::regex("調べて|検索して|look up|search the web")) && !std::regex_search(wish, std::regex("作っ|作る|作り|作れ|作成|書い|書け|実装|改善|直し|直せ|修正|(^|[^a-z])(write|make|create|implement|fix)(?![a-z])")) && !block) return false;  // to look something up and then to make something of it is work
     if (std::regex_search(wish, other) && !lang) return false;
     if (!lang && !block && std::regex_search(wish, tv)) return false;
     return works && (named || block || std::regex_search(wish, std::regex("python|パイソン|javascript|c言語|c\\+\\+|sqlite|正規表現|シェルスクリプト|bash|regex")));
@@ -232,6 +232,14 @@ std::string CodeTools::there() const {
         shown++; tables += "\n" + f.path + " begins:\n" + trimmed(middle_cut(whole(f.data.substr(0, std::min<size_t>(e, 4000))), 300));
     }
     return l.empty() ? "" : "In /work there are now: " + some(all) + "." + tables;
+}
+
+// A command that only looks at what is there: four of the five runs of an answer went into ls.
+static bool only_looks(const std::string& command) {
+    static const std::regex quiet("2>&1|[12]?> */dev/null"), sep("&&|\\|\\|?|;|\\n"), looks("\\s*((ls|find|cat|head|tail|wc|pwd|echo|tree|file|stat|which|grep|cd)\\b.*)?"), changes("[<>`]|\\$\\(|-delete|-exec");
+    const std::string s = std::regex_replace(command, quiet, ""); if (s.size() > 400 || std::regex_search(s, changes)) return false;
+    for (std::sregex_token_iterator i(s.begin(), s.end(), sep, -1), e; i != e; ++i) if (!std::regex_match(i->str(), looks)) return false;
+    return true;
 }
 
 static bool wants_arguments(const std::string& code) { static const std::regex r("\\bargv\\b|\\bargparse\\b"); return std::regex_search(code, r); }
@@ -288,7 +296,8 @@ std::string CodeTools::work(const ChatFormat::Call& c, Json& done) {
         job.files.push_back({own, code}); if (trimmed(input) != "-") job.input = input + (input.empty() || input.ends_with('\n') ? "" : "\n");
         if (!job.input.empty()) done.set("input", job.input);
     } else { job.command = whole(arg("command")); done.set("text", job.command); if (trimmed(job.command).empty()) return refuse("It was NOT run: there was no command in the call."); }
-    if (over() && !last_) return refuse("It was NOT run: no more runs are possible in this answer. Write the answer now, and say what works and what does not.");
+    if (host_.bounded && runs_ >= kRuns && !last_) { beyond_++; return refuse("It was NOT run: no more runs are possible in this answer. If a file that was asked for is still missing, write it now with write_file. Else write the answer now, and say what works, what does not and what was not run."); }
+    if (over() && !last_) return refuse("It was NOT run: nothing more can be called in this answer. Write the answer now, and say what works and what does not.");
     if (Json what = done; true) {
         what.set("files", names(job.files)); const auto yes = host_.allowed(what); if (!yes) { refused_ = true; return refuse("It was NOT run: the user was asked for permission and nobody answered. Say that the code was not run, and that it can be run once the user allows it."); }
         if (!*yes) { refused_ = true; return refuse("It was NOT run: the user did not allow it. Answer now without running anything, and say that the code was not run."); }
@@ -312,7 +321,8 @@ std::string CodeTools::work(const ChatFormat::Call& c, Json& done) {
     tell("outcome", end); for (auto& [k, v] : end.o) done.set(k, v); done.set("out", middle_cut(whole(r.out), 20000)); done.set("err", middle_cut(whole(r.err), 20000));
     if (r.code >= 0) { ran_ = true; last_code_ = r.code; last_good_ = r.code == 0 && !r.late && !r.stopped; if (last_good_) for (auto& f : job.files) if (f.data.size() < 200000) good_ += f.data + "\n"; }
     const bool slip = never_began(r) && slips_ < kSlips; if (slip) slips_++, runs_--;  // it does not count
-    std::string s = told(r) + trouble; if (r.code >= 0 && host_.bounded && runs_ >= kRuns) s += "\n\nThis was the last run in this answer. Write the answer now" + std::string(last_good_ ? "." : ". It ended with an error" + std::string(r.out.empty() ? " and printed nothing, so nothing was shown to work. Say so." : ": only what stands under Output above was tried. Every case that is not in that output was NOT tried: name those as not tried, and do not say that all is as expected.") + " Say what does not work yet."); else if (r.code >= 0 && !last_good_ && !r.stopped) s += "\n\nFind the cause, mend the code and run all of it again.";
+    else if (host_.bounded && c.name == "run_command" && looks_ < kLooks && only_looks(job.command)) looks_++, runs_--;
+    std::string s = told(r) + trouble; if (r.code >= 0 && host_.bounded && runs_ >= kRuns) s += "\n\nThis was the last run in this answer. If a file that was asked for is still missing, write it now with write_file: that is still possible. Else write the answer now" + std::string(last_good_ ? "." : ". It ended with an error" + std::string(r.out.empty() ? " and printed nothing, so nothing was shown to work. Say so." : ": only what stands under Output above was tried. Every case that is not in that output was NOT tried: name those as not tried, and do not say that all is as expected.") + " Say what does not work yet."); else if (r.code >= 0 && !last_good_ && !r.stopped) s += "\n\nFind the cause, mend the code and run all of it again.";
     else if (last_good_ && r.code == 0) s += host_.bounded ? "\n\nCompare this with what was asked for. If something is wrong or missing, mend it and run it again. If all is right, write the answer now, " + std::string(shown_above(done) ? "without the code: the user has it above already, just as it ran. Refer to it, and do not write it a second time." : "with the code just as it ran.") : "";
     static const std::regex install("Name does not resolve|name resolution|externally-managed|No matching distribution|ensurepip|pip: not found|No module named '?pip|apt(-get)?: not found|apk: ");
     static const std::regex reaches("Name does not resolve|name resolution|bad address|Network is unreachable|Network unreachable|Could not resolve|ENOTFOUND|EAI_AGAIN", std::regex::icase); const bool apart = host_.net && host_.apart && host_.apart();
@@ -393,9 +403,10 @@ bool CodeTools::shown_above(const Json& done) const {  // the code that ran, but
 
 bool CodeTools::of_files(const std::string& question) { static const std::regex r("フォルダ|ファイル|\\b(folder|file|directory)s?\\b|[^\\s/]\\.(csv|tsv|txt|md|json|py|js|c|cpp|html|xml|log|xlsx|docx|pdf|jpg|png)\\b", std::regex::icase); return std::regex_search(question, r); }
 std::string CodeTools::not_run(bool ja) { return ja ? "\n\n(プログラムからの確認: この返事では、コードは実行されていません。)" : "\n\n(From the program: no code was run in this answer.)"; }
+std::string CodeTools::none_made(bool ja) { return ja ? "\n\n(プログラムからの確認: この返事では、ファイルは1つも作られていません。)" : "\n\n(From the program: no file was made or changed in this answer.)"; }
 std::string CodeTools::closing(const std::string& answer, bool ja, Json* done, const std::string& above) {
     const bool claims = claims_run(answer);
-    if (!begun() && !claims && claims_files(answer)) return ja ? "\n\n(プログラムからの確認: この返事では、ファイルは1つも作られていません。)" : "\n\n(From the program: no file was made or changed in this answer.)";
+    if (!begun() && !claims && claims_files(answer)) return none_made(ja);
     if (!ran_) {  // it says so all the same: then what it shows is run now, and what really comes out stands behind its claim
         const std::string not_run = CodeTools::not_run(ja);
         if (!claims) return ""; if (!done || host_.asks || refused_ || !done_.empty() || blocks(answer).empty()) return not_run;

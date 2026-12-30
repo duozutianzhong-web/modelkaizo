@@ -18,7 +18,7 @@ public:
     static const std::vector<Function> kFunctions; static const char* const kUse;
     static std::string use(bool tools, const Workshop::State& s, bool far = false);  // one of these two, with what the PC has
     static const char* const kUseBlocks;  // for a model that knows no functions: it marks a code block that is to be run
-    static constexpr int kRuns = 5, kCalls = 24, kSlips = 3;  // in one answer. kSlips: runs whose program never began, which do not count
+    static constexpr int kRuns = 5, kCalls = 24, kSlips = 3, kLooks = 4;  // in one answer. kSlips: runs whose program never began, which do not count; kLooks: nor do those that only look at files
     static bool mine(const std::string& function);
     static bool runs(const std::string& function);
     static bool needs_pc(const ChatFormat::Call& c);  // something runs for it: a program, or a file in the folder of the user, which only the PC reaches
@@ -40,7 +40,7 @@ public:
     std::string there() const;  // what the model is told of the files that lie in /work; empty: none
     // Does it, and returns what the model reads of it. done: {tool, language, path, text, out, err, code, late, stopped, cut, seconds, why, made, gone}, for the page and the conversation.
     std::string call(const ChatFormat::Call& c, Json& done);
-    bool over() const { return (host_.bounded && (runs_ >= kRuns || calls_ >= kCalls)) || refused_; }  // the answer has to be written now
+    bool over() const { return (host_.bounded && (beyond_ > 1 || calls_ >= kCalls)) || refused_; }  // the answer has to be written now. After the last run files can still be written: a server of seven files stopped short of them
     bool begun() const { return ran_ || refused_ || !done_.empty(); }  // something was run or written, or was to be
     bool ran() const { return ran_; } bool good() const { return last_good_; }  // the last run ended well
     // What has to be said behind an answer: that it was not run, though it says so; that the last run failed; that the code shown is not the one that ran. Else empty.
@@ -60,6 +60,7 @@ public:
     static std::vector<std::string> failing(const std::vector<Json>& runs);  // programs that ended with an error or for their time when they were last started by name
     static bool of_files(const std::string& question);  // it speaks of files or a folder: if one is opened, that is work for the small PC, too
     static std::string not_run(bool ja);  // what is put behind an answer that claims a run without one
+    static std::string none_made(bool ja);  // and behind one that reports files which nobody wrote
     static bool claims_run(const std::string& answer);
     static bool claims_files(const std::string& answer);  // that files were made or changed; for an answer in which none was
     static std::vector<std::pair<std::string, std::string>> named(const std::string& answer);  // the blocks that stand under the name of a file: name and text
@@ -68,7 +69,8 @@ public:
 private:
     std::string work(const ChatFormat::Call& c, Json& done);
     bool shown_above(const Json& done) const;
-    Host host_; std::string said_; bool wrote_ = false; int runs_ = 0, calls_ = 0, shown_; bool refused_ = false, last_ = false, ran_ = false, last_good_ = true; int last_code_ = 0; std::string good_; int slips_ = 0; std::vector<Json> done_; std::vector<Workshop::File> built_;  // good_: the code of all runs that ended well, with the files that lay beside it
+    Host host_; std::string said_; bool wrote_ = false; int runs_ = 0, calls_ = 0, looks_ = 0, beyond_ = 0, shown_;  // beyond_: runs that were asked for after the last one
+    bool refused_ = false, last_ = false, ran_ = false, last_good_ = true; int last_code_ = 0; std::string good_; int slips_ = 0; std::vector<Json> done_; std::vector<Workshop::File> built_;  // good_: the code of all runs that ended well, with the files that lay beside it
 };
 
 }  // namespace mk

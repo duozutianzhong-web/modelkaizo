@@ -11,8 +11,8 @@ static int bad = 0;
 static void check(const std::string& what, bool ok) { if (!ok) bad++, std::printf("WRONG: %s\n", what.c_str()); }
 
 int main() {
-    for (const char* s : {"設定ファイルを作って。", "マイクラのサーバー立てて。", "docker-composeを改善して", "README.mdを書いて", "Pythonで素数を100個出すプログラムを書いて", "このコードのバグを直して", "リストを逆順にする関数を書いて", "Write a function that reverses a string.", "C言語でフィボナッチ数列を実装してください", "JavaScriptで配列の重複を消すコードがほしい", "```python\nprint(x)\n```\nエラーになる", "SQLで部署ごとの平均給与を出すクエリを書いて", "正規表現で郵便番号を取り出すものを作って", "二分探索のアルゴリズムをPythonで実装して、テストもして", "Can you fix this bug in my python script?", "数独を解くプログラムを作って", "一次関数のグラフの傾きを求めるPythonのコードを書いて"}) check(std::string("about code: ") + s, CodeTools::about(s));
-    for (const char* s : {"サーバーとは？", "docker composeって何", "家を建てて住みたい", "レストランのサーバーさんの仕事", "東京の天気は？", "Pythonとは？", "Python", "おすすめのPythonの本", "昨日のテレビのプログラムを教えて", "コードギアスの感想を書いて", "猫の物語を書いて", "バーコードの仕組みを教えてください", "ギターのコードをEmから始めて作って", "Rustで電卓を書いて", "PythonとJavaScriptの違い", "Pythonの最新版を調べて教えてください", "二次関数の問題を作って", "Excelのマクロを作って", "メールの返事を書いて", "What is a function?", "この文章を直して", "テストの点が悪かった。どうすればいい？"}) check(std::string("not about code: ") + s, !CodeTools::about(s));
+    for (const char* s : {"JSONの仕様を調べて、Pythonで読むものを作って", "設定ファイルを作って。", "マイクラのサーバー立てて。", "docker-composeを改善して", "README.mdを書いて", "Pythonで素数を100個出すプログラムを書いて", "このコードのバグを直して", "リストを逆順にする関数を書いて", "Write a function that reverses a string.", "C言語でフィボナッチ数列を実装してください", "JavaScriptで配列の重複を消すコードがほしい", "```python\nprint(x)\n```\nエラーになる", "SQLで部署ごとの平均給与を出すクエリを書いて", "正規表現で郵便番号を取り出すものを作って", "二分探索のアルゴリズムをPythonで実装して、テストもして", "Can you fix this bug in my python script?", "数独を解くプログラムを作って", "一次関数のグラフの傾きを求めるPythonのコードを書いて"}) check(std::string("about code: ") + s, CodeTools::about(s));
+    for (const char* s : {"Pythonの最新版を調べて", "サーバーとは？", "docker composeって何", "家を建てて住みたい", "レストランのサーバーさんの仕事", "東京の天気は？", "Pythonとは？", "Python", "おすすめのPythonの本", "昨日のテレビのプログラムを教えて", "コードギアスの感想を書いて", "猫の物語を書いて", "バーコードの仕組みを教えてください", "ギターのコードをEmから始めて作って", "Rustで電卓を書いて", "PythonとJavaScriptの違い", "Pythonの最新版を調べて教えてください", "二次関数の問題を作って", "Excelのマクロを作って", "メールの返事を書いて", "What is a function?", "この文章を直して", "テストの点が悪かった。どうすればいい？"}) check(std::string("not about code: ") + s, !CodeTools::about(s));
 
     check("a marked block", [] { const auto c = CodeTools::marked("まず試す。\n```python run\nprint(1)\n```"); return c.name == "run_code" && c.args.at("code") == "print(1)\n" && c.args.at("language") == "python"; }());
     check("a block that is not closed", CodeTools::marked("```python run\nprint(1)\n").name.empty()); check("a block that is not marked", CodeTools::marked("```python\nprint(1)\n```\n").name.empty()); check("a longer fence", CodeTools::marked("````c run\n```\n````").args["code"] == "```\n");
@@ -65,8 +65,10 @@ int main() {
             work = were; page.clear(); asked = 2;
         }
         check("a command is no program", t.closing("```bash\npip install a\ncd b\nls\n```\n", true).empty());
-        next.made.clear(); for (int i = 0; i < 3; i++) s = t.call(call("run_command", {{"command", "ls"}}), done);
-        check("the last one", t.over() && s.find("last run") != s.npos && got.files.size() == 1); s = t.call(call("run_command", {{"command", "ls"}}), done); check("no sixth", s.find("NOT run") != s.npos && done.num("code") == -1 && asked == 5);
+        next.made.clear(); for (int i = 0; i < 4; i++) s = t.call(call("run_command", {{"command", "find /work -type f 2>/dev/null | head -50 && echo \"---\"; ls -la"}}), done);
+        check("looking at files does not count, four times", s.find("last run") == s.npos && asked == 6); for (int i = 0; i < 3; i++) s = t.call(call("run_command", {{"command", "ls > a.txt"}}), done);
+        check("the last one", !t.over() && s.find("last run") != s.npos && got.files.size() == 1); s = t.call(call("run_command", {{"command", "ls"}}), done); check("no sixth", s.find("NOT run") != s.npos && done.num("code") == -1 && asked == 9 && !t.over());
+        s = t.call(call("write_file", {{"path", "/work/b.txt"}, {"text", "b"}}), done); check("but a file can still be written", s.find("Written: b.txt") != s.npos && !t.over()); t.call(call("run_command", {{"command", "ls"}}), done); check("asked for a run twice after the last one: over", t.over());
     }
     {
         CodeTools t(host); Json done; std::string s = t.call(call("write_file", {{"path", "src/a.py"}, {"text", "x = 1"}}), done); check("written", s.starts_with("Written") && work.back().data == "x = 1\n" && done.find("made")->a.size() == 1);
@@ -92,10 +94,10 @@ int main() {
     }
     {
         CodeTools t(host); Json done; const auto run = [&](const char* c) { return t.call(call("run_command", {{"command", c}}), done); }; work.clear();
-        next = {}; next.code = 127; next.err = "/bin/sh: line 0: gcc: not found\n"; for (int i = 0; i < 3; i++) run("gcc a.c"); next.code = 2; next.err = "cat: b: No such file\n"; run("cat b"); check("three slips do not count", !t.over());
+        next = {}; next.code = 127; next.err = "/bin/sh: line 0: gcc: not found\n"; for (int i = 0; i < 3; i++) run("gcc a.c"); next.code = 2; next.err = "cat: b: No such file\n"; run("python3 b"); check("three slips do not count", !t.over());
         next = {}; next.code = 0; next.made = {{"sort", "\x7f" "ELF.."}, {"a.o", "x"}, {"__pycache__/a.pyc", "x"}, {"out.txt", "1"}}; std::string s = run("make"); check("what was built is not kept", work.size() == 1 && work[0].path == "out.txt" && s.find("this answer only: sort, a.o") != s.npos && done.find("made")->a.size() == 1);
-        next = {}; next.code = 0; next.gone = {"a.o"}; run("./sort"); check("but it is there for the next run", got.files.size() == 4); run("ls"); check("until it is deleted", got.files.size() == 3 && !t.over());
-        next = {}; next.code = 1; next.out = "case 1 ok\n"; s = run("sh test.sh"); check("a last run that fails", t.over() && s.find("NOT tried") != s.npos && s.find("last run") != s.npos); check("and a claim after it", t.closing("すべてテストしました。", true).find("終わりまで動いていません") != s.npos);
+        next = {}; next.code = 0; next.gone = {"a.o"}; run("./sort"); check("but it is there for the next run", got.files.size() == 4); run("true"); check("until it is deleted", got.files.size() == 3 && !t.over());
+        next = {}; next.code = 1; next.out = "case 1 ok\n"; s = run("sh test.sh"); check("a last run that fails", !t.over() && s.find("NOT tried") != s.npos && s.find("last run") != s.npos); check("and a claim after it", t.closing("すべてテストしました。", true).find("終わりまで動いていません") != s.npos);
     }
     {
         const auto wrote = [](const char* path, const char* text) { Json m = Json::array(); m.a.push_back(path); return Json::object({{"tool", "write_file"}, {"path", path}, {"text", text}, {"code", 0}, {"made", m}}); }; const auto ran = [](const char* c, int code = 0) { return Json::object({{"tool", "run_command"}, {"text", c}, {"code", code}}); };
