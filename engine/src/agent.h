@@ -48,6 +48,7 @@ public:
     void lay_away();  // the plan for a goal that is about what is not here: a model planned to search for it, step after step, and made it up in the end
     // The answer for the model. The open step ends. Its rounds stay in `now` as long as the memory has room for them; once they are forgotten, its result is what remains.
     std::string step_done(const std::string& result, bool failed = false);
+    bool built() const;  // whether it wrote or changed a program or a page
     std::vector<std::string> untried() const;
     std::vector<std::string> tidy(const std::vector<std::string>& there);  // what it made only for trying and is to be deleted at the end: notes that in the record      // programs that it has written and never run
     void add(const std::string& step);             // one that a check has asked for
