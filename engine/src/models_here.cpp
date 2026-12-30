@@ -96,6 +96,7 @@ void remove(const std::string& id) {  // throws if it cannot
     fs::remove(fs_path(at + ".guess")); fs::remove(fs_path(at)); gone(at); forget(id);
 }
 void remove_begun(const std::string& id) { const std::string at = home(id); for (auto& p : begun(id)) fs::remove(fs_path(p)); std::error_code ec; fs::remove(fs_path(in(at, kAgain)), ec); forget(id); }  // the folder only if it is empty
+uint64_t arrived(const std::string& id, const Source& x, const std::string& to) { uint64_t n = loaded_before(x, to); for (auto& p : begun(id)) if (p.find(".mkp.guess") != p.npos) n += size_of(p); return n; }  // of the model itself: a plan for it is nothing to go on from
 void swap(const std::string& id) {  // table first; what is left there after a power cut comes the next time
     const std::string at = home(id), from = in(at, kAgain); std::vector<std::string> names; if (const Source* x = source(id)) { for (auto& f : x->files) names.push_back(in_folder("", f)); if (x->guess.size) names.push_back(x->name() + ".mkp.guess"); names.push_back(x->name() + ".mkp"); } else names = {"vision.gguf"};
     for (auto& n : names) if (there(in(from, n))) replace_file(in(from, n), in(at, n));
@@ -157,7 +158,7 @@ void run() {
         if (again) to_keep["model-swap"] = id; if (model && s.model.empty()) to_keep["model-try"] = in_settings(file(id));  // beside another one it only lies there
         places::change_settings(to_keep); const bool used = again && !(model && s.model.empty()) ? id == id_of(s.model) || (id == "eyes" && !s.model.empty() && with_eyes()) : model ? s.model.empty() : !s.model.empty() && with_eyes();
         if (used) s.step = start_again(called(id) + "を使えるようにして、始め直します。"); else { if (again) { swap(id); places::change_settings({{"model-swap", ""}}); } s.step.clear(); s.id.clear(); }
-    } catch (const std::exception& e) { std::lock_guard<std::mutex> l(s.m); std::error_code ec; if (again) fs::remove(fs_path(to), ec); s.step.clear(); s.id.clear(); s.why = s.stop ? "" : why_not(e); try { places::change_settings({{"model-fetch", ""}}); forget(id); } catch (const std::exception& x) { std::fprintf(stderr, "%s\n", x.what()); } }
+    } catch (const std::exception& e) { std::lock_guard<std::mutex> l(s.m); std::error_code ec; if (again) fs::remove(fs_path(to), ec); s.step.clear(); s.id.clear(); s.why = s.stop ? "" : why_not(e); try { places::change_settings({{"model-fetch", ""}}); if (from && s.stop && !arrived(id, *from, to)) remove_begun(id); forget(id); } catch (const std::exception& x) { std::fprintf(stderr, "%s\n", x.what()); } }
     places::arriving--;
 }
 void make() {  // from a GGUF file of his own, beside it

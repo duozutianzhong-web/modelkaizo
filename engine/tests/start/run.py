@@ -4,7 +4,7 @@ import hashlib, http.server, json, os, re, shutil, socket, subprocess, sys, temp
 import numpy as np, gguf
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')); from tools import at_home
 from window import window
-program = os.path.abspath(sys.argv[1]); here = os.path.dirname(os.path.abspath(__file__)); tiny = os.path.join(here, '..', 'tiny', 'make_tiny.py'); port = 18573; bad = 0; asked = []; files = {}; halts = []
+program = os.path.abspath(sys.argv[1]); here = os.path.dirname(os.path.abspath(__file__)); tiny = os.path.join(here, '..', 'tiny', 'make_tiny.py'); port = 18573; bad = 0; asked = []; files = {}; halts = []; refuses = []
 sys.stdout.reconfigure(encoding='utf-8')  # what the program says is Japanese, whatever the console can show
 
 class Hub(http.server.BaseHTTPRequestHandler):
@@ -20,6 +20,7 @@ class Hub(http.server.BaseHTTPRequestHandler):
         if path.startswith('/some/'): return self.send(302, Location='/store/' + path.split('/resolve/c0ffee/')[1])
         body = files.get(urllib.parse.unquote(path[len('/store/'):]))
         if body is None: return self.send(404)
+        if any(map(os.path.exists, refuses)): return self.send(503)  # from the moment on that this file is there
         start, end = (self.headers.get('Range') or 'bytes=0-').split('=')[1].split('-'); start, end = int(start), min(len(body), int(end or len(body)) + 1); first = sum(a[0] == self.path for a in asked) == 1
         self.send_response(206 if self.headers.get('Range') else 200); self.send_header('Content-Length', end - start)
         if self.headers.get('Range'): self.send_header('Content-Range', f'bytes {start}-{end - 1}/{len(body)}')
@@ -138,6 +139,15 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     now = re.sub('(?m)^model=', 'model-try=', says()); open(told, 'w', encoding='utf-8').write(now); now = stopped(), stopped(); p, text, ask = begin(halb); r = ask('models')[1]; check('after two such starts the page opens without it, and says why', 'model-trying=2' in now[1] and ask('status')[1].get('none') and '始められなかった' in r.get('why', ''), f'{now} {r}')
     try: get(ask, 'tiny'); through(ask); p.kill(); p.wait(); p, text, ask = begin(halb); check('and one that is loaded again then is used', not ask('status')[1].get('none') and sorted(os.listdir(os.path.join(halb, 'models'))) == ['tiny model.mkp'], text + says())
     finally: p.kill(); p.wait()
+    # What is stopped before the first byte of the model is there leaves nothing
+    p, text, ask = begin(lies); refuses.append(os.path.join(at, 'tiny model.mkp.part.plan'))
+    try:
+        get(ask, 'tiny')
+        for _ in range(200):
+            if begun := os.path.exists(refuses[0]): break
+            time.sleep(0.05)
+        ask('models', {'stop': True}); m = through(ask); check('one that is stopped before anything has come leaves nothing', begun and 'job' not in m and not m.get('why') and 'tiny model' not in {x['id'] for x in m['list']} and not [x for x in os.listdir(at) if 'tiny' in x], str([begun, m, os.listdir(at)]))
+    finally: refuses.clear(); p.kill(); p.wait()
     # What is being loaded stays noted, also if what is left of others is cleared away before the first piece is there
     os.environ['MK_DAY'] = '0.01'; p, text, ask = begin(lies); del os.environ['MK_DAY']; waits = os.path.join(d, 'waits'); open(waits, 'w').close(); halts.append(waits); lost = os.path.join(lies, 'downloads.json')
     try:
