@@ -95,7 +95,7 @@ std::string size_of(size_t n) { return std::to_string(n) + (n == 1 ? " byte" : "
 
 const std::vector<Function> CodeTools::kFunctions = {
     {"run_code", "Run a program in your small PC and get what it prints, its errors and its exit code.", {{"language", "python, javascript, c, c++, shell or sql"}, {"input", "What the program reads from its standard input. None: -"}, {"code", "The whole program, with tests of your own that print what comes out"}}},
-    {"write_file", "Write a file into /work, in place of one with that name. It stays there for later runs, and the user gets it.", {{"path", "Such as main.py or src/util.c"}, {"text", "All of the file"}}},
+    {"write_file", "Write a file into /work, in place of one with that name. It stays there for later runs, and the user gets it. The user can open an HTML page here, but without the internet: put nothing from a CDN into it.", {{"path", "Such as main.py or src/util.c"}, {"text", "All of the file"}}},
     {"read_file", "Read a text file in /work.", {{"path", "Its path. Of a long one the next part comes with #2, #3 behind it: report.txt#2"}}},
     {"run_command", "Run a command line with sh in /work, such as python3 main.py or make && ./test.", {{"command", "The command line"}}}};
 const char* const CodeTools::kUse = R"T(You have a small PC of your own (Linux, folder /work) in which you can run code. %p It has no window and nobody types into it: programs that ask for input get it from the argument input.
