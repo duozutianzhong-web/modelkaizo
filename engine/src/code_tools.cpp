@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <cstring>
 #include <regex>
 #include <set>
 #include <sstream>
@@ -363,9 +364,9 @@ bool CodeTools::claims_files(const std::string& answer) {
 std::vector<std::pair<std::string, std::string>> CodeTools::named(const std::string& answer) {
     static const std::regex line("^(?:#+ +|[-*] +)?(?:`|\\*|「|ファイル|:|：| |\\(?\\d+[.)] +)*((?:[\\w.-]+/|/work/)*[\\w.-]+)(?:`|\\*|」)*(?: *(?:\\([^()]*\\)|（.*）))?(?:`|\\*|:|：| )*$"),
         file("^(?:.*/)?(?:Dockerfile|Makefile|\\.gitignore|\\.dockerignore|\\.env(?:\\.\\w+)?|[\\w.-]+\\.(?:py|js|mjs|ts|tsx|jsx|html?|css|sh|bat|cmd|ps1|ya?ml|json|toml|ini|cfg|conf|env|md|txt|csv|tsv|sql|c|cc|cpp|h|hpp|java|kt|go|rs|rb|php|xml|svg|properties|service|template|example|gradle))$", std::regex::icase);
-    std::vector<std::pair<std::string, std::string>> r; std::istringstream in(answer); std::string before, name, text; size_t ticks = 0, depth = 0; bool md = false;
-    for (std::string l; std::getline(in, l);) {
-        const std::string t = trimmed(l); const size_t n = t.starts_with("```") ? std::min(t.find_first_not_of('`'), t.size()) : 0; const std::string info = n ? trimmed(t.substr(n)) : "";
+    std::vector<std::pair<std::string, std::string>> r; std::vector<std::string> lines; { std::istringstream in(answer); for (std::string l; std::getline(in, l);) lines.push_back(l); } std::string before, name, text; size_t ticks = 0, depth = 0; bool md = false;
+    for (size_t at = 0; at < lines.size(); at++) {
+        const std::string &l = lines[at], t = trimmed(l), then = at + 1 < lines.size() ? trimmed(lines[at + 1]) : ""; const size_t n = t.starts_with("```") ? std::min(t.find_first_not_of('`'), t.size()) : 0; const std::string info = n ? trimmed(t.substr(n)) : "";
         if (!ticks) {
             if (!n) { if (!t.empty()) before = t; continue; }
             ticks = n; depth = 0; md = info.starts_with("markdown") || info.starts_with("md"); text.clear(); name.clear(); std::smatch m;
@@ -373,7 +374,7 @@ std::vector<std::pair<std::string, std::string>> CodeTools::named(const std::str
             else if (before.size() < 200 && std::regex_match(before, m, line) && std::regex_match(m[1].str(), file)) name = m[1];
             continue;
         }
-        if (n >= ticks && md && !info.empty()) depth++;  // a block within a text in Markdown
+        if (n >= ticks && md && (!info.empty() || (!depth && !then.empty() && then[0] != '#' && !then.starts_with("---") && !then.starts_with("```")))) depth++;  // a block within a text in Markdown; what stands right behind the end of one is a heading or an empty line
         else if (n >= ticks && info.empty()) {
             if (!depth) {
                 if (name.starts_with("/work/")) name.erase(0, 6); while (name.starts_with("./")) name.erase(0, 2);
@@ -386,9 +387,22 @@ std::vector<std::pair<std::string, std::string>> CodeTools::named(const std::str
     }
     return r;
 }
+static const std::regex kOrder("作って|作る|作れ|作り|作成|書いて|書け|実装|改善|用意|直して|直せ|修正|変更|立てて|組んで|\\b(build|create|write|make|implement|improve|fix|set up|change)\\b", std::regex::icase);
+// 「では、ファイルを作成します。」: the real Qwen4 went on with their contents as plain text, or with the same table again, and made none.
+bool CodeTools::to_files(const std::string& line) {
+    static const std::regex ja("(ファイル|スクリプト|フォルダ|一式|[A-Za-z0-9_]\\.(py|js|ts|html|css|sh|bat|ps1|ya?ml|json|toml|ini|conf|env|md|txt|template)`? ?)(一式|群|全部|すべて|全て)?(を|の)?(、|順に|順番に|順次|1つずつ|一つずつ|新しく|新規に|新規|実際に)*((作成|生成|作り|書き出し|書き|用意)(を開始し|を始め|し|始め|)(ます|ていきます|ましょう)|(作って|書いて)いきます)(。|:|：|!|！)?$"),
+        en("^((ok|okay|now|first|next|then|so|great|good|alright|and),? )*(let me|let's|i('ll| will| am going to|'m going to)) ((now|first|then) )?(create|write|make|generate|build)\\b[^.]{0,60}\\b(files?|scripts?|project)\\b[^.]{0,40}[.:!]?$", std::regex::icase);
+    std::string s = trimmed(line); if (s.empty() || s.size() > 400 || s[0] == '#' || s[0] == '|') return false;
+    for (const char* x : {"それでは", "では"}) if (s.starts_with(x)) s.erase(0, std::strlen(x));
+    for (const char* x : {"は", "が", "ません", "ください", "場合", "すると", "コマンド"}) if (s.find(x) != s.npos) return false;  // what a program does, or what he is to do
+    return std::regex_search(s, ja) || std::regex_search(s, en);
+}
+bool CodeTools::of_making(const std::string& wish) {
+    static const std::regex what("ファイル|フォルダ|サーバー|プロジェクト|一式|アプリ|サイト|[A-Za-z0-9_*]\\.(py|js|ts|html|css|sh|bat|ps1|ya?ml|json|toml|ini|conf|env|md|template)|\\b(files?|folder|project|server|app|site)\\b", std::regex::icase), only("(コード|ファイル|設定)(だけ|のみ)?(を|)(見せて|教えて|説明)");
+    return std::regex_search(wish, kOrder) && std::regex_search(wish, what) && !std::regex_search(wish, only);
+}
 void CodeTools::keep_named(const std::string& answer, const std::string& wish, Json& done) {
-    static const std::regex order("作って|作る|作れ|作り|作成|書いて|書け|実装|改善|用意|直して|直せ|修正|変更|立てて|組んで|\\b(build|create|write|make|implement|improve|fix|set up|change)\\b", std::regex::icase);
-    if (begun() || !std::regex_search(wish, order)) return; const auto there = host_.files();
+    if (begun() || !std::regex_search(wish, kOrder)) return; const auto there = host_.files();
     for (auto& [path, text] : named(answer)) {
         const auto old = std::find_if(there.begin(), there.end(), [&, p = path](auto& f) { return f.path == p; }); if (old != there.end() && (text.size() * 10 < old->data.size() * 7 || text == old->data)) continue;
         Json d; ChatFormat::Call c; c.name = "write_file"; c.args = {{"path", path}, {"text", text}}; try { call(c, d); done.a.push_back(d); } catch (const std::exception&) {} if (over()) return;

@@ -98,6 +98,7 @@ public:
     std::vector<Bit> push(const std::string& text, const std::string& mark);
     std::string held() { return std::move(held_); }  // at the end: text that could have become a call
     void answer() { part_ = TEXT; heading_ = false; skip_.clear(); }  // the thought was ended from outside
+    void call() { part_ = CALL; said_ = true; heading_ = false; skip_.clear(); held_.clear(); }  // and so was the text: from here a call goes on that was begun for the model
     Part part() const { return part_; }
     bool within() const { return !heading_ && held_.empty(); }  // a part, not between two of them
     bool over() const { return over_; }              // the last token was the end of the reply

@@ -209,7 +209,9 @@ std::string AgentWork::closing(const std::string& report, const std::vector<std:
     if (away) say("あなたのPCの中のファイルは、見ても変えてもいません。使わせるには、会話に添付するか、「設定」の「仮想PC」で使わせるフォルダを選んでください。", "nothing on your own PC was seen or changed. Attach the files, or choose a folder for the virtual PC in the settings.");
     // Names of files in the report that say they are there.
     std::set<std::string> named; const std::regex name("`(?:/work/)?([^`\\s/][^`\\s]*\\.[A-Za-z][A-Za-z0-9]{0,4})`"); for (std::sregex_iterator i(report.begin(), report.end(), name), e; i != e; ++i) named.insert((*i)[1]);
-    std::string none; for (auto& n : named) if (std::none_of(files.begin(), files.end(), [&](auto& f) { return f == n || f.ends_with("/" + n); }) && goal.find(n) == goal.npos && n.find('(') == n.npos && n.find("://") == n.npos && std::regex_search(n, std::regex("\\.(txt|md|csv|json|py|js|c|cpp|h|html|css|sql|sh|png|svg|xml|yaml|yml|ini|log|tsv)$"))) none += (none.empty() ? "" : ", ") + n;
+    static const std::regex later("ダウンロード|初回|起動(後|時|すると|したら)|自動(で|的に)|生成され|download|first (start|run)|generated", std::regex::icase);  // `eula.txt`, which the server writes when it is first started
+    std::set<std::string> here; { std::istringstream in(report); for (std::string x; std::getline(in, x);) if (!std::regex_search(x, later)) for (auto& n : named) if (x.find("`" + n + "`") != x.npos || x.find("/" + n + "`") != x.npos) here.insert(n); }
+    std::string none; for (auto& n : here) if (std::none_of(files.begin(), files.end(), [&](auto& f) { return f == n || f.ends_with("/" + n); }) && goal.find(n) == goal.npos && n.find('(') == n.npos && n.find("://") == n.npos && std::regex_search(n, std::regex("\\.(txt|md|csv|json|py|js|c|cpp|h|html|css|sql|sh|png|svg|xml|yaml|yml|ini|log|tsv)$"))) none += (none.empty() ? "" : ", ") + n;
     if (!none.empty()) say("次のファイルはありません: " + none, "these files are not there: " + none);
     return s;
 }

@@ -47,6 +47,7 @@ int main() {
     check("nothing was run", has(w.closing("テストしました。すべて通りました。", {}), "実行されていません")); w.ran = true; check("it was run", w.closing("テストしました。すべて通りました。", {}).empty()); w.good = false; check("but not well", has(w.closing("実行して確認しました。", {}), "最後の実行"));
     check("no search", has(w.closing("ネットで調べた結果です。", {}), "ネットは調べていません") && w.closing("ネットは調べていません。", {}).empty()); w.searches.a.push_back("x"); check("a search", w.closing("ネットで調べた結果です。", {}).empty());
     check("files", has(w.closing("`a.py` と `b.csv` を作りました。", {"src/a.py"}), "b.csv") && !has(w.closing("`a.py` と `b.csv` を作りました。", {"src/a.py"}), "a.py") && w.closing("`list.sort()` を使う。", {}).empty());
+    check("not what somebody else's program makes later", w.closing("1. `server.jar` をダウンロードする\n2. 初回起動後、`eula.txt` を直す", {}).empty() && has(w.closing("初回起動後に `eula.txt` を直す。\n`eula.txt` も作りました。", {}), "eula.txt"));
 
     { AgentWork u("a"); for (const char* f : {"a.py", "tmp_old.py", "b/tmp_x.csv"}) { Json m = Json::array(); m.a.push_back(f); u.log.a.push_back(Json::object({{"step", 1}, {"run", Json::object({{"tool", "write_file"}, {"made", m}})}})); }
       check("what was only for trying goes at the end", u.tidy({"a.py", "tmp_old.py", "b/tmp_x.csv", "tmp_his.txt"}) == std::vector<std::string>{"tmp_old.py", "b/tmp_x.csv"} && u.log.a.back().find("run")->find("gone")->a.size() == 2); }

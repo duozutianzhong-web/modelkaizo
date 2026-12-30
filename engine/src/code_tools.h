@@ -59,6 +59,8 @@ public:
     static std::vector<std::string> untried(const std::vector<Json>& runs);  // programs that were written and then not run once, by the `done` of all calls
     static std::vector<std::string> failing(const std::vector<Json>& runs);  // programs that ended with an error or for their time when they were last started by name
     static bool of_files(const std::string& question);  // it speaks of files or a folder: if one is opened, that is work for the small PC, too
+    static bool to_files(const std::string& line);     // a line of an answer that says: now I make the files
+    static bool of_making(const std::string& wish);    // files are to be made
     static bool only_looks(const std::string& command);  // a command that only looks at what is there
     static std::string not_run(bool ja);  // what is put behind an answer that claims a run without one
     static std::string none_made(bool ja);  // and behind one that reports files which nobody wrote

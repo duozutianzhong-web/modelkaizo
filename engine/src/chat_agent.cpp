@@ -102,7 +102,7 @@ Json ChatEngine::work_as_agent(Answer& a) {
         if (!w.of_notes.a.empty()) { Json l = w.of_notes; l.a.push_back(Json::object({{"think", ""}, {"text", report.empty() ? AgentWork::summary(shape()) : report}})); r.set("steps", l); }  // so that nothing of the notes goes out later
         return r; };
     const auto save = [&](bool broken) { w.seconds = had + now_s() - begun; if (!w.guard.empty()) chat.set("notes", w.guard); { std::lock_guard<std::mutex> l(queue_); if (!a.gone) files.keep_agent(finished ? "" : w.kept()); } msgs.a.resize(at + 1); msgs.a.push_back(reply(broken)); return keep(a, chat); };
-    bool first_plan = true, sent_out = false, search_now = false; const auto tell_plan = [&] { Json j = Json::object({{"type", "plan"}, {"steps", w.shown()}}); if (std::exchange(first_plan, false)) j.set("log", w.log), j.set("sources", w.sources), j.set("searches", w.searches); emit(j);  // the first one tells what was done before
+    bool first_plan = true, sent_out = false, search_now = false, call_now = false; const auto tell_plan = [&] { Json j = Json::object({{"type", "plan"}, {"steps", w.shown()}}); if (std::exchange(first_plan, false)) j.set("log", w.log), j.set("sources", w.sources), j.set("searches", w.searches); emit(j);  // the first one tells what was done before
         std::lock_guard<std::mutex> l(queue_); at_step_ = w.open() + 1; steps_ = (int)w.plan.size(); };
     const auto phase = [&](const char* p) { emit(Json::object({{"type", "phase"}, {"phase", p}, {"round", w.rounds}, {"rounds", may.rounds}, {"seconds", had + now_s() - begun}, {"limit", may.minutes * 60}})); };
     const auto count = [&](const Spoken& s) { made += s.made; gen_s += s.seconds; read_n += s.read; read_s += s.read_s; };
@@ -153,6 +153,7 @@ Json ChatEngine::work_as_agent(Answer& a) {
         int step = w.open(); if (step < 0) { w.phase = w.nothing() ? AgentWork::REPORT : AgentWork::CHECK; continue; }
         phase("work"); std::vector<int> t; ChatFormat::Pieces open; if (st_ && st_->len() + (int64_t)pending_.size() > kFull * m_.opt.context) anew = true;
         if (search_now) anew = true, open = fmt_.call("web_search", number, "goal", "");  // it only says what for
+        if (std::exchange(call_now, false)) anew = search_now = true, open = fmt_.call("", number, "", "");  // it says which one
         if (std::exchange(finish_now, false)) anew = search_now = true, open = fmt_.call("step_done", number, "result", "");  // it only says what came out
         if (anew) {
             ChatWriter x = fresh(w.to_work(lab.there()), think, known); bool after = false;
@@ -193,8 +194,8 @@ Json ChatEngine::work_as_agent(Answer& a) {
         if (moved && !next_step()) { if (!save(true)) return {}; continue; }
         const bool ja = in_japanese(w.goal); Json call = Json::array(); for (auto& [mark, x] : s.call) { Json y = Json::array(); y.a = {mark, x}; call.a.push_back(y); }
         if (l.empty()) {  // it only talks
-            if (++idle > 1 && !s.text.empty()) { found = s.over ? w.step_done(ja ? "同じ文の繰り返しになって進まなかった" : "It went round in circles", true) : w.step_done(CodeTools::middle_cut(s.text, 600)); moved = true; if (!next_step()) { save(true); continue; } } else
-            found = !asked.empty() ? "That call was not complete, and nothing was done. Call the function again, with less in it if it was long." : "Step " + std::to_string(step + 1) + " is still open: " + w.plan[step].text + "\nGo on with a function. If the step is finished, call step_done with its result.";
+            if (++idle > 1 && !s.text.empty()) { found = s.over ? w.step_done(ja ? "同じ文の繰り返しになって進まなかった" : "It went round in circles", true) : w.step_done(CodeTools::middle_cut(s.text, 600)); moved = true; if (!next_step()) { save(true); continue; } } else if (idle > 3) { found = w.step_done(ja ? "モデルから何も返ってこなかった" : "Nothing came from the model", true); moved = true; if (!next_step()) { save(true); continue; } } else
+            call_now = !think && s.text.empty(), found = !asked.empty() ? "That call was not complete, and nothing was done. Call the function again, with less in it if it was long." : "Step " + std::to_string(step + 1) + " is still open: " + w.plan[step].text + "\nGo on with a function. If the step is finished, call step_done with its result.";
         } else if (!moved) {
             idle = 0; const int times = w.same(asked, found); if (times >= 5) { w.step_done(ja ? "同じことを繰り返して進まなかった" : "It went round in circles", true); w.phase = AgentWork::REPORT; w.log.a.push_back(Json::object({{"step", step + 1}, {"say", ja ? "同じ操作を繰り返したので、ここで止めました。" : "It repeated itself, so it was ended here."}})); tell_plan(); save(true); continue; }
             if (times >= 3) found += "\n\nThis is the same call with the same result for the " + std::to_string(times) + "th time. Do something else: another way, a smaller piece, or step_done with failed: and why.";
