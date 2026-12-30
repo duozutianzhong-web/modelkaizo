@@ -65,6 +65,7 @@ public:
     int shut = 0;                                 // for so many minutes the web cannot be searched; not kept
     static bool of_his(const std::string& goal);  // it is about files that lie on the person's own PC
     std::vector<std::string> lacks(const std::string& said) const;  // what a check has found; empty: all is right
+    bool enough(const std::string& said) const;  // while a check is written: more of it would not be used, or it says the same again
     static std::string shorter(const Json& now, size_t i);          // the result of round i, cut if it is an older one
 
     // --- Whether it gets anywhere

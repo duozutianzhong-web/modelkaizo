@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <functional>
 #include <regex>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 
@@ -62,7 +63,7 @@ std::string AgentWork::to_work(const std::string& files) const {
 std::string AgentWork::to_check(const std::string& contents) const {
     std::string later, found; for (auto& x : wishes) later += "\n- " + x; for (auto& p : plan) if (!p.result.empty()) found += "- " + (p.state == "failed" ? "failed: " : std::string()) + p.result + "\n";
     return "You see this work for the first time and check it. You did not do it yourself.\n\nWhat was asked for, in the user's own words:\n" + goal + "\n" + (later.empty() ? "" : "\nAnd later:" + later + "\n") + "\nWhat there is:\n" + contents + (found.empty() ? "" : "\nWhat was found out and noted during the work (what was only to be found out or explained is told to the user from this; what was to be made has to be above):\n" + found) +
-        "\nFirst take the request apart: every single thing it asks for, also each half of an \"and\" or a \"both ways\", gets a line of its own. Look for each in what there is, not in what a comment claims:\n[x] what was asked for: where it is\n[ ] what was asked for: what is missing or wrong, and what has to be changed\nA line with [ ] is work for someone: none for what is right, or for what nobody asked for.\nDo numbers and names agree with what they were taken from, as far as it can be seen here? What cannot be seen here is not missing for that. " + (shut ? "The web cannot be searched any more now: what only a search could mend is no line with [ ]. " : "") + "Only what the request itself asks for counts, not what could be nicer. Write these lines and nothing else." + in_words(goal);
+        "\nFirst take the request apart: every single thing it asks for, also each half of an \"and\" or a \"both ways\", gets a line of its own. Look for each in what there is, not in what a comment claims:\n[x] what was asked for: where it is\n[ ] what was asked for: what is missing or wrong, and what has to be changed\nA line with [ ] is work for someone: none for what is right, or for what nobody asked for.\nDo numbers and names agree with what they were taken from, as far as it can be seen here? What cannot be seen here is not missing for that. " + (shut ? "The web cannot be searched any more now: what only a search could mend is no line with [ ]. " : "") + "Only what the request itself asks for counts, not what could be nicer. Write at most 4 lines with [ ], the weightiest first, each one once, and nothing else than these lines." + in_words(goal);
 }
 std::string AgentWork::to_report(const std::string& contents) const {
     return so_far() + "\nWhat there is:\n" + contents + "\n\nThe work is over" + (over ? ": its time or its number of rounds is used up, though the plan is not through" : "") + ". Write the report for the user now, without calling anything: first the result itself or what came out, then in a few lines what was done and in which files it lies, and plainly what was not done or did not work. Say only what stands above. Do not tell the plan step by step." + in_words(goal);
@@ -114,16 +115,23 @@ bool AgentWork::of_his(const std::string& goal) {
         else_("(する|できる|調べる|表示する|整理する|分ける|数える)(ための)?(プログラム|スクリプト|コード|ツール|アプリ)|方法|やり方|手順|仕方|コツ|教えて|おすすめ|比較|選び方|の違い|の歴史|\\b(script|program|tool|code|app|how to|how do)\\b", std::regex::icase);
     return std::regex_search(goal, r) && !std::regex_search(goal, else_);  // a program for it, or how it is done, can be written without it
 }
+static constexpr size_t kLacks = 4;  // as many as one step can mend
 std::vector<std::string> AgentWork::lacks(const std::string& said) const {
     static const std::regex nothing("^[(（]*(ok|なし|問題な|特にな|none)", std::regex::icase), open("^(\\[( |　|✗|✘|×|✕|✖|❌|)\\]|✗|✘|×|✕|✖|❌)\\s*");
-    static const std::regex fine("(見当たらない|見当たりません|矛盾しない|矛盾(は)?ない|一致している|一致しています|言い切れない|範囲外(とする|である|だ|です)?|対象外(とする|である|だ|です)?|(要求|依頼|指示)(して|されて)いない|とはしない|問題(は)?ない|問題ありません|out of scope|not (asked for|required|requested|needed)|nothing is (missing|wrong))(。|\\.|\\)|）|\\s)*$", std::regex::icase);  // it opens a line and then says itself that nothing is to be done
+    static const std::regex fine("(見当たらない|見当たりません|矛盾しない|矛盾(は)?ない|一致している|一致しています|言い切れない|範囲外(とする|である|だ|です)?|対象外(とする|である|だ|です)?|(要求|依頼|指示)(して|されて)いない|求められていない|(食い違い|不一致|矛盾|問題|誤り|間違い|不足)(は|も)(確認できない|見られない|見つからない|ありません)|余計な変更は(加え|し)ない|とはしない|問題(は)?ない|問題ありません|out of scope|not (asked for|required|requested|needed)|nothing is (missing|wrong))(。|\\.|\\)|）|\\s)*$", std::regex::icase);  // it opens a line and then says itself that nothing is to be done
     std::vector<std::string> r; std::istringstream in(said);
     for (std::string l; std::getline(in, l);) {
         l = trimmed(l); const bool point = l.starts_with("- ") || l.starts_with("* ") || l.starts_with("・"); if (point) l = trimmed(l.substr(l.starts_with("・") ? 3 : 2));
         const bool box = std::regex_search(l, open); if (box) l = std::regex_replace(l, open, ""); else if (!point || l.starts_with("[") || (l.find("->") == l.npos && l.find("→") == l.npos)) continue;
-        if (!l.empty() && !std::regex_search(l, nothing) && !std::regex_search(l, fine)) r.push_back(l);
+        if (!l.empty() && !std::regex_search(l, nothing) && !std::regex_search(l, fine) && std::find(r.begin(), r.end(), l) == r.end()) r.push_back(l);
     }
-    if (r.size() > 4) r.resize(4); return r;
+    if (r.size() > kLacks) r.resize(kLacks); return r;
+}
+// A small model that has found all there is goes round: the real Qwen4 wrote the same seven lines for four minutes.
+bool AgentWork::enough(const std::string& said) const {
+    const std::string whole = said.substr(0, said.rfind('\n') + 1); if (whole.empty()) return false;
+    std::set<std::string> had; std::istringstream in(whole); for (std::string l; std::getline(in, l);) if (l = trimmed(l); l.size() > 40 && !had.insert(l).second) return true;
+    return lacks(whole).size() >= kLacks;
 }
 std::string AgentWork::shorter(const Json& now, size_t i) { const std::string s = now.a[i].str("result"); return i + 4 < now.a.size() ? CodeTools::middle_cut(s, 400) : s; }
 

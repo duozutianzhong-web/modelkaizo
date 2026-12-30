@@ -208,7 +208,7 @@ private:
     bool asked_for(const std::string& wish);  // whether the user has: VaultTools::wish()
     CodeTools code_tools(const Answer& a, const Room& here, std::vector<Copies::File> brought, int shown, const Emit& emit, std::function<bool()> read_notes, bool bounded = true);  // read_notes: whether the user's notes were read in this conversation: then nothing that runs reaches the network; bounded: to a few runs, as in an answer; brought: the files of the questions, which lie in the PC, too
     struct Spoken { std::string think, text, tail; ChatFormat::Pieces call; bool natural = false, over = false; int made = 0, read = 0; double seconds = 0, read_s = 0; };
-    Spoken speak(const std::vector<int>& t, bool think, const std::vector<Function>& known, const ChatFormat::Pieces& begin, const Json& options, const char* as, int number, const Emit& emit);  // see chat_agent.cpp
+    Spoken speak(const std::vector<int>& t, bool think, const std::vector<Function>& known, const ChatFormat::Pieces& begin, const Json& options, const char* as, int number, const Emit& emit, const std::function<bool(const std::string&)>& enough = {});  // see chat_agent.cpp. enough: asked at the end of each line
     Json work_as_agent(Answer& a);
     std::string agent_looks(class AgentWork& w, std::vector<Call> c, const Json& msgs, const std::vector<Copies::File>& brought, int may, bool write, const Emit& emit);  // what the agent looks up on the web and in the notes, under the rules of an answer
     std::optional<bool> may_run(const Answer& a, const std::string& tool, const Json& what, bool allowed, const Emit& emit);  // asks him; allowed: for this conversation, as it was when the answer began

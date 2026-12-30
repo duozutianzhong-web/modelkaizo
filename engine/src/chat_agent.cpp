@@ -22,7 +22,7 @@ std::string text_of(const std::vector<std::pair<bool, std::string>>& l) { std::s
 }  // namespace
 
 // Lets the model write one reply behind t. call: it begins with this one. The end of its layout is left in pending_, with `tail`, plain text that goes in front of what comes next.
-ChatEngine::Spoken ChatEngine::speak(const std::vector<int>& t, bool think, const std::vector<Function>& known, const ChatFormat::Pieces& begin, const Json& opt, const char* as, int number, const Emit& emit) {
+ChatEngine::Spoken ChatEngine::speak(const std::vector<int>& t, bool think, const std::vector<Function>& known, const ChatFormat::Pieces& begin, const Json& opt, const char* as, int number, const Emit& emit, const std::function<bool(const std::string&)>& enough) {
     Spoken r; std::vector<float> lg(m_.vocab_out()); double t0 = now_s(); run(t, lg.data(), emit); r.read = (int)t.size(); r.read_s = now_s() - t0; if (stop_ || !pending_.empty()) return r;
     if (has_read) has_read((int)t.size(), r.read_s - seeing_);
     bool asking = !begin.empty(), thinking = think && !asking; std::string asked, batch, rest; ChatFormat::Pieces call; const auto add_call = [&](bool mark, const std::string& s) { asking = true; asked += s; if (!call.empty() && call.back().first == mark) call.back().second += s; else call.push_back({mark, s}); };
@@ -43,6 +43,7 @@ ChatEngine::Spoken ChatEngine::speak(const std::vector<int>& t, bool think, cons
         for (auto& b : reader.push(std::string(m_.tok.bytes(k)), m_.tok.is_mark(k) ? m_.tok.name(k) : "")) { turn(b.part); if (asking) add_call(b.mark, b.s); else { batch += u8.push(b.s); flush(false); } }
         turn(reader.part()); if (reader.over()) { r.natural = true; return false; }
         if (asking) shown.clear(); else { shown.push_back(k); if (const int n = repeated(shown); n && (n >= kInRows || !in_rows(r.text))) { r.natural = over = true; return false; } }
+        if (enough && !asking && !thinking && m_.tok.bytes(k).find('\n') != std::string::npos && enough(r.text + batch)) { r.natural = true; return false; }
         if (thinking && circle.push(k)) round = true;
         return !(thinking && (hurry_ || round || thoughts >= kLight) && reader.within() && u8.whole());
     };
@@ -102,7 +103,10 @@ Json ChatEngine::work_as_agent(Answer& a) {
     const auto count = [&](const Spoken& s) { made += s.made; gen_s += s.seconds; read_n += s.read; read_s += s.read_s; };
     const auto paths = [&] { std::vector<std::string> r; for (auto& f : lab.files()) r.push_back(f.path); return r; };
     const auto contents = [&](size_t each, size_t all) {  // of /work, and what the last run of a program showed
-        std::string s; size_t left = all, n_files = 0; for (auto& f : lab.files()) { if (++n_files > 40) { s += "And more files.\n"; break; } const bool text = valid_utf8(f.data) && f.data.find('\0') == f.data.npos; const std::string x = text ? CodeTools::middle_cut(f.data, std::min(each, left)) : ""; left -= std::min(left, x.size()); const bool his = std::any_of(brought.begin(), brought.end(), [&](auto& b) { return b.first == f.path; }); s += (his ? "Attached by the user: " : "Made: ") + f.path + " (" + std::to_string(f.data.size()) + " bytes" + (his ? w.changed(f.path) : "") + ")" + (text && !x.empty() ? ":\n```\n" + x + (x.ends_with('\n') ? "" : "\n") + "```\n" : "\n"); }
+        std::string s; size_t left = all, n_files = 0; for (auto& f : lab.files()) { if (++n_files > 40) { s += "And more files.\n"; break; } const auto shown = [&](const std::string& data, size_t most) { const bool text = valid_utf8(data) && data.find('\0') == data.npos; const std::string x = text ? CodeTools::middle_cut(data, std::min(most, left)) : ""; left -= std::min(left, x.size()); return text && !x.empty() ? ":\n```\n" + x + (x.ends_with('\n') ? "" : "\n") + "```\n" : std::string("\n"); };
+            const auto b = std::find_if(brought.rbegin(), brought.rend(), [&](auto& b) { return b.first == f.path; }); std::string was; if (b != brought.rend()) try { was = b->second(); } catch (const std::exception&) { was = f.data; }  // its last state in the conversation
+            const bool his = b != brought.rend(), other = his && was != f.data; s += (!his ? "Made: " : other ? "Made out of the user's file, as it is now: " : "Attached by the user: ") + f.path + " (" + std::to_string(f.data.size()) + " bytes" + (!his ? "" : !other ? ", unchanged" : w.changed(f.path) == ", unchanged" ? "" : w.changed(f.path)) + ")" + shown(f.data, each);
+            if (other) s += "The same file as the user gave it, before this work" + shown(was, each / 2); }
         if (s.empty()) s = "No files.\n"; int n = !w.ran; for (size_t i = w.log.a.size(); i-- > 0 && n < 1;) if (const Json* r = w.log.a[i].find("run"); r && CodeTools::runs(r->str("tool"))) { n++; s += "\nThe last run, exit code " + std::to_string((int)r->num("code")) + ", of: " + CodeTools::middle_cut(r->str("text"), 300) + "\nIt showed:\n" + CodeTools::middle_cut(r->str("out") + r->str("err"), 1500) + "\n"; }
         std::string from; for (const Json& x : w.sources.a) from += "[" + std::to_string((int)x.num("n")) + "] " + x.str("title") + " " + x.str("url") + "\n"; if (from.empty()) return s;
         return s + "\nSources that were found and read during the work. Their text is not repeated here, and that is no fault of the work:\n" + from; };
@@ -124,7 +128,7 @@ Json ChatEngine::work_as_agent(Answer& a) {
         }
         if (w.phase == AgentWork::CHECK) {
             if (std::string l; pc_too && !w.over && !std::exchange(w.urged, true)) { for (auto& x : w.untried()) l += (l.empty() ? "" : ", ") + x; if (!l.empty()) { w.add((in_japanese(w.goal) ? "書いただけでまだ一度も実行していないものを実行し、間違いがあれば直す: " : "Run what was written and never run, and mend what is wrong: ") + l); w.phase = AgentWork::WORK; tell_plan(); anew = true; save(true); continue; } }
-            phase("check"); ChatWriter x = fresh(w.to_check(contents(8000, 24000)), think, {}); x.add(fmt_.answer(think)); x.flush(); const Spoken s = speak(start(std::move(x.tokens), {}), think, {}, {}, opt, "say", 1000 + w.checks, emit); count(s); if (stop_) continue;
+            phase("check"); ChatWriter x = fresh(w.to_check(contents(8000, 24000)), think, {}); x.add(fmt_.answer(think)); x.flush(); const Spoken s = speak(start(std::move(x.tokens), {}), think, {}, {}, opt, "say", 1000 + w.checks, emit, [&](const std::string& x) { return w.enough(x); }); count(s); if (stop_) continue;
             const auto l = w.lacks(s.text); w.log.a.push_back(Json::object({{"step", 0}, {"say", s.text}})); w.checks++; w.rounds++; const bool ja = in_japanese(w.goal);
             if (l.empty() || w.checks > 2) { w.phase = AgentWork::REPORT; continue; }
             std::string all; for (auto& x : l) all += "\n   - " + x; w.add((ja ? "確認で見つかった点を直す:" : "Mend what the check has found:") + all); w.phase = AgentWork::WORK; tell_plan(); anew = true; save(true); continue;

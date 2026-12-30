@@ -44,6 +44,9 @@ int main() {
           check("lines that ask for nothing", u.lacks("[ ] 名前: 一致している。テストの数とも矛盾しない。\n[ ] 不足は見当たらない。\n[ ] 使っていない import は、依頼の範囲外。\n[ ] CLI は要求していない。\n[ ] The import is unused, but that was not asked for.").empty()); check("and those that do", u.lacks("[ ] 名前: 一致していない\n[ ] 表: 合計が見当たらないので、足す\n[ ] The names do not match").size() == 3); }
         AgentWork v("a"); v.lay("[done] ab\n[open now] cd\n[later] ef"); check("marks of the plan", v.plan.size() == 3 && v.plan[1].text == "cd" && v.plan[2].text == "ef");
     }
+    { const std::string a = "[ ] 引数がないときの表示: 今はエラーで止まるので、使い方を出す\n", b = "[x] 平均と中央値の両方を出すこと: stats.py の show にある\n"; check("a check that goes round has said enough", !x.enough(a + b) && x.enough(a + b + a) && !x.enough(a + b + a.substr(0, a.size() - 1)) && x.lacks(a + b + a).size() == 1);
+      std::string l; for (int i = 1; i < 4; i++) l += "[ ] " + std::to_string(i) + ": ない\n"; check("and one that has found as much as a step can mend", !x.enough(l) && !x.enough(l + "[ ] 4: ない") && x.enough(l + "[ ] 4: ない\n") && !x.enough(l + b) && !x.enough("")); }
+    check("more lines that ask for nothing", x.lacks("[ ] 依頼は直しなので、余計な変更は加えない。\n[ ] 数値の一致: 依頼との食い違いは確認できない。\n[ ] テスト: 求められていない").empty() && x.lacks("[ ] 動くことが確認できない").size() == 1);
     check("crosses of other kinds", x.lacks("[✓] FizzBuzz: ある\n[✗] 「ぽん」にする: Fizzのまま\n[×] 表: ない\n❌ 図: ない\n✅ 色: ある").size() == 3 && x.lacks("[✓] a: b\n[✔] c: d").empty());
     { AgentWork t("FizzBuzzを作って"); t.wish("短く"); t.lay("書く\n動かす"); t.wish("Fizzは「ぽん」に"); check("what is said meanwhile is the next step", t.wishes.size() == 2 && t.plan.size() == 3 && t.open() == 0 && has(t.plan[1].text, "「ぽん」") && t.plan[1].state == "open" && has(t.to_work(""), "短く"));
       t.step_done("a"); t.step_done("b"); t.step_done("c"); t.wish("赤で"); check("and opens the work again", t.open() == 3 && t.plan.size() == 4); }
