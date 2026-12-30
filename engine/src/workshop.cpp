@@ -81,9 +81,9 @@ constexpr uint64_t kRootBytes = 3469762;  // as the hash says
 const char kUsual[] = "python3 py3-pytest quickjs tcc musl-dev sqlite make";
 constexpr int kRecipe = 2;  // how a disk is made, below. disk.txt says by which one its disk was. since: from when on a part is as it is now
 struct Known { const char *id, *title, *about, *names; uint64_t bytes; int since = 1; } const kParts[] = {
-    {"cpp", "C++", "g++ でC++のプログラムを作って動かします。", "g++", 250000000}, {"node", "Node.js", "JavaScriptのプログラムを、ブラウザの外で動かします。", "nodejs npm", 90000000},
-    {"science", "計算とグラフ", "Pythonの numpy、matplotlib、scipy、sympy です。グラフの文字は日本語も使えます。", "py3-numpy py3-matplotlib py3-scipy py3-sympy font-ipaex", 300000000, 2},
-    {"data", "表とデータ", "Pythonの pandas、openpyxl(Excel)、Pillow(画像)、requests、BeautifulSoup です。", "py3-pandas py3-openpyxl py3-pillow py3-requests py3-beautifulsoup4 py3-lxml", 200000000}, {"git", "git", "変更の記録を扱います。", "git", 20000000}};
+    {"cpp", "C++", "g++ でC++のプログラムを作って動かします。", "g++", 310000000}, {"node", "Node.js", "JavaScriptのプログラムを、ブラウザの外で動かします。", "nodejs npm", 90000000},
+    {"science", "計算とグラフ", "Pythonの numpy、matplotlib、scipy、sympy です。グラフの文字は日本語も使えます。", "py3-numpy py3-matplotlib py3-scipy py3-sympy font-ipaex", 220000000, 2},
+    {"data", "表とデータ", "Pythonの pandas、openpyxl(Excel)、Pillow(画像)、requests、BeautifulSoup です。", "py3-pandas py3-openpyxl py3-pillow py3-requests py3-beautifulsoup4 py3-lxml", 125000000}, {"git", "git", "変更の記録を扱います。", "git", 15000000}};
 // Runs in the PC as root, in a root folder that lies in memory: puts the programs $PARTS there and writes all of it to the last disk. Not compressed,
 // as unpacking would take the slow processor longer than reading does.
 const char kDiskScript[] = R"sh(set -e
