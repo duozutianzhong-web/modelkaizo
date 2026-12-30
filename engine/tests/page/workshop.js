@@ -65,7 +65,7 @@ exports.workshop = kind => {
         const d = await play(r.text, chat, o => { if (o.file) return made.push(o.file.path); x[o.e ? 'err' : 'out'] += o.e || o.o; tell({ type: 'ran', n: k, delta: o.e || o.o, error: !!o.e }); }, { typed: [], stop: false, seconds: 60 }), o = { code: 0, late: false, stopped: false, cut: false, why: '', ...d, made, gone: [] }; Object.assign(x, o); tell({ type: 'outcome', n: k, ...o });
       }, one = text => step('run_code', { language: 'python', path: '', text }, true);
       if (/グラフ/.test(text)) { have = ['science']; return one('import matplotlib.pyplot as plt\nplt.plot([1, 2, 3])\nplt.savefig("graph.png")\n'); }
-      await step('write_file', { path: 'main.py', text: 'items = [5, 3, 9, 1, 7]\nprint(items[5])\n' }); await sleep(200); await one('items = [5, 3, 9, 1, 7]\n\n# <b>一番大きいもの</b>\nprint(items[5])\n'); if (over()) return; await sleep(300); await one('items = [5, 3, 9, 1, 7]\nprint(*sorted(items))\nprint("おわり")\n');
+      await step('write_file', { path: 'main.py', text: 'items = [5, 3, 9, 1, 7]\nprint(items[5])\n' }); await sleep(200); await one('items = [5, 3, 9, 1, 7]\n\n# <b>一番大きいもの</b>\nprint(items[5])\n'); if (over()) return; await sleep(300); await step('write_file', { path: 'main.py', text: 'items = [5, 3, 9, 1, 7]\nprint(items[-1])\n', old: 'print(items[5])\n', new: 'print(items[-1])\n' }); await one('items = [5, 3, 9, 1, 7]\nprint(*sorted(items))\nprint("おわり")\n');
     },
     // The agent (hold: it stays in its round until it is told something): a plan of three steps, the work on them, a look at it, the report. It can go on from wherever it stood; むずかしい = the second step fails
     async agent(chat, text, old, tell, over, push) {

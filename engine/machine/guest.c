@@ -301,7 +301,7 @@ static void host(void) {
         const u32 k = come.left < (u32)(n - at) ? come.left : (u32)(n - at);
         if (come.h[0] == 'F' || come.h[0] == 'f') {
             u32 i = 0; while (i < k && come.known >= 0) { const char x = b[at + i++]; if (come.known < 4096) come.path[come.known++] = x; if (!x) { come.known = -1; if (!pid) come.file = make_file(come.path, come.h[0] == 'f'); } }
-            if (come.file >= 0 && i < k) { if (come.size - come.left + i == strlen(come.path) + 1 && k - i > 1 && b[at + i] == '#' && b[at + i + 1] == '!') syscall(__NR_fchmod, come.file, 0755); if (write(come.file, b + at + i, k - i) != (ssize_t)(k - i)) say("no room for", come.path); }
+            if (come.file >= 0 && i < k) { if (come.size - come.left + i == strlen(come.path) + 1 && k - i > 1 && ((b[at + i] == '#' && b[at + i + 1] == '!') || (b[at + i] == 0x7f && b[at + i + 1] == 'E'))) syscall(__NR_fchmod, come.file, 0755); if (write(come.file, b + at + i, k - i) != (ssize_t)(k - i)) say("no room for", come.path); }
         } else memcpy(come.body + come.size - come.left, b + at, k);
         at += k; come.left -= k; if (come.left) continue;
         come.have = 0; if (come.h[0] == 'F' || come.h[0] == 'f') { if (come.file >= 0) close(come.file); } else { come.body[come.size] = 0; arrived(come.h[0], come.body, come.size); free(come.body); }

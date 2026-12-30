@@ -1,6 +1,6 @@
 """The guest of the small PC (engine/machine) from the outside, without the host side of the program: the protocol, the limits, the names.
 guest.py KERNEL DISK PROGRAM...   PROGRAM: such as `modelkaizo machine`; DISK: disk.img as test_workshop leaves it."""
-import hashlib, os, queue, socket, struct, subprocess, sys, threading, time, re
+import base64, hashlib, os, queue, socket, struct, subprocess, sys, threading, time, re
 
 
 class Guest:
@@ -114,6 +114,7 @@ if __name__ == '__main__':
         '/work/a.c': b'#include <math.h>\n#include <stdio.h>\nint main(int c, char **v) { printf("%g\\n", sqrt(c)); return 0; }\n', '/work/a.js': b'setTimeout(() => console.log(process.argv[2]), 1); console.error("e")',
         '/work/t/test_a.py': b'import pytest\n@pytest.mark.parametrize("a", [1, 2])\ndef test_a(a): assert a', '/work/u/test_b.py': b'def test_b(): assert 0'})
     check(f'what is typed out of habit, {r["ms"]} ms', re.fullmatch(rb'1\n2\n7\n\.\..*\n2 passed.*\n0\n1\nno\n', r['out'], re.S) and r['err'].startswith(b'e\n') and b'the settings' in r['err'] and b'checks nothing' in r['err'], r)
+    r = g.run('gcc -o a a.c && base64 a', {'/work/a.c': b'int main(void) { return 7; }\n'}); r = g.run('./a', {'/work/a': base64.b64decode(r['out'])}); check('a program that was built in the run before', r['code'] == 7, r)
     r = g.run("date +%s"); check('the time of day', abs(int(r['out']) - time.time()) < 5, r)
     ask = 'import socket\nfor h, p in [("good.test", 443), ("good.test", 8080), ("bad.test", 80), ("1.1.1.1", 80), ("10.0.2.2", 80), ("localhost", 5000)]:\n    try:\n        s = socket.create_connection((h, p), 3); s.sendall(b"ping"); print(h, p, s.recv(9))\n    except OSError as e: print(h, p, "no")\n'.encode()
     r = g.run('python3 a.py', {'/work/a.py': ask}); check('no network', r['out'].count(b'no\n') == 6 and not r['asked'], r)

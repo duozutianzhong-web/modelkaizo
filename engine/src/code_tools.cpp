@@ -85,6 +85,27 @@ std::string guessed(const std::string& code) {  // a call may come without its l
     for (auto& [name, r] : signs) if (std::regex_search(code, r)) return name;
     return "";
 }
+// The language of a call, unless the first line shows that it is another one: the real Qwen4 called a Python program that compiles C "c".
+std::string really(const std::string& language, const std::string& code) {
+    static const std::regex python("^(\\s*(#(?!include)[^\\n]*)?\\n)*(import \\w+|from [\\w.]+ import )[^\\n;]*(\\n|$)"), c("^(\\s*(//[^\\n]*)?\\n)*\\s*#include\\s*[<\"]"); const std::string l = lower(trimmed(language)), head = code.substr(0, 2000); const Way w = way(l); if (!w.file) return language;
+    const std::string_view f = w.file; if (f != "run.py" && f != "run.js" && std::regex_search(head, python)) return "python"; if (f != "run.c" && f != "run.cpp" && std::regex_search(head, c)) return guessed(code); return language;
+}
+// Where `old` stands in `text`: just so, or but for blanks at the ends of lines, or for a wrong indentation that is the same for all lines; `put` is then moved in the same way.
+struct Place { size_t at = 0, size = 0; std::vector<int> lines; std::string put; };
+Place place(const std::string& text, std::string old, std::string put) {
+    Place r; const auto line = [&](size_t at) { return int(std::count(text.begin(), text.begin() + at, '\n')) + 1; };
+    for (size_t i = 0; (i = text.find(old, i)) != text.npos; i += old.size()) { if (r.lines.empty()) r.at = i, r.size = old.size(); r.lines.push_back(line(i)); } r.put = put; if (!r.lines.empty()) return r;
+    const auto split = [](const std::string& s) { std::vector<std::string> l; std::istringstream in(s); for (std::string x; std::getline(in, x);) l.push_back(x); return l; }; const auto end = [](std::string s) { s.resize(s.find_last_not_of(" \t\r") + 1); return s; }; const auto deep = [](const std::string& s) { return std::min(s.find_first_not_of(" \t"), s.size()); };
+    auto have = split(text), want = split(old), now = split(put); while (!want.empty() && end(want.front()).empty()) want.erase(want.begin()); while (!want.empty() && end(want.back()).empty()) want.pop_back(); if (want.empty()) return r;
+    for (int moved = 0; moved < 2 && r.lines.empty(); moved++) for (size_t i = 0; i + want.size() <= have.size(); i++) {
+        const std::string in = have[i].substr(0, deep(have[i])), was = want[0].substr(0, deep(want[0])); bool same = true;
+        for (size_t k = 0; same && k < want.size(); k++) { const std::string a = end(have[i + k]); std::string b = end(want[k]); if (moved && !b.empty()) b = b.starts_with(was) ? in + b.substr(was.size()) : "\n"; same = a == b; }
+        if (!same) continue; if (!r.lines.empty()) { r.lines.push_back(int(i) + 1); continue; }
+        r.lines.push_back(int(i) + 1); r.at = 0; for (size_t k = 0; k < i; k++) r.at += have[k].size() + 1; r.size = 0; for (size_t k = 0; k < want.size(); k++) r.size += have[i + k].size() + 1; r.size = std::min(r.size, text.size() - r.at);
+        r.put.clear(); for (auto& x : now) r.put += (moved && !end(x).empty() && x.starts_with(was) ? in + x.substr(was.size()) : x) + "\n"; if (end(r.put).find_first_not_of('\n') == r.put.npos) r.put.clear();
+    }
+    return r;
+}
 std::string name_for(const Block& b, const std::string& answer) {  // the name the answer gives it, or that of what it defines, without the ending
     const std::string end = std::string(b.file).substr(4); std::smatch m;
     if (std::regex_search(answer, m, std::regex("\\b([A-Za-z][\\w-]{0,60})\\." + end + "\\b(?![\\w(])"))) return m[1];
@@ -97,13 +118,14 @@ const std::vector<Function> CodeTools::kFunctions = {
     {"run_code", "Run a program in your small PC and get what it prints, its errors and its exit code.", {{"language", "python, javascript, c, c++, shell or sql"}, {"input", "What the program reads from its standard input. None: -"}, {"code", "The whole program, with tests of your own that print what comes out"}}},
     {"write_file", "Write a file into /work, in place of one with that name. It stays there for later runs, and the user gets it. The user can open an HTML page here, but without the internet: put nothing from a CDN into it.", {{"path", "Such as main.py or src/util.c"}, {"text", "All of the file"}}},
     {"read_file", "Read a text file in /work.", {{"path", "Its path. Of a long one the next part comes with #2, #3 behind it: report.txt#2"}}},
-    {"run_command", "Run a command line with sh in /work, such as python3 main.py or make && ./test.", {{"command", "The command line"}}}};
+    {"run_command", "Run a command line with sh in /work, such as python3 main.py or make && ./test.", {{"command", "The command line"}}},
+    {"edit_file", "Change a part of a text file that is in /work. Much quicker than writing all of it anew.", {{"path", "Its path"}, {"old", "The lines as they stand there now, copied exactly, and so many of them that they are found only once"}, {"new", "The lines that take their place. Empty: the old ones are taken out"}}}};
 const char* const CodeTools::kUse = R"T(You have a small PC of your own (Linux, folder /work) in which you can run code. %p It has no window and nobody types into it: programs that ask for input get it from the argument input.
 プログラムを書く・直す・試す依頼では、すぐに答えを書かず、まず run_code で実行して確かめる:
 1. 頼まれたコードに、結果を print する小さなテスト(ふつうの場合と、空・0・負の数などの端の場合)を付けて実行する。試すコードは run_code の中にだけ書き、その前の文には書かない(同じものを二度書かない)。
 2. 出力を読む。エラーや思った結果との違いがあれば、原因を考えてコードを直し、もう一度実行する。実行は1回の返事で5回まで。
 3. 正しく動いたら、実行したコードをそのまま答えに一度だけ書き(前の文に書いてあれば、もう書かない)、何を試してどうなったかを一、二文で書く。
-What the PC prints is the truth, not what you expected. Say that code was run or tested only if it was, and give its real output. Use write_file and run_command only for something made of several files, or for a file that the user wants to have. 実行の要らない質問(言葉の意味、考え方)には、そのまま答える。)T";
+What the PC prints is the truth, not what you expected. Say that code was run or tested only if it was, and give its real output. Use write_file and run_command only for something made of several files, or for a file that the user wants to have; change a file that is there already with edit_file. 実行の要らない質問(言葉の意味、考え方)には、そのまま答える。)T";
 const char* const CodeTools::kUseBlocks = R"T(You have a small PC of your own (Linux) in which code is run. %p It has no window, and nobody types into it.
 プログラムを書く・直す・試す依頼では、答えの前に実行して確かめる。実行したいコードは、言語名の後に run と書いたコードブロックに書き、そこで止まる:
 ```python run
@@ -214,11 +236,11 @@ std::string CodeTools::work(const ChatFormat::Call& c, Json& done) {
     const auto arg = [&](const char* k) { const auto i = c.args.find(k); return i == c.args.end() ? std::string() : i->second; };
     if (const std::string path = trimmed(arg("path")); needs_pc(c) && !runs(c.name)) {  // the user's folder is reached only from within the PC, and there his permission counts
         const auto quoted = [](const std::string& x) { std::string r = "'"; for (char k : x) r += k == '\'' ? std::string("'\\''") : std::string(1, k); return r + "'"; }; std::string text = bare(whole(arg("text"))), end = "END_OF_FILE"; while (text.find(end) != text.npos) end += "_"; if (!text.empty() && !text.ends_with('\n')) text += '\n';
-        ChatFormat::Call d = c; d.name = "run_command"; d.args = {{"command", c.name == "read_file" ? "cat " + quoted(path) : "mkdir -p " + quoted(path.substr(0, path.rfind('/'))) + " && cat > " + quoted(path) + " << '" + end + "'\n" + text + end}}; return work(d, done);
+        ChatFormat::Call d = c; d.name = "run_command"; d.args = {{"command", c.name == "read_file" ? "cat " + quoted(path) : c.name == "edit_file" ? "python3 - << 'END_OF_FILE'\npath, old, new = " + [&] { Json l = Json::array(); l.a = {path, whole(arg("old")), whole(arg("new"))}; return l.dump(); }() + "\ntext = open(path, encoding='utf-8', newline='').read()\nn = text.count(old) if old else 0\nif n != 1: raise SystemExit(f'Nothing was changed: old stands there {n} times, not once.')\nopen(path, 'w', encoding='utf-8', newline='').write(text.replace(old, new))\nEND_OF_FILE" : "mkdir -p " + quoted(path.substr(0, path.rfind('/'))) + " && cat > " + quoted(path) + " << '" + end + "'\n" + text + end}}; return work(d, done);
     }
     done = Json::object({{"tool", c.name}}); calls_++; const int n = shown_++; const auto refuse = [&](const std::string& why) { done.set("code", -1); done.set("why", why); return why; };
     const auto tell = [&](const char* type, Json x) { x.o.insert(x.o.begin(), {{"type", type}, {"n", n}}); host_.tell(x); };
-    if (c.name == "write_file" || c.name == "read_file") {
+    if (c.name == "write_file" || c.name == "read_file" || c.name == "edit_file") {
         const std::string path = trimmed(arg("path")); done.set("path", path);
         try {
             if (c.name == "write_file") {
@@ -226,6 +248,20 @@ std::string CodeTools::work(const ChatFormat::Call& c, Json& done) {
                 if (!text.empty() && !text.ends_with('\n')) text += '\n';
                 done.set("text", text); tell("run", done); host_.change({{path, text}}, {}); wrote_ = true; Json made = Json::array(); made.a.push_back(path); done.set("code", 0); done.set("made", made); tell("outcome", Json::object({{"code", 0}, {"made", made}}));
                 return "Written: " + path + " (" + size_of(text.size()) + "). It was not run yet.";
+            }
+            if (c.name == "edit_file") {  // for the page and the checks it is the writing of the whole file, with what was changed in it
+                std::string to = path; if (to.starts_with("/work/")) to.erase(0, 6); while (to.starts_with("./")) to.erase(0, 2); const auto l = host_.files(); const auto f = std::find_if(l.begin(), l.end(), [&](auto& x) { return x.path == to; }); if (f == l.end()) throw std::runtime_error("There is no file " + path + ". " + there());
+                if (!valid_utf8(f->data) || f->data.find('\0') != f->data.npos) throw std::runtime_error(path + " is no text.");
+                const std::string old = whole(arg("old")); std::string put = whole(arg("new")); if (!put.empty() && old.ends_with('\n') != put.ends_with('\n')) { if (old.ends_with('\n')) put += '\n'; else put.pop_back(); }  // whole lines stay whole lines
+                if (trimmed(old).empty()) throw std::runtime_error("Nothing was changed: old is empty. A whole file is written with write_file."); if (old == put) throw std::runtime_error("Nothing was changed: old and new are the same.");
+                Place p = place(f->data, old, put); if (p.put.empty() && p.size && (!p.at || f->data[p.at - 1] == '\n') && f->data[p.at + p.size - 1] != '\n' && p.at + p.size < f->data.size() && f->data[p.at + p.size] == '\n') p.size++;
+                if (p.lines.size() != 1) {
+                    std::string s = "Nothing was changed: "; if (!p.lines.empty()) { s += "old stands in " + to + " " + std::to_string(p.lines.size()) + " times, at the lines "; for (size_t i = 0; i < p.lines.size() && i < 10; i++) s += (i ? ", " : "") + std::to_string(p.lines[i]); throw std::runtime_error(s + ". Copy more of the lines around the one that is meant."); }
+                    s += "old does not stand in " + to + " like that."; std::istringstream in(old), at(f->data); std::string first; while (std::getline(in, first) && trimmed(first).size() < 4) {} std::vector<std::string> all; for (std::string x; std::getline(at, x);) all.push_back(x);  // where it was meant, as it is there
+                    for (size_t i = 0; i < all.size(); i++) if (trimmed(first).size() > 3 && all[i].find(trimmed(first)) != all[i].npos) { s += " From line " + std::to_string(i + 1) + " on there is:\n"; const size_t n = std::count(old.begin(), old.end(), '\n') + 3; for (size_t k = i; k < all.size() && k < i + std::min<size_t>(n, 40); k++) s += all[k] + "\n"; throw std::runtime_error(s); }
+                    throw std::runtime_error(s + " Look at it with read_file, and copy the lines from there."); }
+                std::string text = f->data; text.replace(p.at, p.size, p.put); done.set("text", text); done.set("tool", "write_file"); done.set("path", to); done.set("old", f->data.substr(p.at, p.size)); done.set("new", p.put); tell("run", done);
+                host_.change({{to, text}}, {}); wrote_ = true; Json made = Json::array(); made.a.push_back(to); done.set("code", 0); done.set("made", made); tell("outcome", Json::object({{"code", 0}, {"made", made}})); return "Changed: " + to + ", from line " + std::to_string(p.lines[0]) + " on. It was not run since.";
             }
             tell("run", done); std::string want = path; if (want.starts_with("/work/")) want.erase(0, 6); while (want.starts_with("./")) want.erase(0, 2);
             const auto l = host_.files(); const auto find = [&] { return std::find_if(l.begin(), l.end(), [&](auto& x) { return x.path == want; }); }; auto f = find(); size_t part = 1; if (const size_t i = want.rfind('#'); f == l.end() && i != want.npos) part = std::max(1, std::atoi(&want[i + 1])), want.resize(i), f = find(); if (f == l.end()) throw std::runtime_error("There is no file " + path + ". " + there());
@@ -239,7 +275,7 @@ std::string CodeTools::work(const ChatFormat::Call& c, Json& done) {
     Workshop::Job job; job.far = host_.far; job.files = host_.files(); for (auto& f : built_) if (std::none_of(job.files.begin(), job.files.end(), [&](auto& x) { return x.path == f.path; })) job.files.push_back(f);
     std::string own;
     if (c.name == "run_code") {
-        const std::string input = arg("input"); std::string language = trimmed(arg("language")), code = bare(whole(arg("code"))); if (language.empty()) language = guessed(code); if (!code.empty() && !code.ends_with('\n')) code += '\n'; done.set("language", lower(language)); done.set("text", code);
+        const std::string input = arg("input"); std::string language = trimmed(arg("language")), code = bare(whole(arg("code"))); language = language.empty() ? guessed(code) : really(language, code); if (!code.empty() && !code.ends_with('\n')) code += '\n'; done.set("language", lower(language)); done.set("text", code);
         const Way w = way(language); if (!w.file) return refuse("It was NOT run: " + (language.empty() ? "the argument language is missing" : "this PC has no " + middle_cut(language, 40)) + ". It knows python, javascript, c, shell and sql.");
         if (trimmed(code).empty()) return refuse("It was NOT run: there was no code in the call.");
         own = w.file; for (int i = 2; std::any_of(job.files.begin(), job.files.end(), [&](auto& f) { return f.path == own; }); i++) own = std::string("run").append(std::to_string(i)) + (w.file + 3);  // a file of that name may be the user's
@@ -283,7 +319,7 @@ std::string CodeTools::work(const ChatFormat::Call& c, Json& done) {
 }
 
 bool CodeTools::claims_run(const std::string& answer) {
-    static const std::regex says("(実行|テスト|検証|動作確認|動作を確認|動作テスト)(も|は|を|に)?(すべて|全て|全部)?(、)?(し(て|)(確認|確かめ)?(し)?(ました|済み|た(結果|ところ))|しました|した(結果|ところ)|済み|通(り|過し)ました|通っています|成功しました|合格しました)|(動くこと|動作|正しく動作すること|結果)を(実際に)?(確認|確かめ)(し|済|ま)|実行結果(?!の例|例|は環境|が|を|に)|"
+    static const std::regex says("(実行|テスト|検証|動作確認|動作を確認|動作テスト)(も|は|を|に)?(すべて|全て|全部)?(、)?(し(て|)(確認|確かめ)?(し)?(ました|済み|た(結果|ところ))|しました|した(結果|ところ)|済み|通(り|過し)ました|通っています|成功しました|合格しました)|(動くこと|動作|正しく動作すること|結果)を(実際に)?(確認|確かめ)(し|済|ま)|(試し|動かし)(た(結果|ところ)|ました|てみ(た|ました)|て確かめ(た|ました))|実行結果(?!の例|例|は環境|が|を|に)|"
         "\\b(i|we)( have|'ve)? (just |actually |also )?(ran|run|tested|executed|verified)\\b|\\b(was|were|been) (run|tested|executed)\\b|\\b(all )?tests? (all )?(pass(ed)?|succeeded)\\b|\\b(actual|program) output\\b", std::regex::icase),
         not_so("実行(は|して)(い|お|)?(ませ|な)|未実行|(実行|テスト|確認)(して|は|も)?(い|)?(ません|ない|なかった|できませ)|\\b(not|never|n't|cannot|could not) (been |be )?(run|tested|executed)|(実行|テスト)(した|して)(みて)?(ください|場合|とき|ら)|\\bif you\\b", std::regex::icase);
     std::istringstream in(answer); bool code = false; for (std::string l; std::getline(in, l);) {

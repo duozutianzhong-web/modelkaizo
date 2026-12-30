@@ -72,7 +72,7 @@ Json ChatEngine::work_as_agent(Answer& a) {
     { bool given = false; for (size_t i = 0; i <= at; i++) if (const Json* l = msgs.a[i].find("files")) given = given || !l->a.empty(); const bool folder = pc_too && !(opt.find("far") && opt.find("far")->b) && pc->state().rules.folder != WorkshopRules::No; w.away = !given && !folder && AgentWork::of_his(w.goal); }
     std::vector<Function> known = AgentWork::kFunctions; std::string told = AgentWork::kUse; const auto add = [&](const std::vector<Function>& l) { known.insert(known.end(), l.begin(), l.end()); };
     if (pc_too) add(CodeTools::kFunctions), told += "\n\nThe PC of run_code and run_command is a small Linux with the folder /work. " + CodeTools::has(pc->state(), opt.find("far") && opt.find("far")->b) + " No window, and nobody types into it. Test what you write there.";
-    else add({CodeTools::kFunctions[1], CodeTools::kFunctions[2]}), told += "\n\nCode cannot be run now. Say so where it matters.";
+    else add({CodeTools::kFunctions[1], CodeTools::kFunctions[2], CodeTools::kFunctions[4]}), told += "\n\nCode cannot be run now. Say so where it matters.";
     if (web) add(functions(WEB)), told += "\n\nFor facts of the world use web_search, not your memory. Put the number of the source behind what is taken from it, like [1]."; else told += "\n\nThe web cannot be searched now.";
     if (own) add(functions(may.write ? NOTES : READ)), told += may.write ? "\n\nThe user's own notes can be searched and changed. Change them only as far as the goal asks for it." : "\n\nThe user's own notes can be searched and read, not changed.";
     int day = 0; const std::tm date = local_day(day); told += (told.empty() ? "" : "\n\n") + today(date) + in_force(rules);
@@ -127,11 +127,12 @@ Json ChatEngine::work_as_agent(Answer& a) {
             if (!w.lay(steps.empty() ? s.text : steps)) w.lay(CodeTools::middle_cut(w.goal, 300)); w.phase = AgentWork::WORK; tell_plan(); if (may.show) w.wait = "ask"; anew = true; if (!save(true)) return {}; continue;
         }
         if (w.phase == AgentWork::CHECK) {
+            if (w.checks > 1) { w.phase = AgentWork::REPORT; continue; }  // what the second one has found is mended, and then it is good: a small model finds something every time
             if (std::string l; pc_too && !w.over && !std::exchange(w.urged, true)) { for (auto& x : w.untried()) l += (l.empty() ? "" : ", ") + x; if (!l.empty()) { w.add((in_japanese(w.goal) ? "書いただけでまだ一度も実行していないものを実行し、間違いがあれば直す: " : "Run what was written and never run, and mend what is wrong: ") + l); w.phase = AgentWork::WORK; tell_plan(); anew = true; save(true); continue; } }
             phase("check"); ChatWriter x = fresh(w.to_check(contents(8000, 24000)), think, {}); x.add(fmt_.answer(think)); x.flush(); const Spoken s = speak(start(std::move(x.tokens), {}), think, {}, {}, opt, "say", 1000 + w.checks, emit, [&](const std::string& x) { return w.enough(x); }); count(s); if (stop_) continue;
-            const auto l = w.lacks(s.text); w.log.a.push_back(Json::object({{"step", 0}, {"say", s.text}})); w.checks++; w.rounds++; const bool ja = in_japanese(w.goal);
-            if (l.empty() || w.checks > 2) { w.phase = AgentWork::REPORT; continue; }
-            std::string all; for (auto& x : l) all += "\n   - " + x; w.add((ja ? "確認で見つかった点を直す:" : "Mend what the check has found:") + all); w.phase = AgentWork::WORK; tell_plan(); anew = true; save(true); continue;
+            const auto l = w.lacks(s.text); w.log.a.push_back(Json::object({{"step", 0}, {"say", s.text}})); w.checks++; w.rounds++;
+            if (l.empty()) { w.phase = AgentWork::REPORT; continue; }
+            w.mend(l); w.phase = AgentWork::WORK; tell_plan(); anew = true; save(true); continue;
         }
         if (w.phase == AgentWork::REPORT) {
             phase("report"); ChatWriter x = fresh(w.to_report(contents(4000, 12000)), false, {}); x.add(fmt_.answer(false)); x.flush(); const Spoken s = speak(start(std::move(x.tokens), {}), false, {}, {}, opt, "text", 2000, emit); count(s); report = s.text; if (stop_) { report.clear(); continue; }
