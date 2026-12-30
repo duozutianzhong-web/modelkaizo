@@ -85,6 +85,9 @@ public:
     // --- Whether it gets anywhere
     // How often this call has had this outcome in the open step, this time included.
     int same(const std::string& call, const std::string& outcome);
+    int went_well(int step) const;    // runs of this step that ended well since a file was last changed; 0 if this work has made no file, for then the runs are the work
+    // Whether it has looked things up for long enough in this step: 1: it is told so, 2: it is time to go on. Only where files are to be made, in this step or a later one: research alone takes what it takes.
+    int looked_up(int step) const;
     int nothing_new(int step) const;  // runs of this step that ended well and have only shown what an earlier one had, since a file was last changed
     // What has to be said behind the report: runs, searches and files that there were not. files: those that lie in /work.
     std::string closing(const std::string& report, const std::vector<std::string>& files) const;

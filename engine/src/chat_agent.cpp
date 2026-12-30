@@ -192,7 +192,11 @@ Json ChatEngine::work_as_agent(Answer& a) {
             if (const int m = web ? web_.minutes() : 0; m && w.needs_web()) {  // it went on trying for twenty minutes, and wrote from memory in the end
                 const std::string x = in_japanese(w.goal) ? "検索サービスの使える量の上限になりました。約" + std::to_string(m) + "分後に、また使えます。" : "The search service refuses more for now. It can be used again in about " + std::to_string(m) + " minutes.";
                 w.log.a.push_back(entry); w.log.a.push_back(Json::object({{"step", step + 1}, {"say", x}})); emit(Json::object({{"type", "say"}, {"step", step + 1}, {"delta", x}})); w.wait = "search"; continue; } }
-        if (entry.o.size() > 1) w.log.a.push_back(entry); if (w.log.a.size() > 400) w.log.a.erase(w.log.a.begin());
+        if (entry.o.size() > 1) w.log.a.push_back(entry);
+        if (const int n = looks.empty() || moved ? 0 : w.looked_up(step); n) {
+            put("Enough was looked up for this step. What is still not known, such as the name of a file to download, goes into the instructions as the address of the official page, and the user is told that it was not checked. " + std::string(w.to_make(step) ? "Write the files now with write_file." : "Call step_done now with what is known."));
+            if (n > 1 && !think) (w.to_make(step) ? make_now : finish_now) = true; }
+        if (w.log.a.size() > 400) w.log.a.erase(w.log.a.begin());
         if (stop_) { anew = true; continue; }
         const auto next_step = [&] {  // whether it goes on in the same memory
             idle = 0; tell_plan(); if (w.open() < 0) { w.now.a.clear(); anew = true; w.phase = w.nothing() ? AgentWork::REPORT : AgentWork::CHECK; return false; }
@@ -207,7 +211,8 @@ Json ChatEngine::work_as_agent(Answer& a) {
             idle = 0; const int times = w.same(asked, found); if (times >= 5) { w.step_done(ja ? "同じことを繰り返して進まなかった" : "It went round in circles", true); w.phase = AgentWork::REPORT; w.log.a.push_back(Json::object({{"step", step + 1}, {"say", ja ? "同じ操作を繰り返したので、ここで止めました。" : "It repeated itself, so it was ended here."}})); tell_plan(); save(true); continue; }
             if (times >= 3) found += "\n\nThis is the same call with the same result for the " + std::to_string(times) + "th time. Do something else: another way, a smaller piece, or step_done with failed: and why.";
             else if (times == 2) found += "\n\nThis call has come out just the same before. If nothing was changed since, you know it already: go on with what comes next, or call step_done. If something was changed, it has made no difference here.";
-            if (const int n = lab_ran && lab.good() ? w.nothing_new(step) : 0; n > 1 && !think) finish_now = true; else if (n && times < 2) found += "\n\nAn earlier run has shown just the same, and no file was changed since: this is known. Go on with what comes next, or call step_done.";
+            const int good = lab_ran && lab.good() ? w.went_well(step) : 0; if (good > 3) found += "\n\n" + std::to_string(good) + " runs in a row have ended well, and no file was changed in between: that is checked. Call step_done now, or mend what these runs have shown to be wrong.";
+            if (const int n = lab_ran && lab.good() ? w.nothing_new(step) : 0; (n > 1 || good > 5) && !think) finish_now = true; else if (n && times < 2 && good < 4) found += "\n\nAn earlier run has shown just the same, and no file was changed since: this is known. Go on with what comes next, or call step_done.";
             found += w.strewn(); const int had = w.plan[step].rounds; if (had >= kInStep + kAhead) { w.step_done(ja ? "手数がかかりすぎたので打ち切った" : "It took too many rounds and was ended", true); w.now.a.clear(); anew = true; tell_plan(); if (w.open() < 0) w.phase = AgentWork::CHECK; save(true); continue; }
             if (had >= kInStep) found += "\n\nThis step has taken " + std::to_string(had) + " rounds. Bring it to an end within " + std::to_string(kInStep + kAhead - had) + ": call step_done with what there is.";
         }

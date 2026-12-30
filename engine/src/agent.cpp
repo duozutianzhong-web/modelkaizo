@@ -198,6 +198,12 @@ bool AgentWork::to_make(int step) const {
     if (!CodeTools::of_making(t)) return false;
     return std::none_of(log.a.begin(), log.a.end(), [&](const Json& x) { const Json* r = x.find("run"); const Json* m = r ? r->find("made") : nullptr; return (int)x.num("step") == step + 1 && m && !m->a.empty(); });
 }
+// Fourteen searches in a row for the name of a download and the place of a key, five and a half minutes, before the first file was begun.
+int AgentWork::looked_up(int step) const {
+    const bool now = to_make(step); bool later = false; for (size_t i = step + 1; i < plan.size(); i++) later |= CodeTools::of_making(plan[i].text); if (!now && !later) return 0;
+    const auto n = std::count_if(log.a.begin(), log.a.end(), [&](const Json& x) { const Json* q = x.find("search"); return (int)x.num("step") == step + 1 && q && !q->a.empty(); });
+    return n >= (now ? 6 : 8) ? 2 : n >= (now ? 4 : 6) ? 1 : 0;
+}
 void AgentWork::went(const std::string& search, bool well) { std::erase(failed, search); if (!well) failed.push_back(search); }
 std::string AgentWork::shorter(const Json& now, size_t i) { const std::string s = now.a[i].str("result"); return i + 4 < now.a.size() ? CodeTools::middle_cut(s, 400) : s; }
 
@@ -215,6 +221,13 @@ int AgentWork::nothing_new(int step) const {
         if (!CodeTools::runs(r->str("tool")) || r->num("code", -1) != 0) continue;
         const std::string out = r->str("out") + '\0' + r->str("err"); if (!had.insert(out.size() < 24 ? r->str("text") + '\0' + out : out).second) n++; }  // "OK" alone may come from anything
     return n;
+}
+int AgentWork::went_well(int step) const {
+    bool made = false; int n = 0;
+    for (const Json& x : log.a) if (const Json* r = x.find("run")) {
+        if (const Json* m = r->find("made"); m && !m->a.empty()) { made = true; n = 0; continue; }
+        if ((int)x.num("step") == step + 1 && CodeTools::runs(r->str("tool"))) n = r->num("code", -1) == 0 ? n + 1 : 0; }
+    return made ? n : 0;
 }
 std::vector<std::string> AgentWork::tidy(const std::vector<std::string>& there) {
     std::set<std::string> made; Json* last = nullptr; for (Json& x : log.a) if (Json* r = const_cast<Json*>(x.find("run"))) { last = r; if (const Json* m = r->find("made")) for (const Json& f : m->a) made.insert(f.s); }
