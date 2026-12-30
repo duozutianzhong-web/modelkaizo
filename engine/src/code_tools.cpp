@@ -415,6 +415,12 @@ bool CodeTools::to_files(const std::string& line) {
     for (const char* x : {"は", "が", "ません", "ください", "場合", "すると", "コマンド"}) if (s.find(x) != s.npos) return false;  // what a program does, or what he is to do
     return std::regex_search(s, ja) || std::regex_search(s, en);
 }
+bool CodeTools::asks_first(const std::string& line) {
+    static const std::regex ja("(作成|作り|作って|生成|書き出|用意|実装|構築|始め|開始|進め|進み|続け).{0,60}(ますか|しょうか|(いい|よい|良い|よろしい|宜しい)ですか)(。|？|\\?)*$|(れば|なら|たら)(、|).{0,60}(作成|生成|作り|書き出|用意|実装)(し|)(ます|ましょう)(。|！|!)*$"), which("どの|どちら|どれ|どんな|どう|どこ|何|なに|いつ|いくつ"),
+        en("\\b(shall|should|may|can) i\\b.{0,40}\\b(create|write|make|build|start|go ahead|proceed|implement|generate|continue)\\b.*\\?$|\\b(would you like|do you want) me to\\b.*\\?$|\\blet me know\\b.{0,60}\\b(create|write|make|build|start|go ahead|proceed|implement|generate)\\b", std::regex::icase), what("\\b(which|what|how|where|when)\\b", std::regex::icase);
+    const std::string s = trimmed(line); if (s.empty() || s.size() > 400) return false;
+    return (std::regex_search(s, ja) && !std::regex_search(s, which)) || (std::regex_search(s, en) && !std::regex_search(s, what));  // 「どのOSで作りますか？」 has to be known
+}
 bool CodeTools::of_making(const std::string& wish) {
     static const std::regex what("ファイル|フォルダ|サーバー|プロジェクト|一式|アプリ|サイト|[A-Za-z0-9_*]\\.(py|js|ts|html|css|sh|bat|ps1|ya?ml|json|toml|ini|conf|env|md|template)|\\b(files?|folder|project|server|app|site)\\b", std::regex::icase), only("(コード|ファイル|設定)(だけ|のみ)?(を|)(見せて|教えて|説明)");
     return std::regex_search(wish, kOrder) && std::regex_search(wish, what) && !std::regex_search(wish, only);

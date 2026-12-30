@@ -1612,6 +1612,7 @@ std::string ChatEngine::agent_looks(AgentWork& w, std::vector<Call> c, const Jso
     fetched_.clear(); asked_.clear(); return look_up(std::move(c), text, msgs, w.of_notes, w.sources, 1, of_persons, {search, (may & NOTES) != 0, w.guard, read, search ? "" : "searching the web is switched off.", false, false}, emit);
 }
 
+static std::string last_line(const std::string& s) { const size_t e = s.find_last_not_of(" \n"); if (e == s.npos) return ""; const size_t b = s.rfind('\n', e) + 1; return s.substr(b, e + 1 - b); }
 Json ChatEngine::answer(Answer& a) {
     if (const Json* agent = a.options.find("agent"); agent && agent->b) return work_as_agent(a);
     const AtWork at_work(doing_); const Room here = room(a.owner, a.id); const Json& opt = a.options; const Emit emit = [&](const Json& j) { a.tell(j); };
@@ -1784,7 +1785,7 @@ Json ChatEngine::answer(Answer& a) {
     auto step = [&] { return Json::object({{"think", thought.substr(thought_at)}, {"text", said.substr(said_at)}}); };
     auto too_long = [&] { return hurry_ || round_and_round || thoughts >= most; };
     auto some = [&](bool thinking) { return thinking ? thought.size() > thought_at : said.size() > said_at; };
-    size_t opens = (size_t)old.num("preface"); bool settled = opens, trimmed = false, once_more = false, dreams = false, dreamt = false, unwritten = false, closed = false, promises = false, to_file = false, was_to = false; int pushed = 0, searched_on = 0; const bool may_leak = (story || (his_words.empty() && names_story(text))) && search && !think && !talk.anew && !talk.amends && !in_scenes && !a.more && !std::regex_search(text, std::regex("検索|search|サーチ", std::regex::icase)); const auto trim = [&](bool over = false) {  // its plan stands before a story that is written anew: one sentence stays if one was asked for, the rest is taken back as soon as the story has begun. So is a search written as text before a new one
+    size_t opens = (size_t)old.num("preface"); bool settled = opens, trimmed = false, once_more = false, at_end = false, dreams = false, dreamt = false, unwritten = false, closed = false, promises = false, to_file = false, was_to = false; int pushed = 0, searched_on = 0; const bool may_leak = (story || (his_words.empty() && names_story(text))) && search && !think && !talk.anew && !talk.amends && !in_scenes && !a.more && !std::regex_search(text, std::regex("検索|search|サーチ", std::regex::icase)); const auto trim = [&](bool over = false) {  // its plan stands before a story that is written anew: one sentence stays if one was asked for, the rest is taken back as soon as the story has begun. So is a search written as text before a new one
         size_t n = settled || scene || in_lines.size() ? 0 : talk.anew ? plan_before(said.substr(said_at)) : may_leak ? search_before(said.substr(said_at), over) : 0; if (n == said.size() - said_at) n = 0; if (!n) { settled = settled || said.size() - said_at > 12000; return size_t(0); }
         settled = true; std::string first; if (talk.blames) if (const std::string x = said.substr(said_at, n); const size_t e = x.find("。") + 1) if (e <= 360 && x.find('\n') > e) first = x.substr(0, e + 2) + "\n\n";
         opens = first.size(); const std::string was = said.substr(said_at), now = first + was.substr(was.find_first_not_of("\r\n", n)); if (now == was) return size_t(0);
@@ -1950,7 +1951,11 @@ Json ChatEngine::answer(Answer& a) {
         std::vector<int> calls_begin; if (no_more) { for (auto& x : fmt_.call("", number, "", "")) if (x.first && calls_begin.empty()) { ChatWriter w(m_.tok); w.add({x}); w.flush(); if (!w.tokens.empty() && m_.tok.is_mark(w.tokens[0])) calls_begin = {w.tokens[0]}; } auto l = calls_begin; l.insert(l.end(), stops_.begin(), stops_.end()); dec.never(std::move(l)); }
         size_t compared = 0;
         auto take = [&](int k) {
-            if (std::find(stops_.begin(), stops_.end(), k) != stops_.end()) { natural = true; return false; }
+            if (std::find(stops_.begin(), stops_.end(), k) != stops_.end()) {
+                if (lab && tools && !was_to && !no_more && !lab->over() && !lab->wrote() && !thinking && !asking && !stop_ && !story && made < limit && reader.within() && u8.whole())  // it would end with 「ファイルを作成しますか？」, though they were asked for: the first of them is begun for it
+                    if (const std::string l = last_line(said.substr(said_at) + batch); CodeTools::to_files(l) || (CodeTools::asks_first(l) && CodeTools::of_making(wish))) { to_file = was_to = at_end = true; return false; }
+                natural = true; return false;
+            }
             auto enough = [&] { return stop_ || made >= limit; };
             if (enough() && (asking || ++late > 8)) return false;
             if (scene && !thinking && !asking && (m_.tok.bytes(k).find("【") != std::string::npos || m_.tok.bytes(k).find("[sheet") != std::string::npos)) { natural = true; return false; }  // it goes on to the next one by itself
@@ -1967,7 +1972,7 @@ Json ChatEngine::answer(Answer& a) {
             if (lab && !tools && !thinking && !lab->over() && m_.tok.bytes(k).find('`') != std::string::npos && !CodeTools::marked(said.substr(said_at) + batch).name.empty()) { natural = true; return false; }  // it waits for the output
             turn(reader.part()); if (reader.over()) { natural = true; return false; }
             if (lab && tools && !was_to && !no_more && !lab->over() && !lab->wrote() && !thinking && !asking && !stop_ && !story && reader.within() && u8.whole() && m_.tok.bytes(k).find('\n') != std::string::npos)  // it says that it makes the files now: the first of them is begun for it
-                if (const std::string s = said.substr(said_at) + batch; s.find_last_not_of(" \n") != s.npos) if (const size_t e = s.find_last_not_of(" \n") + 1, b = s.rfind('\n', e - 1) + 1; CodeTools::to_files(s.substr(b, e - b))) { to_file = was_to = true; return false; }
+                if (CodeTools::to_files(last_line(said.substr(said_at) + batch))) { to_file = was_to = true; return false; }
             if (lab && !dreamt && !no_more && !lab->over() && !a.more && !thinking && !asking && !stop_ && !lab->wrote() && said.size() - said_at < 2400 && (m_.tok.bytes(k).find('\n') != std::string::npos || m_.tok.bytes(k).find("。") != std::string::npos) && ((!lab->begun() && CodeTools::claims_run(said.substr(said_at))) || (unwritten = lab->unwritten(said.substr(said_at)) && CodeTools::named(said).empty()))) { dreams = natural = true; return false; }  // it tells what came out, and nothing was run
             if (thinking || asking) shown.clear(), until.clear(); else { const int was = shown.empty() ? 0 : shown.back(), as = numbers_line(said, so_far, m_.tok.bytes(k)) ? kNumber : k; if (as != kNumber || was != kNumber) shown.push_back(as), until.push_back(so_far); if (const int n = repeated(shown, wanted_times); n && (n >= kInRows || !in_rows(said))) { repeats = true; good = until[shown.size() - n]; return false; } }
             if (!thinking && !asking && !story && !wanted_times && m_.tok.bytes(k).find('\n') != std::string::npos) {
@@ -2015,7 +2020,8 @@ Json ChatEngine::answer(Answer& a) {
                 run(x.tokens, lg.data(), emit); doing_.writing(m_); ended = !pending_.empty(); if (!ended) { last = dec.pick(lg.data()); ended = !take(last); }
             }
             if (std::exchange(to_file, false) && pending_.empty() && !stop_) {  // on with the file itself
-                flush(false); const auto c = fmt_.call("write_file", number, "path", ""); ChatWriter x(m_.tok); if (last >= 0) x.tokens.push_back(last); x.add(c, true); x.flush(); reader.call(); for (auto& [mark, s] : c) add_call(mark, s);
+                flush(at_end); if (at_end) if (const std::string l = last_line(said.substr(said_at)); CodeTools::asks_first(l)) { const size_t n = said.rfind(l); emit(Json::object({{"type", "cut"}, {"text", said.substr(n)}})); said.resize(n); shown.clear(); until.clear(); }  // it is not asked any more
+                const auto c = fmt_.call("write_file", number, "path", ""); ChatWriter x(m_.tok); if (last >= 0 && !std::exchange(at_end, false)) x.tokens.push_back(last); x.add(c, true); x.flush(); reader.call(); for (auto& [mark, s] : c) add_call(mark, s);
                 run(x.tokens, lg.data(), emit); doing_.writing(m_); ended = !pending_.empty(); if (!ended) { last = dec.pick(lg.data()); ended = !take(last); }
             }
             if (scene && !thinking && !asking && !stop_ && pending_.empty() && u8.whole() && reader.within() && cut < 0 && (!ended || natural || repeats)) {

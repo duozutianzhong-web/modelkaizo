@@ -59,6 +59,10 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     with Server(program, does, os.path.join(d, 'o')) as s:  # it says that it makes the files now, and would end there
         a = send(s, text='設定ファイルを作って。', new=True, max_tokens=300); m = s.get('/api/chats/' + a.id)['messages'][-1]; check([(f['path'], f['size']) for f in s.get(f'/api/chats/{a.id}/work')['files']] == [('a.txt', 6)] and m['steps'][0]['text'].strip() == says.strip() and not runs(a, 'cut'), 'the first file is begun for it, behind what it said', a.events)
         a = send(s, a.id, '進めろ', max_tokens=300); check(len(runs(a)) == 1, 'so it is when he only says that it is to go on', a.events)
+    asks = 'ファイルを作成しますか？'; first = pack('asks', json.dumps({'</think>': asks, asks: '<|im_end|>', '\n': body, body: '</tool_call>', '</tool_call>': '<|im_end|>'}))
+    with Server(program, first, os.path.join(d, 'q')) as s:  # it would end with a question
+        a = send(s, text='設定ファイルを作って。', new=True, max_tokens=300); check([(f['path'], f['size']) for f in s.get(f'/api/chats/{a.id}/work')['files']] == [('a.txt', 6)] and [x['text'] for x in runs(a, 'cut')] == [asks], 'who asks for files is not asked whether they are to be made', a.events)
+        a = send(s, text='設定ファイルとは？', new=True, max_tokens=300); check(not s.get(f'/api/chats/{a.id}/work')['files'] and asks in a.text, 'who does not is', a.events)
     look = '\n<function=run_command>\n<parameter=command>\nls\n</parameter>\n</function>\n'; first = pack('first', json.dumps({'</think>': ['<tool_call>', says], '<tool_call>': look, look: '</tool_call>', says: '<|im_end|>', '\n': body, body: '</tool_call>', '</tool_call>': '<|im_end|>'}))
     with Server(program, first, os.path.join(d, 'l')) as s:  # it looks around first
         a = send(s, text='設定ファイルを作って。', new=True, max_tokens=2000); l = [x['tool'] for x in runs(a, 'run')]; check(l.count('write_file') == 1 and l[-1] == 'write_file' and s.get(f'/api/chats/{a.id}/work')['files'][0]['path'] == 'a.txt' and 'ファイルは1つも' not in a.text, 'who only looks around for files that are to be made begins with them in the end', a.events)
