@@ -75,6 +75,7 @@ public:
     static bool walks(const std::string& path, const std::string& text, const std::vector<Workshop::File>& all); static bool serves(const std::string& path, const std::string& text);
     static bool only_says(const std::string& code);  // Python that does nothing but print what stands written in it
     std::string doubt(const std::string& path, const std::string& text);  // doubts(), each of them said once in an answer
+    std::string unmended();  // what doubt() has said and is still so, each once; what only the user can settle is left out
     static std::string unset(const std::string& path, const std::string& text, const std::vector<Workshop::File>& all);  // a name in a shell script that nobody gives a value, or nothing
     std::string agreed(const std::string& answer, bool japanese) const;  // what is said when a file accepts the terms of Mojang and the answer does not tell
     static bool relays(const std::vector<Workshop::File>& all);          // a way from outside that asks nothing of the visitor is among them
@@ -97,7 +98,7 @@ private:
     std::string work(const ChatFormat::Call& c, Json& done);
     bool shown_above(const Json& done) const;
     std::string reads_well(const std::string& path, const std::string& text) const;  // what sh finds in a script without running it
-    Host host_; std::string said_, known_; std::set<std::string> doubted_; std::map<int, std::pair<std::string, std::string>> sources_; bool wrote_ = false; int runs_ = 0, calls_ = 0, looks_ = 0, beyond_ = 0, shown_;  // beyond_: runs that were asked for after the last one
+    Host host_; std::string said_, known_; std::set<std::string> doubted_, pressed_; std::map<int, std::pair<std::string, std::string>> sources_; bool wrote_ = false; int runs_ = 0, calls_ = 0, looks_ = 0, beyond_ = 0, shown_;  // beyond_: runs that were asked for after the last one
     bool refused_ = false, last_ = false, ran_ = false, last_good_ = true; int last_code_ = 0; std::string good_; int slips_ = 0; std::vector<Json> done_; std::vector<Workshop::File> built_;  // good_: the code of all runs that ended well, with the files that lay beside it
 };
 

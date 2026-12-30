@@ -258,8 +258,8 @@ std::string CodeTools::there() const {
 
 // Four of the five runs of an answer went into ls, and ten rounds of an agent into looking for Java.
 bool CodeTools::only_looks(const std::string& command) {
-    static const std::regex quiet("2>&1|[12]?> */dev/null"), sep("&&|\\|\\|?|;|\\n"), looks("\\s*((ls|find|cat|head|tail|wc|pwd|echo|tree|file|stat|which|type|command|grep|uname|cd)\\b.*|[\\w./+-]+ +--?v(ersion)?\\s*)?"), changes("[<>`]|\\$\\(|-delete|-exec");
-    const std::string s = std::regex_replace(command, quiet, ""); if (s.size() > 400 || std::regex_search(s, changes)) return false;
+    static const std::regex quiet("2>&1|[12]?> */dev/null"), sep("&&|\\|\\|?|;|\\n"), looks("\\s*((ls|find|cat|head|tail|wc|pwd|echo|tree|file|stat|which|type|command|grep|uname|cd)\\b.*|[\\w./+-]+ +(compose +)?(--?v(ersion)?|version)\\s*)?"), changes("[<>`]|\\$\\(|-delete|-exec");
+    const std::string s = std::regex_replace(command, quiet, ""); if (s.size() > 3000 || std::regex_search(s, changes)) return false;
     for (std::sregex_token_iterator i(s.begin(), s.end(), sep, -1), e; i != e; ++i) if (!std::regex_match(i->str(), looks)) return false;
     return true;
 }
@@ -303,6 +303,8 @@ std::string CodeTools::doubts(const std::string& path, const std::string& text, 
         r += (r.empty() ? "" : "\n") + ("In " + path + " ssh -R opens the port on the VPS only for the VPS itself: with GatewayPorts clientspecified the address has to stand in the command, in front of the port: -R 0.0.0.0:25565:… with the rest as it is. The simplest is the line GatewayPorts yes in the sshd_config of the VPS. The option -o GatewayPorts=yes in the command changes nothing for -R.");
     static const std::regex paper("\\.(md|markdown|txt)$", std::regex::icase), asks("同意|読ん|agree|read the", std::regex::icase);  // instructions that leave it to the user
     if (std::regex_search(text, kAgreed) && !(std::regex_search(path, paper) && std::regex_search(text, asks))) r += (r.empty() ? "" : "\n") + ("In " + path + " an agreement to the terms of use (EULA) is given in the user's name. Only they can give it. Unless they have said that they agree, write false there, or leave the value to be filled in, and tell them where the terms stand and what to change once they have read them.");
+    static const std::regex starts("(^|\\n)[ \\t]*command:([^\\n]*[^\\w-])?tunnel([^\\w-][^\\n]*)?(?=\\n|$)"), runs_it("[^\\w-]run([^\\w-]|$)|--url|--hello-world");
+    if (std::smatch m; std::regex_search(path, compose) && text.find("cloudflare/cloudflared") != text.npos && std::regex_search(text, m, starts) && !std::regex_search(m.str(), runs_it) && trimmed(m.str()).back() != '[') r += (r.empty() ? "" : "\n") + ("In " + path + " cloudflared tunnel stands without the word run: it starts no tunnel that way. As in command: tunnel --no-autoupdate run, with TUNNEL_TOKEN in the environment.");
     // With no search left, the real Qwen4 promised: 「参加者は mc.example.com を入力するだけで接続できる」, with the tunnel alone.
     static const std::regex kind("(^|\\n)[ \\t]*(-[ \\t]*)?service:[ \\t]*[\"']?([a-z][a-z0-9+]*)://", std::regex::icase), known_kind("https?|unix(\\+tls)?|tcp|ssh|rdp|smb", std::regex::icase), tunnel("cloudflare/cloudflared|cloudflared[ \\t]+tunnel|service:[ \\t]*tcp://", std::regex::icase), own_program("cloudflared access|access tcp", std::regex::icase);
     if (std::smatch m; text.find("ingress:") != text.npos && std::regex_search(text, m, kind) && !std::regex_match(m[3].str(), known_kind)) r += (r.empty() ? "" : "\n") + ("cloudflared knows no service of the kind " + m[3].str() + ":// (" + path + "): for a Minecraft server it is tcp://, as in service: tcp://minecraft:25565.");
@@ -374,6 +376,13 @@ std::string CodeTools::reads_well(const std::string& path, const std::string& te
 
 std::string CodeTools::doubt(const std::string& path, const std::string& text) {
     std::istringstream in(doubts(path, text, host_.files(), known_)); std::string r; for (std::string l; std::getline(in, l);) if (!l.empty() && doubted_.insert(l).second) r += (r.empty() ? "" : "\n") + l; return r;
+}
+// Told of a missing line in the instructions, the real Qwen4 wrote it into its report, and left the instructions wrong.
+std::string CodeTools::unmended() {
+    const auto l = host_.files(); std::set<std::string> seen; std::string r;
+    for (auto& x : done_) if (const std::string p = x.str("path"); x.str("tool") == "write_file" && x.num("code") == 0 && seen.insert(p).second) if (const auto f = std::find_if(l.begin(), l.end(), [&](auto& y) { return y.path == p; }); f != l.end()) {
+        std::istringstream in(doubts(p, f->data, l, known_)); for (std::string s; std::getline(in, s);) if (!s.empty() && doubted_.count(s) && !s.starts_with("Not known to exist") && s.find("(EULA)") == s.npos && pressed_.insert(s).second) r += (r.empty() ? "" : "\n") + ("- " + s); }
+    return r;
 }
 // A relay was set up for ${HOME_PC_IP}, and no line, no .env and no instructions said where that comes from.
 std::string CodeTools::unset(const std::string& path, const std::string& text, const std::vector<Workshop::File>& all) {
@@ -478,6 +487,7 @@ std::string CodeTools::work(const ChatFormat::Call& c, Json& done) {
     std::string s = told(r) + trouble; if (says) s += "\n\nThis program only prints what you have written into it. It has looked at nothing, so it shows nothing: every OK in it is a claim of your own, and it can be wrong. Do not call it a check. Go by what the searches and the files say. Write no other program of this kind: think it through, mend the files where it is needed, and answer.";
     if (r.code >= 0 && host_.bounded && runs_ >= kRuns) s += "\n\nThis was the last run in this answer. If a file that was asked for is still missing, write it now with write_file: that is still possible. Else write the answer now" + std::string(last_good_ ? "." : ". It ended with an error" + std::string(r.out.empty() ? " and printed nothing, so nothing was shown to work. Say so." : ": only what stands under Output above was tried. Every case that is not in that output was NOT tried: name those as not tried, and do not say that all is as expected.") + " Say what does not work yet."); else if (r.code >= 0 && !last_good_ && !r.stopped) s += c.name == "run_command" && only_looks(job.command) ? "\n\nThat is no fault of the code: it only shows what is there and what is not. Go on with what was asked for." : "\n\nFind the cause, mend the code and run all of it again.";
     else if (last_good_ && r.code == 0 && !says) s += host_.bounded ? "\n\nCompare this with what was asked for. If something is wrong or missing, mend it and run it again. If all is right, write the answer now, " + std::string(shown_above(done) ? "without the code: the user has it above already, just as it ran. Refer to it, and do not write it a second time." : "with the code just as it ran.") : "";
+    if (host_.bounded && looks_ > 1 && !wrote_ && c.name == "run_command" && only_looks(job.command)) s += "\n\nThat is enough of looking around: what was not found is not here and cannot be had. Do not look for more programs. Do what was asked for now.";
     static const std::regex install("Name does not resolve|name resolution|externally-managed|No matching distribution|ensurepip|pip: not found|No module named '?pip|apt(-get)?: not found|apk: ");
     static const std::regex reaches("Name does not resolve|name resolution|bad address|Network is unreachable|Network unreachable|Could not resolve|ENOTFOUND|EAI_AGAIN", std::regex::icase); const bool apart = host_.net && host_.apart && host_.apart();
     if (apart && std::regex_search(r.err + r.out, reaches)) s += "\nThe user's own notes were read in this conversation. So that nothing of them gets out, programs have no network in it, whatever the settings say. Say so to the user, and that a new conversation without the notes has it.";

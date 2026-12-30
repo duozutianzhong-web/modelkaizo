@@ -65,6 +65,9 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     left = '目標に合わせるには、a.txt に説明を追加する必要があります。\nファイルを作成します。\n'; opens = pack('opens', json.dumps({'</think>': left, left: '<|im_end|>', '\n': body, body: '</tool_call>', '</tool_call>': '<|im_end|>'}))
     with Server(program, opens, os.path.join(d, 'e')) as s:  # it wrote a file, and says what would still have to be written
         a = send(s, text='設定ファイルを作って。', new=True, max_tokens=600); check([x['text'].strip() for x in runs(a, 'cut')] == [left.strip()] and '必要があります' in a.text and len(runs(a)) == 1, 'what it could write itself is not left to him; it is told so once', a.events)
+    wrong = 'a.md\n</parameter>\n<parameter=text>\nssh -N -R 25565:localhost:25565 a@vps\n</parameter>\n</function>\n'; first = pack('wrong', json.dumps({'</think>': says, says: '<|im_end|>', '\n': wrong, wrong: '</tool_call>', '</tool_call>': '<|im_end|>'}))
+    with Server(program, first, os.path.join(d, 'u')) as s:  # what was found wrong in the file is left as it is
+        a = send(s, text='設定ファイルを作って。', new=True, max_tokens=600); check(s.get(f'/api/chats/{a.id}/work')['files'][0]['path'] == 'a.md' and [x['text'].strip() for x in runs(a, 'cut')].count(says.strip()) <= 1 and says.strip() in a.text, 'what is still wrong in a file is said once more, and the answer still comes', a.events)
     long = [f'- {i}番目の設定ファイルの書き方を、ここまでに一つずつ確かめました。\n' for i in range(12)]; report = dict(zip(['</think>'] + long, long + ['<|im_end|>'])); again = pack('again', json.dumps(report))
     with Server(program, again, os.path.join(d, 'g')) as s:  # told to go on, it gives the same report once more
         a = send(s, text='設定ファイルを作って。', new=True, max_tokens=1500); check(not runs(a, 'cut') or 'a1' in a.text, 'the first report stands', a.events); n = len(runs(a, 'cut'))
