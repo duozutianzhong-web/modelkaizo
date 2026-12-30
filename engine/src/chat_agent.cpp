@@ -14,6 +14,7 @@
 
 namespace mk {
 namespace {
+constexpr int kLong = 20;  // rounds after which a work that was checked once and whose last run was good is not checked again
 constexpr int kInStep = 14, kAhead = 6;             // rounds after which a step is told to come to an end, and how many it has then
 constexpr int kReply = 12000;                       // tokens in one round
 constexpr double kFull = 0.6, kEnough = 0.3;        // of the memory: when what was read in this step is told anew, shorter; and when a new step begins without what was read before
@@ -136,6 +137,7 @@ Json ChatEngine::work_as_agent(Answer& a) {
         }
         if (w.phase == AgentWork::CHECK) {
             if (w.checks > 1) { w.phase = AgentWork::REPORT; continue; }  // what the second one has found is mended, and then it is good: a small model finds something every time
+            if (w.checks && w.good && w.rounds > kLong) { w.phase = AgentWork::REPORT; continue; }  // nor a second one after long work that ended well: it took nine minutes for a setting that nobody had asked for
             if (std::string l; pc_too && !w.over && !std::exchange(w.urged, true)) { for (auto& x : w.untried()) l += (l.empty() ? "" : ", ") + x; if (!l.empty()) { w.add((in_japanese(w.goal) ? "書いただけでまだ一度も実行していないものを実行し、間違いがあれば直す: " : "Run what was written and never run, and mend what is wrong: ") + l); w.phase = AgentWork::WORK; tell_plan(); anew = true; save(true); continue; } }
             phase("check"); ChatWriter x = fresh(w.to_check(contents(8000, 24000)), think, {}); x.add(fmt_.answer(think)); const std::string first = think ? "" : "- "; if (!think) x.text(first), emit(Json::object({{"type", "say"}, {"delta", first}}));  // the first line is begun for it: otherwise the real Qwen4 now and then thinks aloud for minutes instead
             x.flush(); const Spoken s = speak(start(std::move(x.tokens), {}), think, {}, {}, opt, "say", 1000 + w.checks, emit, [&](const std::string& x) { return w.enough(first + x); }); count(s); if (stop_) continue;
