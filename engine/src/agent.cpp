@@ -134,7 +134,7 @@ bool AgentWork::lay(const std::string& text) {
     static const std::regex tells("(報告する|報告|伝える|説明する|^report[^,.]*)(。|\\.|)$", std::regex::icase), does("、|て(報告|伝|説明|まと)|実行|動か|テスト|試|測|計算|計測|調べ|検索|確認|ファイル|作|\\.[a-z]{1,4}\\b|\\b(write|make|run|test|find|check|file)\\b", std::regex::icase);
     if (l.size() > 1 && std::regex_search(l.back().text, tells) && !std::regex_search(l.back().text, does)) l.pop_back();  // the report comes anyway: the real Qwen4 wrote it twice
     // Nor one that only looks over what was written for another PC: with it the real Qwen4 read all files again, searched four more times and used up all rounds. The check comes anyway, and what the user wants to have checked stays.
-    static const std::regex only("(確かめる|確認(する|)|検証(する|)|チェック(する|))(。|\\.|)$|(確かめ|確認し|検証し|チェックし)(て|)(、|).{0,160}(報告|明記|伝え|説明)(する|る|)(。|)$|^(check|verify|validate)\\b", std::regex::icase), more("web_search|write_file|調べ|検索|(を|に|で)(作る|作り|作成|書く|書き、|直す|直し|用意)|まとめ|\\b(write|make|create|search|fix)\\b", std::regex::icase),
+    static const std::regex only("(確かめる|確認(する|)|検証(する|)|チェック(する|))(。|\\.|)$|(確かめ|確認し|検証し|チェックし)(て|)(、|).{0,160}(報告|明記|伝え|説明)(する|る|)(。|)$|^(check|verify|validate)\\b", std::regex::icase), more("web_search|write_file|調べ|検索|(を|に|で)(作る|作り|作成|書く|書き、|直す|直し|用意)|まとめ(る|た|を|、|。)|\\b(write|make|create|search|fix)\\b", std::regex::icase),
         wanted("確かめて|確認して|確認(を|も)|検証|チェック|テスト|\\b(check|verify|validate|test)", std::regex::icase), makes("作|書|用意|write|make|create", std::regex::icase);
     if (of_servers(goal) && !std::regex_search(goal, wanted)) while (l.size() > 1 && std::regex_search(l.back().text, only) && !std::regex_search(l.back().text, more) && std::any_of(l.begin(), l.end() - 1, [](auto& x) { return std::regex_search(x.text, makes); })) l.pop_back();
     if (l.empty()) return false;
@@ -226,7 +226,7 @@ bool AgentWork::to_make(int step) const {
 int AgentWork::looked_up(int step) const {
     const bool now = to_make(step); bool later = false; for (size_t i = step + 1; i < plan.size(); i++) later |= CodeTools::of_making(plan[i].text); if (!now && !later) return 0;
     const auto n = std::count_if(log.a.begin(), log.a.end(), [&](const Json& x) { const Json* q = x.find("search"); return (int)x.num("step") == step + 1 && q && !q->a.empty(); });
-    return n >= (now ? 6 : 8) ? 2 : n >= (now ? 4 : 6) ? 1 : 0;
+    return n >= 6 ? 2 : n >= 4 ? 1 : 0;  // up to three kinds of words each
 }
 void AgentWork::went(const std::string& search, bool well) { std::erase(failed, search); if (!well) failed.push_back(search); }
 std::string AgentWork::shorter(const Json& now, size_t i) { const std::string s = now.a[i].str("result"); return i + 4 < now.a.size() ? CodeTools::middle_cut(s, 400) : s; }
