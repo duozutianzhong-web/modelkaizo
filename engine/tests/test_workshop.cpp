@@ -47,6 +47,10 @@ int main(int argc, char** argv) {
         w.make("git"); std::this_thread::sleep_for(std::chrono::milliseconds(300)); w.quit(); while (w.state().is == "making") std::this_thread::sleep_for(std::chrono::milliseconds(20)); w.quit();
         const auto p = w.state().parts; check("an addition that was called off leaves the PC as it was", w.state().is == "ready" && std::none_of(p.begin(), p.end(), [](auto& x) { return x.there; }) && !fs::exists(at + "/pc/disk.new") && !fs::exists(at + "/pc/root.part"), w.state().what);
     }
+    {  // charts have become other ones since the disks of recipe 1; the rest has not
+        const auto old = [&](const char* text) { const std::string d = at + "/old"; fs::create_directories(d); std::ofstream(d + "/disk.img") << "x"; std::ofstream(d + "/disk.txt") << text; const bool r = Workshop(d).state().old; fs::remove_all(d); return r; };
+        check("what an older version has put in can be renewed", !w.state().old && old("science\n") && !old("git\n") && !old("") && !old("recipe 2\nscience\n"));
+    }
     double from = now_s(); auto o = w.run({{{"a/b.txt", "old"}, {"c", "1"}}, "cat a/b.txt; printf new > a/b.txt; rm c; echo oops >&2; exit 3"}, {}, no); std::printf("   the first run %.2f s\n", now_s() - from);
     check("files, output, errors, code", o.code == 3 && o.out == "old" && o.err == "oops\n" && o.made.size() == 1 && o.made[0].path == "a/b.txt" && o.made[0].data == "new" && o.gone == std::vector<std::string>{"c"} && o.why.empty(), shown(o)); check("it takes RAM while it waits", lent > 0);
     from = now_s(); o = w.run({{}, "ls -A /work; cat"}, {}, no); check("a second run finds nothing of the first, and its input ends", o.out.empty() && o.code == 0 && now_s() - from < 2, shown(o)); std::printf("   the second run %.2f s\n", now_s() - from);

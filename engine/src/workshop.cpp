@@ -79,9 +79,11 @@ constexpr size_t kOne = 16 << 20, kAll = 64 << 20, kFiles = 2000, kOutput = 1 <<
 const char kRoot[] = "https://dl-cdn.alpinelinux.org/alpine/v3.25/releases/riscv64/alpine-minirootfs-3.25.1-riscv64.tar.gz", kRootIs[] = "a063c755016f21902d3fee36674737e9dffd2008b610eeefe59221512c93cd72", kStore[] = "dl-cdn.alpinelinux.org";
 constexpr uint64_t kRootBytes = 3469762;  // as the hash says
 const char kUsual[] = "python3 py3-pytest quickjs tcc musl-dev sqlite make";
-struct Known { const char *id, *title, *about, *names; uint64_t bytes; } const kParts[] = {
+constexpr int kRecipe = 2;  // how a disk is made, below. disk.txt says by which one its disk was. since: from when on a part is as it is now
+struct Known { const char *id, *title, *about, *names; uint64_t bytes; int since = 1; } const kParts[] = {
     {"cpp", "C++", "g++ でC++のプログラムを作って動かします。", "g++", 250000000}, {"node", "Node.js", "JavaScriptのプログラムを、ブラウザの外で動かします。", "nodejs npm", 90000000},
-    {"science", "計算とグラフ", "Pythonの numpy と matplotlib です。", "py3-numpy py3-matplotlib", 200000000}, {"git", "git", "変更の記録を扱います。", "git", 20000000}};
+    {"science", "計算とグラフ", "Pythonの numpy、matplotlib、scipy、sympy です。グラフの文字は日本語も使えます。", "py3-numpy py3-matplotlib py3-scipy py3-sympy font-ipaex", 300000000, 2},
+    {"data", "表とデータ", "Pythonの pandas、openpyxl(Excel)、Pillow(画像)、requests、BeautifulSoup です。", "py3-pandas py3-openpyxl py3-pillow py3-requests py3-beautifulsoup4 py3-lxml", 200000000}, {"git", "git", "変更の記録を扱います。", "git", 20000000}};
 // Runs in the PC as root, in a root folder that lies in memory: puts the programs $PARTS there and writes all of it to the last disk. Not compressed,
 // as unpacking would take the slow processor longer than reading does.
 const char kDiskScript[] = R"sh(set -e
@@ -96,7 +98,7 @@ habit 'gcc cc' 'case " $*" in *" -fsanitize"*) echo "gcc: this is tcc, which che
 habit ar 'exec tcc -ar "$@"'
 habit 'g++ c++' 'echo "$(basename "$0"): there is no C++ here, only C (tcc). The user can add C++ in the settings." >&2; exit 127'
 habit python 'exec python3 "$@"'
-habit 'pip pip3 apt apt-get' 'echo "$(basename "$0"): nothing can be installed from here. There are Python with its standard library and pytest, QuickJS, C (tcc), SQLite and make. The user can add C++, Node.js, NumPy with Matplotlib, and Git in the settings." >&2; exit 1'
+habit 'pip pip3 apt apt-get' 'echo "$(basename "$0"): nothing can be installed from here. There are Python with its standard library and pytest, QuickJS, C (tcc), SQLite and make. The user can add C++, Node.js, NumPy with Matplotlib, SciPy and SymPy, pandas with openpyxl, Pillow, Requests and Beautiful Soup, and Git in the settings." >&2; exit 1'
 habit node 'case "$1" in -e|--eval|-p) o=-e; [ "$1" = -p ] && set -- -e "console.log($2)";; -*|"") echo "node: not here. A plain script runs with QuickJS: node FILE. The user can add Node.js in the settings." >&2; exit 127;; esac
 if [ "$o" ]; then shift; qjs --std -I /usr/local/lib/node.js -e "$@"; else qjs --std -I /usr/local/lib/node.js "$@"; fi; r=$?
 [ $r = 0 ] || echo "node: this ran with QuickJS, which has none of the modules of Node.js. The user can add Node.js in the settings." >&2; exit $r'
@@ -107,6 +109,19 @@ console.error = console.warn = (...a) => { std.out.flush(); std.err.puts(a.map(x
 globalThis.process = { argv: ["node", ...scriptArgs], env: std.getenviron(), platform: "linux", exit: c => std.exit(c ?? 0), cwd: () => os.getcwd()[0], stdout: { write: s => { std.out.puts(s); return true; } }, stderr: { write: s => { std.err.puts(s); return true; } } };
 globalThis.require = m => { throw new Error("no module " + m + ": this is QuickJS, not Node.js. Files: std.loadFile(name), std.open(name, mode)"); };
 END
+cat > /tmp/charts.py <<'END'  # charts: a font with Japanese comes after whichever a program asks for; and no search for fonts at each start, which takes long
+import glob, importlib.util, os, py_compile, shutil
+if importlib.util.find_spec("matplotlib"):
+    os.environ["MPLCONFIGDIR"] = "/tmp/charts"; os.mkdir("/tmp/charts")
+    import matplotlib.font_manager as fonts
+    at = os.path.dirname(fonts.__file__); shutil.copy(glob.glob("/tmp/charts/fontlist-*.json")[0], at + "/fontlist.json"); text = open(fonts.__file__).read()
+    for old, new in (("\nfontManager = _load_fontmanager()\n", "\nfontManager = json_load(os.path.join(os.path.dirname(__file__), 'fontlist.json'))\n"),
+                     ("\n        return fpaths\n", "\n        if fontext == 'ttf' and (last := self.findfont('IPAexGothic')) not in fpaths: fpaths.append(last)\n        return fpaths\n")):
+        assert text.count(old) == 1, old; text = text.replace(old, new)
+    more = os.path.dirname(at) + "/japanize_matplotlib.py"; open(fonts.__file__, "w").write(text); open(more, "w").write("def japanize(): pass  # nothing to do: charts show Japanese as they are\n")
+    for f in fonts.__file__, more: py_compile.compile(f, doraise=True)
+END
+python3 /tmp/charts.py
 addgroup -g 1000 user; adduser -D -H -u 1000 -G user -h /home/user user
 apk add -q --no-cache --no-progress -p /tmp/tools --initdb --keys-dir /etc/apk/keys --repositories-file /etc/apk/repositories squashfs-tools
 LD_LIBRARY_PATH=/tmp/tools/usr/lib:/tmp/tools/lib /tmp/tools/usr/bin/mksquashfs / /dev/vda -noappend -one-file-system -noI -noD -noF -noX -no-progress -quiet -mem 96M
@@ -226,8 +241,9 @@ struct Workshop::Inside {
     std::string disk() const { return at + "/disk.img"; }
     std::vector<std::string> parts() const { std::vector<std::string> r; std::ifstream f(long_path(at + "/disk.txt")); for (std::string l; std::getline(f, l);) if (std::any_of(std::begin(kParts), std::end(kParts), [&](auto& k) { return l == k.id; })) r.push_back(l); return r; }
     void look() {  // m is held
-        const auto p = parts(); std::error_code no; const auto n = fs::file_size(long_path(disk()), no); s.is = no ? "none" : "ready"; s.what.clear(); s.disk = 0; s.parts.clear();
-        for (auto& k : kParts) s.parts.push_back({k.id, k.title, k.about, k.bytes, !no && std::find(p.begin(), p.end(), k.id) != p.end()});
+        const auto p = parts(); std::error_code no; const auto n = fs::file_size(long_path(disk()), no); s.is = no ? "none" : "ready"; s.what.clear(); s.disk = 0; s.parts.clear(); s.old = false;
+        int by = 1; { std::ifstream f(long_path(at + "/disk.txt")); for (std::string l; std::getline(f, l);) std::sscanf(l.c_str(), "recipe %d", &by); }
+        for (auto& k : kParts) s.parts.push_back({k.id, k.title, k.about, k.bytes, !no && std::find(p.begin(), p.end(), k.id) != p.end()}), s.old |= s.parts.back().there && by < k.since;
         if (!no) { s.disk = n; for (auto& e : fs::directory_iterator(long_path(at), no)) if (e.path() != long_path(disk())) s.disk += disk_bytes(utf8(e.path())); }
     }
     std::vector<std::string> call(int mb, const std::vector<std::string>& more) const {
@@ -309,7 +325,7 @@ void Workshop::Inside::make(std::vector<std::string> want) {
     }
     pc.reset(); uint8_t h[48]; { mk::File d; d.open(out); d.read_at(h, sizeof h, 0); } uint64_t n = 0; for (int i = 8; i--;) n = n << 8 | h[40 + i];
     if (std::memcmp(h, "hsqs", 4) || n < 1000000 || n > uint64_t(1) << 30) throw std::runtime_error("仮想PCのディスクができませんでした。もう一度お試しください。");
-    set_size(out, align_up(n, kPage)); std::string l; for (auto& w : want) l += w + "\n";
+    set_size(out, align_up(n, kPage)); std::string l = "recipe " + std::to_string(kRecipe) + "\n"; for (auto& w : want) l += w + "\n";
     for (auto& e : fs::directory_iterator(long_path(at), no)) if (utf8(e.path().filename()).starts_with("state-")) fs::remove(e.path(), no);
     put_file(at + "/disk.txt", l); replace_file(out, disk());
 }
@@ -324,7 +340,7 @@ Workshop::~Workshop() { { std::lock_guard l(in_->m); in_->leave = true; in_->new
 Workshop::State Workshop::state() const { std::lock_guard l(in_->m); return in_->s; }
 Json Workshop::told() const {
     const State s = state(); Json p = Json::array(); for (auto& x : s.parts) p.a.push_back(Json::object({{"id", x.id}, {"title", x.title}, {"about", x.about}, {"bytes", double(x.bytes)}, {"there", x.there}}));
-    return Json::object({{"is", s.is}, {"what", s.what}, {"done", s.done}, {"disk", double(s.disk)}, {"parts", p}, {"rules", told_of(s.rules)}});
+    return Json::object({{"is", s.is}, {"what", s.what}, {"done", s.done}, {"disk", double(s.disk)}, {"old", s.old}, {"parts", p}, {"rules", told_of(s.rules)}});
 }
 void Workshop::change(const Json& rules) { std::lock_guard l(in_->m); const auto r = changed(in_->s.rules, rules); keep(r); in_->s.rules = r; }
 void Workshop::make(const std::string& part) {

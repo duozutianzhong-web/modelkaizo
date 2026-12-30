@@ -43,7 +43,7 @@ public:
     // is: "none" not made yet, "making" (what: for people, done: 0 to 1), "ready", "running", "broken" (what: why; make() mends it).
     // disk: bytes that it takes. parts: what can be added.
     struct Part { std::string id, title, about; uint64_t bytes = 0; bool there = false; };
-    struct State { std::string is, what; double done = 0; uint64_t disk = 0; std::vector<Part> parts; WorkshopRules rules; };
+    struct State { std::string is, what; double done = 0; uint64_t disk = 0; bool old = false; std::vector<Part> parts; WorkshopRules rules; };
 
     // folder: where its disk lies. lend: called with the bytes of RAM that it is about to take, and with 0 once they are free again, so that the
     // program stays within its limit.
