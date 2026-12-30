@@ -143,10 +143,11 @@ std::string AgentWork::changed(const std::string& path) const {
     return ", unchanged";
 }
 bool AgentWork::of_web(const std::string& goal) { static const std::regex r("(ネット|ウェブ|\\bweb\\b|\\binternet\\b|\\bonline\\b).{0,60}(調べ|検索|探|さが|search|look|find)|(search|look)[^.\n]*\\b(web|online|internet)\\b|出典|検索して", std::regex::icase); return std::regex_search(goal, r); }
-bool AgentWork::needs_web() const {
+bool AgentWork::no_web() const {
     static const std::regex without("(検索|ネット|ウェブ|調べ).{0,18}(なし|無し|ないで|なくて|せず|やめ|不要|いらない|いいから)|記憶で|(without|no|skip)( the)? (search|web|internet)", std::regex::icase);
-    return sources.a.empty() && of_web(goal) && std::none_of(wishes.begin(), wishes.end(), [](auto& x) { return std::regex_search(x, without); });
+    return std::any_of(wishes.begin(), wishes.end(), [](auto& x) { return std::regex_search(x, without); });
 }
+bool AgentWork::needs_web() const { return sources.a.empty() && of_web(goal) && !no_web(); }
 bool AgentWork::of_his(const std::string& goal) {
     static const std::regex r("(パソコン|(^|[^a-z])pc|(^|[^a-z])[c-z]\\s?ドライブ|デスクトップ|ピクチャ)(の(中|上|どこか|[c-z]\\s?ドライブ|デスクトップ|ピクチャ|フォルダ|ファイル|写真|画像|動画|音楽|書類|ダウンロード|ドキュメント)|に(ある|置|入って|保存|溜|たま)|にあ|内(の|に)|上の|から)|(^|[^a-z])[c-z]\\s?ドライブ(の|を|に|から)|デスクトップを.{0,12}(片|整|きれい)|(ダウンロード|ドキュメント|写真|画像)(の)?フォルダー?(の|に|を|から|内)|(私|わたし|僕|俺|自分|うち)の.{0,30}(ファイル|写真|フォルダ|画像|動画|音楽|書類|メール)|\\b(my|our) ([a-z]+ ){0,2}(pc|computer|laptop|drive|desktop|folders?|photos?|pictures?|files?|documents?|downloads?)\\b|\\b[c-z]:(\\\\|/)", std::regex::icase),
         else_("(する|できる|調べる|表示する|整理する|分ける|数える)(ための)?(プログラム|スクリプト|コード|ツール|アプリ)|方法|やり方|手順|仕方|コツ|教えて|おすすめ|比較|選び方|の違い|の歴史|\\b(script|program|tool|code|app|how to|how do)\\b", std::regex::icase);

@@ -67,6 +67,7 @@ public:
     std::string changed(const std::string& path) const;  // in which step a file of the user was changed last, for the check
     static bool of_web(const std::string& goal);  // it asks for a search
     bool needs_web() const;                       // it does, nothing was found so far, and the person has not said to go on without
+    bool no_web() const;                          // the person has said meanwhile that it is to go on without a search
     bool web = false;                             // the web can be searched; not kept
     int shut = 0;                                 // for so many minutes the web cannot be searched; not kept
     static bool of_his(const std::string& goal);  // it is about files that lie on the person's own PC

@@ -375,7 +375,7 @@ bool CodeTools::claims_files(const std::string& answer) {
 }
 
 std::vector<std::pair<std::string, std::string>> CodeTools::named(const std::string& answer) {
-    static const std::regex line("^(?:#+ +|[-*] +)?(?:`|\\*|「|ファイル|:|：| |\\(?\\d+[.)] +)*((?:[\\w.-]+/|/work/)*[\\w.-]+)(?:`|\\*|」)*(?: *(?:\\([^()]*\\)|（.*）))?(?:`|\\*|:|：| )*$"),
+    static const std::regex line("^(?:#+ +|[-*] +)?(?:(?:では|まず|まずは|次に|次は|続いて|続けて|さらに|最後に|最後は|first|next|then|now|finally)(?:、|,|:)? *)?(?:`|\\*|「|ファイル|:|：| |\\(?\\d+[.)] +)*((?:[\\w.-]+/|/work/)*[\\w.-]+)(?:`|\\*|」)*(?: *(?:\\([^()]*\\)|（.*）))?(?:`|\\*|:|：| )*$", std::regex::icase),
         file("^(?:.*/)?(?:Dockerfile|Makefile|\\.gitignore|\\.dockerignore|\\.env(?:\\.\\w+)?|[\\w.-]+\\.(?:py|js|mjs|ts|tsx|jsx|html?|css|sh|bat|cmd|ps1|ya?ml|json|toml|ini|cfg|conf|env|md|txt|csv|tsv|sql|c|cc|cpp|h|hpp|java|kt|go|rs|rb|php|xml|svg|properties|service|template|example|gradle))$", std::regex::icase);
     std::vector<std::pair<std::string, std::string>> r; std::vector<std::string> lines; { std::istringstream in(answer); for (std::string l; std::getline(in, l);) lines.push_back(l); } std::string before, name, text; size_t ticks = 0, depth = 0; bool md = false;
     for (size_t at = 0; at < lines.size(); at++) {
