@@ -186,6 +186,7 @@ Json ChatEngine::work_as_agent(Answer& a) {
         } else if (!moved) {
             idle = 0; const int times = w.same(asked, found); if (times >= 5) { w.step_done(ja ? "同じことを繰り返して進まなかった" : "It went round in circles", true); w.phase = AgentWork::REPORT; w.log.a.push_back(Json::object({{"step", step + 1}, {"say", ja ? "同じ操作を繰り返したので、ここで止めました。" : "It repeated itself, so it was ended here."}})); tell_plan(); save(true); continue; }
             if (times >= 3) found += "\n\nThis is the same call with the same result for the " + std::to_string(times) + "th time. Do something else: another way, a smaller piece, or step_done with failed: and why.";
+            else if (times == 2) found += "\n\nThis call has come out just the same before. If nothing was changed since, you know it already: go on with what comes next, or call step_done. If something was changed, it has made no difference here.";
             const int had = w.plan[step].rounds; if (had >= kInStep + kAhead) { w.step_done(ja ? "手数がかかりすぎたので打ち切った" : "It took too many rounds and was ended", true); w.now.a.clear(); anew = true; tell_plan(); if (w.open() < 0) w.phase = AgentWork::CHECK; save(true); continue; }
             if (had >= kInStep) found += "\n\nThis step has taken " + std::to_string(had) + " rounds. Bring it to an end within " + std::to_string(kInStep + kAhead - had) + ": call step_done with what there is.";
         }
