@@ -78,7 +78,7 @@ Json ChatEngine::work_as_agent(Answer& a) {
     int day = 0; const std::tm date = local_day(day); told += (told.empty() ? "" : "\n\n") + today(date) + in_force(rules);
     const int effort = fmt_.thinking == ChatFormat::NEVER ? 0 : std::max(effort_of(opt), int(fmt_.thinking == ChatFormat::ALWAYS)); const bool think = effort > 0;
     if (own) { Json kept = Json::array(); if (const Json* l = old.find("changes")) kept = *l; vault->begin(a.id, w.goal, msgs, kept, {}, 0); notes->refresh(); }
-    CodeTools lab(code_tools(a, here, brought, (int)w.log.a.size(), emit, [&w, before = chat.str("notes") == "read"] { return before || w.guard == "read"; }, false)); const double begun = now_s(), had = w.seconds; int made = (int)old.num("tokens"), read_n = 0, number = 0; double gen_s = old.num("seconds"), read_s = 0; std::string report; bool finished = false;
+    int last_n = -1; CodeTools lab(code_tools(a, here, brought, (int)w.log.a.size(), [&](const Json& j) { if (j.str("type") == "run") last_n = (int)j.num("n"); emit(j); }, [&w, before = chat.str("notes") == "read"] { return before || w.guard == "read"; }, false)); const double begun = now_s(), had = w.seconds; int made = (int)old.num("tokens"), read_n = 0, number = 0; double gen_s = old.num("seconds"), read_s = 0; std::string report; bool finished = false;
 
     // The conversation's own memory makes room: one of the two at a time. What was said in it is read again with its next question.
     close(); forget(here.dir); { std::error_code ec; std::filesystem::remove(fs_path(here.dir + "/tokens"), ec); }
@@ -108,6 +108,8 @@ Json ChatEngine::work_as_agent(Answer& a) {
             const bool his = b != brought.rend(), other = his && was != f.data; s += (!his ? "Made: " : other ? "Made out of the user's file, as it is now: " : "Attached by the user: ") + f.path + " (" + std::to_string(f.data.size()) + " bytes" + (!his ? "" : !other ? ", unchanged" : w.changed(f.path) == ", unchanged" ? "" : w.changed(f.path)) + ")" + shown(f.data, each);
             if (other) s += "The same file as the user gave it, before this work" + shown(was, each / 2); }
         if (s.empty()) s = "No files.\n"; int n = !w.ran; for (size_t i = w.log.a.size(); i-- > 0 && n < 1;) if (const Json* r = w.log.a[i].find("run"); r && CodeTools::runs(r->str("tool"))) { n++; s += "\nThe last run, exit code " + std::to_string((int)r->num("code")) + ", of: " + CodeTools::middle_cut(r->str("text"), 300) + "\nIt showed:\n" + CodeTools::middle_cut(r->str("out") + r->str("err"), 1500) + "\n"; }
+        std::string before; int k = -1; for (size_t i = w.log.a.size(); w.ran && i-- > 0 && k < 6;) if (const Json* r = w.log.a[i].find("run"); r && CodeTools::runs(r->str("tool")) && r->num("code", -1) >= 0) if (++k) before = "- exit code " + std::to_string((int)r->num("code")) + ": " + CodeTools::middle_cut(r->str("text"), 200) + "\n  showed: " + CodeTools::middle_cut(r->str("out") + r->str("err"), 200) + "\n" + before;
+        if (!before.empty()) s += "\nRuns before it, also of earlier states of the files:\n" + before;
         std::string from; for (const Json& x : w.sources.a) from += "[" + std::to_string((int)x.num("n")) + "] " + x.str("title") + " " + x.str("url") + "\n"; if (from.empty()) return s;
         return s + "\nSources that were found and read during the work. Their text is not repeated here, and that is no fault of the work:\n" + from; };
     Json last_run; cited_.clear(); const auto cite = [&] { cited_.clear(); for (const Json& x : w.sources.a) cited_.push_back((int)x.num("n")); }; cite();
@@ -136,6 +138,7 @@ Json ChatEngine::work_as_agent(Answer& a) {
             w.mend(l); w.phase = AgentWork::WORK; tell_plan(); anew = true; save(true); continue;
         }
         if (w.phase == AgentWork::REPORT) {
+            if (const auto l = w.tidy(paths()); !l.empty()) { { std::lock_guard<std::mutex> k(queue_); if (!a.gone) files.change({}, l); } Json gone = Json::array(); for (const Json& x : w.log.a) if (const Json* r = x.find("run")) if (const Json* g = r->find("gone")) gone = *g; if (last_n >= 0) emit(Json::object({{"type", "outcome"}, {"n", last_n}, {"gone", gone}})); }
             phase("report"); ChatWriter x = fresh(w.to_report(contents(4000, 12000)), false, {}); x.add(fmt_.answer(false)); x.flush(); const Spoken s = speak(start(std::move(x.tokens), {}), false, {}, {}, opt, "text", 2000, emit); count(s); report = s.text; if (stop_) { report.clear(); continue; }
             if (report.empty()) { report = AgentWork::summary(shape()); emit(Json::object({{"type", "text"}, {"delta", report}})); }
             if (const std::string c = w.closing(report, paths()); !c.empty()) { report += "\n\n" + c; emit(Json::object({{"type", "text"}, {"delta", "\n\n" + c}})); }

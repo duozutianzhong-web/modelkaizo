@@ -33,6 +33,10 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
         a = answers(False); check(len(runs(a, 'ask')) == 1 and not runs(a, 'run') and 'print(1 + 2' in runs(a, 'ask')[0]['text'], 'he does not allow it: nothing is run, and he is not asked again', a.events); check('実行されていません' in a.text, 'an answer that claims a run is put right', a.text)
         a = answers(True); check(len(runs(a, 'ask')) == 5 == len(runs(a)), 'he is asked before every run', a.events); a = answers(True, always=True); check(len(runs(a, 'ask')) == 1 and len(runs(a)) == 5, 'or once for the whole conversation', a.events)
         b = send(s, a.id, 'もう一度実行して。', max_tokens=2000); check(not runs(b, 'ask') and len(runs(b)) == 5, 'which holds for its next question', b.events)
+    helper = pack('helper', calls('write_file', path='tmp_old.py', text='print(1)'))
+    with Server(program, helper, os.path.join(d, 'h')) as s:  # what the agent wrote only for trying
+        a = send(s, text='xを出して。', new=True, agent=True, temperature=0); a = Answer(list(s.listen('/api/send', {'chat': a.id, 'more': True, 'options': {'agent': True, 'temperature': 0}}))) if a.done.get('agent') == 'ask' else a
+        gone = [x.get('gone') for x in runs(a) if x.get('gone')]; check(any('tmp_old.py' in x.get('made', []) for x in runs(a)) and gone == [['tmp_old.py']] and not s.get(f'/api/chats/{a.id}/work')['files'], 'what is only for trying is gone at the end, and the page is told', runs(a))
     boast = '試した結果、答えは7でした。\n'; more = 'コードはこうです。\n'; dream = pack('dream', json.dumps({'</think>': boast, boast: more, more: '<|im_end|>'}))
     with Server(program, dream, os.path.join(d, 'w')) as s:  # it tells of an outcome, and nothing was run
         a = send(s, text=ORDER, new=True, max_tokens=300); cut = runs(a, 'cut'); check(len(cut) == 1 and cut[0]['text'] == boast and boast.strip() in a.text and '実行されていません' in a.text, 'a claim before any run is taken back at once, and it is asked to run the code; only once', a.events)
