@@ -45,6 +45,7 @@ public:
     int rounds = 0, checks = 0; double seconds = 0; bool ran = false, good = true, over = false, urged = false, away = false;  // away: it is about what lies on the person's own PC, and nothing of that is here (not kept); ran, good: something was run, the last run ended well; urged: it was told to run what it had not; over: the time or the rounds are at their end
 
     // --- The plan
+    std::string little_left(int most) const;       // what the model is told once a quarter of its rounds is left. Empty: there are more
     int open() const;                              // the number of the step that is open, from 0; -1: none
     // Of what the model wrote, one in a line. Steps that are done stay. False if there is none in it.
     bool lay(const std::string& steps);  // nor are those lost that the person has asked for

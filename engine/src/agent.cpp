@@ -172,6 +172,11 @@ static std::vector<Json> runs_in(const Json& log) { std::vector<Json> r; for (co
 
 // --- The plan
 bool AgentWork::nothing() const { return std::none_of(plan.begin(), plan.end(), [](auto& p) { return p.state != "failed"; }); }
+// One file of instructions was written five times over, and when the check then found a wrong version of Java, no round was left to mend it.
+std::string AgentWork::little_left(int most) const {
+    const int left = most - rounds, steps = int(std::count_if(plan.begin(), plan.end(), [](auto& x) { return x.state == "now" || x.state == "open"; })); if (left <= 0 || left > most / 4) return "";
+    return "\n\nOnly " + std::to_string(left) + (left == 1 ? " round is" : " rounds are") + " left for all of the work" + (steps > 1 ? ", with " + std::to_string(steps) + " steps open" : "") + (checks ? "" : ", and the check with what it finds has to fit in as well") + ". Do first what was asked for and is missing or wrong. Do not polish what holds, and end a step as soon as it does.";
+}
 int AgentWork::open() const { for (size_t i = 0; i < plan.size(); i++) if (plan[i].state == "now") return int(i); return -1; }
 bool AgentWork::lay(const std::string& text) {
     std::string s = text; for (size_t i; (i = s.find("\\n")) != s.npos;) s.replace(i, 2, "\n");
@@ -226,7 +231,7 @@ static constexpr size_t kLacks = 4;  // as many as one step can mend
 std::vector<std::string> AgentWork::lacks(const std::string& said) const {
     static const std::regex nothing("^[(（]*(ok|なし|問題な|特にな|none)", std::regex::icase), open("^(\\[( |　|✗|✘|×|✕|✖|❌|)\\]|✗|✘|×|✕|✖|❌)\\s*");
     static const std::regex fine("(できている|できています|できました|直っている|直っています|\\bOK|としてある|構成されている|実装されている|書かれている|記載されている|報告されている|含まれている|含まれる|満たしている|満たす|対応している|正しい|正しく(出る|出ている|動く|動いている)|動いている|効いている|通っている|成功している|見当たらない|見当たりません|矛盾しない|矛盾(は)?ない|一致している|一致しています|言い切れない|範囲外(とする|である|だ|です)?|対象外(とする|である|だ|です)?|(要求|依頼|指示)(して|されて)いない|求められていない|(食い違い|不一致|矛盾|問題|誤り|間違い|不足)(は|も)(確認できない|見られない|見つからない|ありません)|余計な変更は(加え|し)ない|とはしない|問題(は)?ない|問題ありません|out of scope|not (asked for|required|requested|needed)|nothing is (missing|wrong))(。|\\.|\\)|）|\\s)*$", std::regex::icase);  // it opens a line and then says itself that nothing is to be done
-    static const std::regex doubt("(確認|検討|再考|区別|明示|言及|明確に)(する|す)?べき|最終確認|修正済み(。|（|\\(|で|$)|根拠(が|は)(示|書|な)|確認(が|する)必要|かどうか(を|の)|望ましい|堅実|不明瞭|怪しい|とは言い難い|証拠(が|は)?(ない|無い|なし|不足)|記録に(は)?(残っていない|残されていない|ない|無い)|報告に(は)?(書|含|入れ|載せ|示)|(全体|中身|コード|本文|差分)(が|は)(提示|掲載|表示)されていない|のか(を|も)?(明記|明確)|最終報告|final report|実害(が|は)?(ない|無い|なし|ゼロ|出ない)|無害化され|曖昧|顕在化し(ない|てい)|伝わ(る|ら|って)|should be (checked|clarified|considered)|(it is |may be )unclear|no real harm", std::regex::icase);  // no fault that was shown, only a wish to look once more or to word the report in another way
+    static const std::regex doubt("(確認|検討|再考|区別|明示|言及|明確に)(する|す)?べき|最終確認|修正済み(。|（|\\(|で|$)|根拠(が|は)(示|書|な)|確認(が|する)必要|かどうか(を|の)|望ましい|堅実|不明瞭|怪しい|とは言い難い|できていない(」|』)?と(は|も)(書けない|言えない|いえない|言い切れない|書かない)|証拠(が|は)?(ない|無い|なし|不足)|記録に(は)?(残っていない|残されていない|ない|無い)|報告に(は)?(書|含|入れ|載せ|示)|(全体|中身|コード|本文|差分)(が|は)(提示|掲載|表示)されていない|のか(を|も)?(明記|明確)|最終報告|final report|実害(が|は)?(ない|無い|なし|ゼロ|出ない)|無害化され|曖昧|顕在化し(ない|てい)|伝わ(る|ら|って)|should be (checked|clarified|considered)|(it is |may be )unclear|no real harm", std::regex::icase);  // no fault that was shown, only a wish to look once more or to word the report in another way
     static const std::regex bad("できていない|できていません|\\bWRONG\\b"), good("(→|->) *(\\*\\*|「)?(できている|できています|OK\\b)"); static const std::regex told("^(報告|記録|メモ|the (report|notes|record))(書|文)?(の|に|は|が|で|と| )|説明(が|は)?(されていない|不足|足りない|ない|無い)", std::regex::icase);  // the report is written after this
     // Where the lines have their verdicts, one without any counts only if it says that something is not there or not so: the real Qwen4 also lists what was asked for, or writes that a point gets no line
     static const std::regex not_so("(て|で)い(ない|ません)|(が|は|も)(ない|無い|ありません)|\\b(not|no|missing|never)\\b", std::regex::icase), no_line("行に(は)?しない|(後|あと)(で|の)(書|報告)|報告に(譲|任)|written later", std::regex::icase); int judged = 0;

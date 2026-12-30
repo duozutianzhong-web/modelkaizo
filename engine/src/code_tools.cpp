@@ -279,8 +279,14 @@ std::string CodeTools::doubts(const std::string& path, const std::string& text, 
         r += (r.empty() ? "" : "\n") + ("This cannot work: " + path + " holds services for two machines, the VPS and the PC at home, and docker compose starts all of them on the one where it is called. Write two files, one for each machine, with only what runs there. Then look at the way between them: from the VPS, what does it connect to, under which address and port, and what at home listens for it or has built the connection from there? cloudflared on the server's side alone does not do that: the VPS would have to run cloudflared access tcp as well. frp, WireGuard and an SSH tunnel (ssh -R) are built from home and need no open port there.");
     if (std::regex_search(text, into_home) && !std::regex_search(text, opened))
         r += (r.empty() ? "" : "\n") + ("In " + path + " the relay connects to the address of the home from outside. That reaches the server only if the port is forwarded in the router at home, and the firewall there has to let in nobody but the relay; else whoever finds the address gets in. Say so there with the steps, or let the home build the connection (frp, WireGuard, ssh -R), which needs no open port.");
+    static const std::regex wrong_way("ssh[ \\t][^\\n]*-[A-Za-z]*R[ \\t]*[^\\n]*@[^ \\t\\n]*(home|自宅)", std::regex::icase), reverse("(^|[^A-Za-z])ssh[ \\t][^\\n]*-[A-Za-z]*R[ \\t]*[^\\n]*:[0-9]");
+    if (std::regex_search(text, wrong_way))
+        r += (r.empty() ? "" : "\n") + ("In " + path + " ssh -R goes the wrong way: it opens the port on the machine that it logs in to. So it has to run on the PC at home and log in to the VPS (ssh -N -R 0.0.0.0:25565:localhost:25565 user@vps), and a service for it belongs on the PC at home, not on the VPS. Mend it, also where the instructions say on which machine it is set up.");
+    else if (std::regex_search(text, reverse) && text.find("GatewayPorts") == text.npos && std::none_of(all.begin(), all.end(), [&](auto& f) { return f.data.find("GatewayPorts") != f.data.npos; }))
+        r += (r.empty() ? "" : "\n") + ("In " + path + " ssh -R opens the port on the VPS only for the VPS itself, unless its sshd_config has GatewayPorts clientspecified (or yes) and sshd was started again. Say so in the instructions, with the port that the firewall of the VPS has to let in.");
+    static const std::regex paper("\\.(md|markdown|txt)$", std::regex::icase), asks("同意|読ん|agree|read the", std::regex::icase);  // instructions that leave it to the user
     static const std::regex agreed("(?:^|\\n)[ \\t]*(?:-[ \\t]+)?(?:accept_?)?eula[ \\t]*[:=][ \\t]*[\"']?true|(?:echo|printf)[^\\n]*eula[ \\t]*=[ \\t]*true[^\\n]*>|s/eula=false/eula=true", std::regex::icase);
-    if (std::regex_search(text, agreed)) r += (r.empty() ? "" : "\n") + ("In " + path + " an agreement to the terms of use (EULA) is given in the user's name. Only they can give it. Unless they have said that they agree, write false there, or leave the value to be filled in, and tell them where the terms stand and what to change once they have read them.");
+    if (std::regex_search(text, agreed) && !(std::regex_search(path, paper) && std::regex_search(text, asks))) r += (r.empty() ? "" : "\n") + ("In " + path + " an agreement to the terms of use (EULA) is given in the user's name. Only they can give it. Unless they have said that they agree, write false there, or leave the value to be filled in, and tell them where the terms stand and what to change once they have read them.");
     std::smatch m; const std::string name = path.substr(path.rfind('/') + 1);
     if (std::regex_search(path, config) && !std::regex_search(path, compose) && !std::regex_search(path, actions) && std::regex_search(text, m, value) && std::none_of(all.begin(), all.end(), [&](auto& f) { return f.path != path && (f.data.find("envsubst") != f.data.npos || (f.data.find("sed ") != f.data.npos && f.data.find(name) != f.data.npos)); }))
         r += (r.empty() ? "" : "\n") + ("Nobody puts a value in for ${" + m[1].str() + "} in " + path + ": docker compose does it only in its own file, not in one that it hands on. Either the setup script makes this file and fills the values in (envsubst or sed), or it is written in the way in which the program that reads it takes them from the environment.");
@@ -291,6 +297,27 @@ std::string CodeTools::doubts(const std::string& path, const std::string& text, 
 bool CodeTools::walks(const std::string& path, const std::string& text, const std::vector<Workshop::File>& all) {
     static const std::regex prose("\\.(md|markdown|txt)$", std::regex::icase), between("中継|トンネル|リバースプロキシ|(^|[^A-Za-z])(vps|relay|tunnel|frps?|reverse proxy)([^A-Za-z]|$)", std::regex::icase);
     return std::regex_search(path, prose) && std::regex_search(text, between) && std::any_of(all.begin(), all.end(), [&](auto& f) { return serves(f.path, f.data); });
+}
+// 「[OK] 参加者はドメイン名だけで接続可能」 stood in a text that the program printed, and was taken for a check. It was not even so.
+bool CodeTools::only_says(const std::string& code) {
+    std::string rest; size_t words = 0; bool filled = false;
+    for (size_t i = 0; i < code.size();) {
+        const char c = code[i];
+        if (c == '#') { while (i < code.size() && code[i] != '\n') i++; continue; }
+        if (c != '"' && c != '\'') { rest += c; i++; continue; }
+        const std::string q = code.compare(i, 3, std::string(3, c)) == 0 ? std::string(3, c) : std::string(1, c); const bool f = !rest.empty() && (rest.back() == 'f' || rest.back() == 'F'); size_t e = i + q.size();
+        while (e < code.size() && code.compare(e, q.size(), q) != 0) e += code[e] == '\\' ? 2 : 1;
+        e = std::min(e, code.size()); words += e - i - q.size(); filled |= f && code.substr(i, e - i).find('{') != std::string::npos; rest += "\"\""; i = std::min(e + q.size(), code.size());
+    }
+    static const std::regex line("[ \\t]*((print[ \\t]*\\(|[A-Za-z_]\\w*[ \\t]*=(?!=))[ \\t]*([rRbBuUfF]?\"\"|[A-Za-z_]\\w*|\\*[ \\t]*[0-9]+|[+,()]|[ \\t\\n])*)?[ \\t]*"), calls("[A-Za-z_]\\w*[ \\t]*\\("), prints("^print[ \\t]*\\($");
+    if (words < 200 || filled || rest.find("print") == rest.npos || rest.size() > 20000) return false;
+    for (std::sregex_iterator i(rest.begin(), rest.end(), calls), e; i != e; ++i) if (!std::regex_search(i->str(), prints)) return false;
+    std::istringstream in(rest); int open = 0;
+    for (std::string l; std::getline(in, l);) {
+        if (open <= 0 && !std::regex_match(l, line)) return false;
+        open += int(std::count(l.begin(), l.end(), '(')) - int(std::count(l.begin(), l.end(), ')'));
+    }
+    return true;
 }
 // What only runs where Docker, Java or a system with services is
 bool CodeTools::serves(const std::string& path, const std::string& text) {
@@ -410,8 +437,10 @@ std::string CodeTools::work(const ChatFormat::Call& c, Json& done) {
     if (r.code >= 0) { ran_ = true; last_code_ = r.code; last_good_ = r.code == 0 && !r.late && !r.stopped; if (last_good_) for (auto& f : job.files) if (f.data.size() < 200000) good_ += f.data + "\n"; }
     const bool slip = never_began(r) && slips_ < kSlips; if (slip) slips_++, runs_--;  // it does not count
     else if (host_.bounded && c.name == "run_command" && looks_ < kLooks && only_looks(job.command)) looks_++, runs_--;
-    std::string s = told(r) + trouble; if (r.code >= 0 && host_.bounded && runs_ >= kRuns) s += "\n\nThis was the last run in this answer. If a file that was asked for is still missing, write it now with write_file: that is still possible. Else write the answer now" + std::string(last_good_ ? "." : ". It ended with an error" + std::string(r.out.empty() ? " and printed nothing, so nothing was shown to work. Say so." : ": only what stands under Output above was tried. Every case that is not in that output was NOT tried: name those as not tried, and do not say that all is as expected.") + " Say what does not work yet."); else if (r.code >= 0 && !last_good_ && !r.stopped) s += "\n\nFind the cause, mend the code and run all of it again.";
-    else if (last_good_ && r.code == 0) s += host_.bounded ? "\n\nCompare this with what was asked for. If something is wrong or missing, mend it and run it again. If all is right, write the answer now, " + std::string(shown_above(done) ? "without the code: the user has it above already, just as it ran. Refer to it, and do not write it a second time." : "with the code just as it ran.") : "";
+    const bool says = c.name == "run_code" && r.code == 0 && done.str("language") == "python" && only_says(done.str("text"));
+    std::string s = told(r) + trouble; if (says) s += "\n\nThis program only prints what you have written into it. It has looked at nothing, so it shows nothing: every OK in it is a claim of your own, and it can be wrong. Do not call it a check. Go by what the searches and the files say. Write no other program of this kind: think it through, mend the files where it is needed, and answer.";
+    if (r.code >= 0 && host_.bounded && runs_ >= kRuns) s += "\n\nThis was the last run in this answer. If a file that was asked for is still missing, write it now with write_file: that is still possible. Else write the answer now" + std::string(last_good_ ? "." : ". It ended with an error" + std::string(r.out.empty() ? " and printed nothing, so nothing was shown to work. Say so." : ": only what stands under Output above was tried. Every case that is not in that output was NOT tried: name those as not tried, and do not say that all is as expected.") + " Say what does not work yet."); else if (r.code >= 0 && !last_good_ && !r.stopped) s += "\n\nFind the cause, mend the code and run all of it again.";
+    else if (last_good_ && r.code == 0 && !says) s += host_.bounded ? "\n\nCompare this with what was asked for. If something is wrong or missing, mend it and run it again. If all is right, write the answer now, " + std::string(shown_above(done) ? "without the code: the user has it above already, just as it ran. Refer to it, and do not write it a second time." : "with the code just as it ran.") : "";
     static const std::regex install("Name does not resolve|name resolution|externally-managed|No matching distribution|ensurepip|pip: not found|No module named '?pip|apt(-get)?: not found|apk: ");
     static const std::regex reaches("Name does not resolve|name resolution|bad address|Network is unreachable|Network unreachable|Could not resolve|ENOTFOUND|EAI_AGAIN", std::regex::icase); const bool apart = host_.net && host_.apart && host_.apart();
     if (apart && std::regex_search(r.err + r.out, reaches)) s += "\nThe user's own notes were read in this conversation. So that nothing of them gets out, programs have no network in it, whatever the settings say. Say so to the user, and that a new conversation without the notes has it.";
