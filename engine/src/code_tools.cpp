@@ -303,6 +303,7 @@ std::string CodeTools::doubts(const std::string& path, const std::string& text, 
         r += (r.empty() ? "" : "\n") + ("In " + path + " ssh -R opens the port on the VPS only for the VPS itself: with GatewayPorts clientspecified the address has to stand in the command, in front of the port: -R 0.0.0.0:25565:… with the rest as it is. The simplest is the line GatewayPorts yes in the sshd_config of the VPS. The option -o GatewayPorts=yes in the command changes nothing for -R.");
     static const std::regex paper("\\.(md|markdown|txt)$", std::regex::icase), asks("同意|読ん|agree|read the", std::regex::icase);  // instructions that leave it to the user
     if (std::regex_search(text, kAgreed) && !(std::regex_search(path, paper) && std::regex_search(text, asks))) r += (r.empty() ? "" : "\n") + ("In " + path + " an agreement to the terms of use (EULA) is given in the user's name. Only they can give it. Unless they have said that they agree, write false there, or leave the value to be filled in, and tell them where the terms stand and what to change once they have read them.");
+    if (const std::string x = unset(path, text, all); !x.empty()) r += (r.empty() ? "" : "\n") + x;
     std::smatch m; const std::string name = path.substr(path.rfind('/') + 1);
     if (std::regex_search(path, config) && !std::regex_search(path, compose) && !std::regex_search(path, actions) && std::regex_search(text, m, value) && std::none_of(all.begin(), all.end(), [&](auto& f) { return f.path != path && (f.data.find("envsubst") != f.data.npos || (f.data.find("sed ") != f.data.npos && f.data.find(name) != f.data.npos)); }))
         r += (r.empty() ? "" : "\n") + ("Nobody puts a value in for ${" + m[1].str() + "} in " + path + ": docker compose does it only in its own file, not in one that it hands on. Either the setup script makes this file and fills the values in (envsubst or sed), or it is written in the way in which the program that reads it takes them from the environment.");
@@ -366,6 +367,21 @@ std::string CodeTools::reads_well(const std::string& path, const std::string& te
     std::string e = middle_cut(trimmed(r.err), 600); for (size_t i = 0; (i = e.find("check.sh", i)) != e.npos; i += path.size()) e.replace(i, 8, path); return " sh -n finds a fault in it, which has to be mended:\n" + e;
 }
 
+std::string CodeTools::doubt(const std::string& path, const std::string& text) {
+    std::istringstream in(doubts(path, text, host_.files(), known_)); std::string r; for (std::string l; std::getline(in, l);) if (!l.empty() && doubted_.insert(l).second) r += (r.empty() ? "" : "\n") + l; return r;
+}
+// A relay was set up for ${HOME_PC_IP}, and no line, no .env and no instructions said where that comes from.
+std::string CodeTools::unset(const std::string& path, const std::string& text, const std::vector<Workshop::File>& all) {
+    if (!path.ends_with(".sh")) return ""; const std::string name = path.substr(path.rfind('/') + 1);
+    static const std::regex foreign("(^|[^\\w])(source|eval|export -f)[ \\t]|(^|\\n|;|&&)[ \\t]*\\.[ \\t]+[^ \\t\\n]|<<-?[ \\t]*[\"'\\\\]|set -a"), quoted("'[^'\\n]*'"), use("\\$(?:\\{([A-Z][A-Z0-9_]{3,})\\}|([A-Z][A-Z0-9_]{3,}))"), known("HOME|PATH|USER|SHELL|HOSTNAME|LANG|LC_\\w+|TMPDIR|EDITOR|TERM|LOGNAME|SUDO_\\w+|RANDOM|OLDPWD|PPID|SECONDS|LINENO|OPTARG|OPTIND|DISPLAY|XDG_\\w+|JAVA_HOME|VIRTUAL_ENV|BASH\\w*|OSTYPE|EUID|FUNCNAME|PIPESTATUS|REPLY|USERPROFILE|APPDATA");
+    if (std::regex_search(text, foreign)) return ""; for (auto& f : all) if (f.path != path && !f.path.ends_with(".md") && !f.path.ends_with(".txt") && f.data.find(name) != f.data.npos) return "";  // who starts it may hand them on
+    std::string code; { std::istringstream in(text); for (std::string l; std::getline(in, l);) if (!trimmed(l).starts_with("#")) code += std::regex_replace(l, quoted, "''") + "\n"; } std::set<std::string> l;
+    for (std::sregex_iterator i(code.begin(), code.end(), use), e; i != e; ++i) if (const std::string x = (*i)[1].matched ? (*i)[1].str() : (*i)[2].str(); !std::regex_match(x, known)) {
+        const std::regex given("(^|[^\\w$])" + x + "=|(read|for|export|getopts)[ \\t][^\\n]*" + x + "|\\$\\{" + x + "[:=+?-]|-[zn][ \\t]+\"?\\$\\{?" + x);
+        if (!std::regex_search(code, given) && std::none_of(all.begin(), all.end(), [&](auto& f) { return f.path != path && std::regex_search(f.data, std::regex("(^|[^\\w$])" + x + "=")); })) l.insert(x); }
+    if (l.empty()) return ""; std::string r; for (auto& x : l) r += (r.empty() ? "" : ", ") + x; const bool one = l.size() == 1;
+    return "In " + path + (one ? " this name has" : " these names have") + " no value, so what is made of " + (one ? "it" : "them") + " is empty: " + r + ". Nothing sets " + (one ? "it" : "them") + ", here or in the instructions. Take " + (one ? "it" : "them") + " as arguments, end with a message that tells how to call the script when one is missing, and show the call in the instructions.";
+}
 std::string CodeTools::call(const ChatFormat::Call& c, Json& done) { const std::string r = work(c, done); done_.push_back(done); return r; }
 std::string CodeTools::work(const ChatFormat::Call& c, Json& done) {
     const auto arg = [&](const char* k) { const auto i = c.args.find(k); return i == c.args.end() ? std::string() : i->second; };
@@ -388,7 +404,7 @@ std::string CodeTools::work(const ChatFormat::Call& c, Json& done) {
                 const auto l = host_.files(); const bool same = std::any_of(l.begin(), l.end(), [&](auto& f) { return f.path == path && f.data == line_ends(path, text); });  // told to go on, the real Qwen4 wrote seven files once more, letter by letter, for nine minutes
                 done.set("text", text); tell("run", done); if (!same) host_.change({{path, line_ends(path, text)}}, {}); wrote_ = true; Json made = Json::array(); made.a.push_back(path); done.set("code", 0); done.set("made", made); tell("outcome", Json::object({{"code", 0}, {"made", made}}));
                 if (same) return path + " was there already with exactly this text, so nothing has changed. Do not write the other files that are there again either: " + there() + " Do now what is still missing or does not yet do what was asked for: change the part with edit_file, or write a file that is new. If nothing is left to do, answer.";
-                std::string doubt = doubts(path, text, host_.files(), known_); if (!doubt.empty() && !doubted_.insert(doubt).second) doubt.clear();  // said once
+                std::string doubt = this->doubt(path, text);
                 if (host_.bounded && doubt.empty() && walks(path, text, host_.files()) && doubted_.insert("walk").second) doubt = "Once all files are there, follow one connection from the player or visitor to the server through them, by thinking and not with a program, which cannot see it: on which machine does each part run, to which address and port does it go on, and what listens there? The address of a relay may be seen, only that of the home may not. Does it ask anything of the player that the user has ruled out, such as a program to install? Where the parts do not meet, or this way is not what was asked for, change the files. Then answer, and say plainly that nothing of this was started here: there is no Docker, no Java and no second machine.";
                 return "Written: " + path + " (" + size_of(text.size()) + "). It was not run yet." + reads_well(path, text) + (for_windows(path) ? " Its lines end with CR LF, as Windows wants it, so nothing is left to do about that. It cannot be run here, and need not be tried: the user has to be told that." : "") + (doubt.empty() ? "" : "\n" + doubt);
             }
@@ -404,7 +420,7 @@ std::string CodeTools::work(const ChatFormat::Call& c, Json& done) {
                     for (size_t i = 0; i < all.size(); i++) if (trimmed(first).size() > 3 && all[i].find(trimmed(first)) != all[i].npos) { s += " From line " + std::to_string(i + 1) + " on there is:\n"; const size_t n = std::count(old.begin(), old.end(), '\n') + 3; for (size_t k = i; k < all.size() && k < i + std::min<size_t>(n, 40); k++) s += all[k] + "\n"; throw std::runtime_error(s); }
                     throw std::runtime_error(s + " Look at it with read_file, and copy the lines from there."); }
                 std::string text = f->data; text.replace(p.at, p.size, p.put); done.set("text", text); done.set("tool", "write_file"); done.set("path", to); done.set("old", f->data.substr(p.at, p.size)); done.set("new", p.put); tell("run", done);
-                host_.change({{to, line_ends(to, text)}}, {}); wrote_ = true; Json made = Json::array(); made.a.push_back(to); done.set("code", 0); done.set("made", made); tell("outcome", Json::object({{"code", 0}, {"made", made}})); return "Changed: " + to + ", from line " + std::to_string(p.lines[0]) + " on. It was not run since." + reads_well(to, text);
+                host_.change({{to, line_ends(to, text)}}, {}); wrote_ = true; Json made = Json::array(); made.a.push_back(to); done.set("code", 0); done.set("made", made); tell("outcome", Json::object({{"code", 0}, {"made", made}})); return "Changed: " + to + ", from line " + std::to_string(p.lines[0]) + " on. It was not run since." + reads_well(to, text) + [&] { const std::string d = doubt(to, text); return d.empty() ? d : "\n" + d; }();
             }
             tell("run", done); std::string want = path; if (want.starts_with("/work/")) want.erase(0, 6); while (want.starts_with("./")) want.erase(0, 2);
             auto l = host_.files(); const auto find = [&] { return std::find_if(l.begin(), l.end(), [&](auto& x) { return x.path == want; }); }; auto f = find(); size_t part = 1; if (const size_t i = want.rfind('#'); f == l.end() && i != want.npos) part = std::max(1, std::atoi(&want[i + 1])), want.resize(i), f = find(); if (f == l.end()) throw std::runtime_error("There is no file " + path + ". " + there());
@@ -573,8 +589,8 @@ std::string CodeTools::agreed(const std::string& answer, bool ja) const {
     return ja ? "\n\n(プログラムからの確認: " + l + " では、Minecraftの利用規約(EULA)に同意することになっています。https://www.minecraft.net/eula を読み、同意できるときだけ使ってください。同意しないなら false にします。)" : "\n\n(From the program: " + l + " accepts the terms of Minecraft (EULA). Read https://www.minecraft.net/eula first, and use it only if you agree; else put false there.)";
 }
 bool CodeTools::relays(const std::vector<Workshop::File>& all) {
-    static const std::regex way("(^|[^A-Za-z])(ssh[ \\t][^\\n]*-[A-Za-z]*R|frp[cs]|playit|tcpshield|wireguard|wg-quick|socat|proxy_pass)([^A-Za-z]|$)", std::regex::icase);
-    return std::any_of(all.begin(), all.end(), [](auto& f) { return std::regex_search(f.data, way); });
+    static const std::regex way("(^|[^A-Za-z])(ssh[ \\t][^\\n]*-[A-Za-z]*R|frp[cs]|playit|tcpshield|wireguard|wg-quick|socat|proxy_pass)([^A-Za-z]|$)", std::regex::icase), command("(^|\\n)[ \\t]*(sudo )?(ssh[ \\t][^\\n]*-[A-Za-z]*R[ \\t]*[^ \\t\\n]*:[0-9]|socat[ \\t]+[^\\n]*listen|frpc?[ \\t]+-c)", std::regex::icase), paper("\\.(md|markdown|txt)$", std::regex::icase);
+    return std::any_of(all.begin(), all.end(), [](auto& f) { return std::regex_search(f.data, std::regex_search(f.path, paper) ? command : way); });  // instructions also name what was not chosen
 }
 std::string CodeTools::closing(const std::string& answer, bool ja, Json* done, const std::string& above) { const std::string s = close(answer, ja, done, above); return (s.empty() ? not_started(answer, ja) : s) + agreed(answer, ja); }
 std::string CodeTools::close(const std::string& answer, bool ja, Json* done, const std::string& above) {

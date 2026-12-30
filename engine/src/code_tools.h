@@ -74,6 +74,8 @@ public:
     static std::string has(const Workshop::State& s, bool far = false);  // the languages that are there and those that are not, and what of the user's, for the model. far: asked through the relay, so without his folder
     static bool walks(const std::string& path, const std::string& text, const std::vector<Workshop::File>& all); static bool serves(const std::string& path, const std::string& text);
     static bool only_says(const std::string& code);  // Python that does nothing but print what stands written in it
+    std::string doubt(const std::string& path, const std::string& text);  // doubts(), each of them said once in an answer
+    static std::string unset(const std::string& path, const std::string& text, const std::vector<Workshop::File>& all);  // a name in a shell script that nobody gives a value, or nothing
     std::string agreed(const std::string& answer, bool japanese) const;  // what is said when a file accepts the terms of Mojang and the answer does not tell
     static bool relays(const std::vector<Workshop::File>& all);          // a way from outside that asks nothing of the visitor is among them
     std::string not_started(const std::string& answer, bool japanese) const;  // what is said behind an answer that brings such files and does not tell that nobody has started them
