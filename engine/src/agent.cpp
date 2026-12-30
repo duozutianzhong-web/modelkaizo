@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstring>
 #include <functional>
+#include <optional>
 #include <regex>
 #include <set>
 #include <sstream>
@@ -65,10 +66,18 @@ static std::string elsewhere(const std::string& goal) {
     return !of_servers(goal) ? "" : japanese(goal) ? "\n(この仮想PCには Java も Docker も無く、入れることもできない。外からもつなげない。だから、サーバーをここで起動する段や、Java などを探す段は作らず、探しもしない。利用者のPCは別のPCで、どちらも入れられる。そこで動かすファイルと手順を、write_file で作る。書いたファイルを確かめるだけの段は作らない。スクリプトの書式は書いたときに調べられ、中身は最後にまとめて確かめられる。)\n" : "\n(There is no Java and no Docker in this virtual PC, nor can they be had, and nobody can reach it from outside. So there is no step for starting the server here or for looking for them. The user's own PC is another one, and both can be installed there. Make the files and the instructions for it with write_file. No step for only checking what was written: a script is read through as it is written, and all of it is checked at the end.)\n";
 }
 // 「参加者はサーバーのIPわからないように」 became "hide the IP of the players" in a plan, and so in the title of what was written.
-static std::string turned(const std::string& goal) {
+struct Hidden { std::string who, of, what; };
+static std::optional<Hidden> hidden(const std::string& goal) {
     static const std::regex r("(参加者|相手|友達|友人|仲間|視聴者|プレイヤー|メンバー|ユーザー|みんな|全員|他の人|ほかの人)(たち|達|)(には|からは|は|が|に|から)([^\\n]{3,60}?)の(IPアドレス|IP|ip|アドレス|住所)(が|は|を|も|)(わ|分|解|見|知|バレ|ばれ)"); std::smatch m;
-    if (!std::regex_search(goal, m, r)) return ""; const std::string who = m[1], of = m[4], what = m[5]; if (of.find("、") != of.npos || of.find("。") != of.npos || of.find(who) != of.npos) return "";
-    return "(読み方: 隠すのは「" + of + "の" + what + "」で、隠す相手は「" + who + "」。逆ではなく、" + who + "の" + what + "を隠す話ではない。)\n";
+    if (!std::regex_search(goal, m, r)) return {}; const Hidden h{m[1], m[4], m[5]}; if (h.of.find("、") != h.of.npos || h.of.find("。") != h.of.npos || h.of.find(h.who) != h.of.npos) return {}; return h;
+}
+static std::string turned(const std::string& goal) {
+    const auto h = hidden(goal); return !h ? "" : "(読み方: 隠すのは「" + h->of + "の" + h->what + "」で、隠す相手は「" + h->who + "」。逆ではなく、" + h->who + "の" + h->what + "を隠す話ではない。)\n";
+}
+// It turned it round all the same, right below these words.
+static std::string righted(const std::string& goal, std::string step) {
+    if (const auto h = hidden(goal)) for (const std::string many : {"たち", "達", ""}) { const std::string x = h->who + many + "のIP"; if (h->what.starts_with("IP") && goal.find(x) == goal.npos) for (size_t i = 0; (i = step.find(x + "を隠", i)) != step.npos;) step.replace(i, x.size(), h->of + "のIP"); }
+    return step;
 }
 static const char* const kMend[] = {"Mend what the check has found:", "確認で見つかった点を直す:"};  // a step for what a check has found begins so
 std::string AgentWork::so_far() const {
@@ -121,7 +130,7 @@ bool AgentWork::lay(const std::string& text) {
     std::string s = text; for (size_t i; (i = s.find("\\n")) != s.npos;) s.replace(i, 2, "\n");
     if (std::regex_search(s, std::regex("^\\s*\\[\\s*[\"{]"))) try { std::string l; for (const Json& x : Json::parse(trimmed(s)).a) l += (x.type == Json::String ? x.s : x.str("text", x.str("step"))) + "\n"; s = l; } catch (const std::exception&) {}
     static const std::regex mark("^\\s*(step\\s*\\d+\\s*[:.)]|\\d+\\s*([.):]|、|．|）|：)|[-*]|・|\\[( |x|open now|later|done|failed|open|now)\\])\\s*", std::regex::icase);
-    std::vector<Step> l; std::istringstream in(s); for (std::string x; std::getline(in, x);) { for (int i = 0; i < 2; i++) x = std::regex_replace(x, mark, ""); x = trimmed(x); if (x.size() > 1) l.push_back({CodeTools::middle_cut(x, 300)}); }
+    std::vector<Step> l; std::istringstream in(s); for (std::string x; std::getline(in, x);) { for (int i = 0; i < 2; i++) x = std::regex_replace(x, mark, ""); x = trimmed(x); if (x.size() > 1) l.push_back({CodeTools::middle_cut(righted(goal, x), 300)}); }
     static const std::regex tells("(報告する|報告|伝える|説明する|^report[^,.]*)(。|\\.|)$", std::regex::icase), does("、|て(報告|伝|説明|まと)|実行|動か|テスト|試|測|計算|計測|調べ|検索|確認|ファイル|作|\\.[a-z]{1,4}\\b|\\b(write|make|run|test|find|check|file)\\b", std::regex::icase);
     if (l.size() > 1 && std::regex_search(l.back().text, tells) && !std::regex_search(l.back().text, does)) l.pop_back();  // the report comes anyway: the real Qwen4 wrote it twice
     if (l.empty()) return false;
