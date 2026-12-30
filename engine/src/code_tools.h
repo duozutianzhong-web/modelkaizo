@@ -41,6 +41,7 @@ public:
     // Does it, and returns what the model reads of it. done: {tool, language, path, text, out, err, code, late, stopped, cut, seconds, why, made, gone}, for the page and the conversation.
     std::string call(const ChatFormat::Call& c, Json& done);
     bool over() const { return (host_.bounded && (runs_ >= kRuns || calls_ >= kCalls)) || refused_; }  // the answer has to be written now
+    bool begun() const { return ran_ || refused_ || !done_.empty(); }  // something was run or written, or was to be
     bool ran() const { return ran_; } bool good() const { return last_good_; }  // the last run ended well
     // What has to be said behind an answer: that it was not run, though it says so; that the last run failed; that the code shown is not the one that ran. Else empty.
     // Such code is run first, just as it is shown, and also if nothing was run at all, unless the person is asked before a run: `done` gets what became of it. Then nothing is said if it ran.
