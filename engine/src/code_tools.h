@@ -44,6 +44,8 @@ public:
     // Does it, and returns what the model reads of it. done: {tool, language, path, text, out, err, code, late, stopped, cut, seconds, why, made, gone}, for the page and the conversation.
     std::string call(const ChatFormat::Call& c, Json& done);
     bool over() const { return (host_.bounded && (beyond_ > 1 || calls_ >= kCalls)) || refused_; }  // the answer has to be written now. After the last run files can still be written: a server of seven files stopped short of them
+    std::vector<std::string> unmade() const;  // files that the order names and that are not there
+    bool goes_on() const { return !carried_.empty(); }  // with files of an earlier answer
     bool begun() const { return ran_ || refused_ || !done_.empty(); }  // something was run or written, or was to be
     bool beyond() const { return beyond_ > 0; }    // a run was asked for after the last one
     bool wrote() const;                            // a file was made or changed. A look at what is there (ls) is none, and was taken for the beginning of the work
@@ -81,6 +83,7 @@ public:
     std::vector<Workshop::File> beside(const std::string& path = "") const;  // the files that belong to this one, or to those of this answer: of its folder, or written in this answer. What an earlier order has left elsewhere is no part of this one
     std::string unmended();  // what doubt() has said and is still so, each once; what only the user can settle is left out
     static std::vector<std::string> ordered(const std::string& order);  // the files to be made that an order names
+    std::string left_wrong(const std::set<std::string>& paths);  // what is wrong in files of an earlier answer; from then on they count as files of this one
     std::string absent();  // the ones that were asked for by name and are not there, each once
     static std::vector<std::string> made_up(const std::string& path, const std::string& text, const std::string& known);  // hosts of addresses in instructions and scripts that nobody has named, nothing has shown and that are not known everywhere
     std::string unknown(const std::string& answer, bool japanese) const;  // what is said when a file names an image or an address that nothing has shown, and the answer does not tell
@@ -110,6 +113,7 @@ public:
 private:
     std::string work(const ChatFormat::Call& c, Json& done);
     std::string more_of(const std::string& path, const std::string& old, const std::string& put, const std::string& text);  // where the same words are still to be changed
+    std::set<std::string> carried_;  // files of earlier answers that this one goes on with
     std::map<std::string, std::string> everywhere_;  // words that edit_file changes wherever they stand, and what they become
     bool shown_above(const Json& done) const;
     std::string reads_well(const std::string& path, const std::string& text) const;  // what sh finds in a script without running it

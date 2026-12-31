@@ -509,16 +509,26 @@ std::pair<std::string, int> CodeTools::being_written(const std::string& asked) {
 }
 static bool stands_for(const std::string& path, const std::string& name) { return path == name || path.ends_with("/" + name); }
 // Asked for cloudflared/config.yml.template among seven files, and going on to another way, the real Qwen4 deleted it and said nothing of it.
-std::string CodeTools::absent() {
-    std::string r; const auto l = host_.files();
+std::vector<std::string> CodeTools::unmade() const {
+    std::vector<std::string> r; const auto l = host_.files();
     const auto in_folder = [&](const std::string& x) { return std::any_of(done_.begin(), done_.end(), [&](const Json& d) { const std::string s = d.str("path") + "\n" + d.str("text"); return s.find("/folder") != s.npos && s.find(x) != s.npos; }); };  // the user's own folder is not seen from here
-    for (auto& x : ordered_) if (!in_folder(x) && std::none_of(l.begin(), l.end(), [&](auto& f) { return stands_for(f.path, x); }) && pressed_.insert("absent " + x).second) r += (r.empty() ? "" : ", ") + x;
+    for (auto& x : ordered_) if (!in_folder(x) && std::none_of(l.begin(), l.end(), [&](auto& f) { return stands_for(f.path, x); })) r.push_back(x);
+    return r;
+}
+std::string CodeTools::absent() {
+    std::string r; for (auto& x : unmade()) if (pressed_.insert("absent " + x).second) r += (r.empty() ? "" : ", ") + x;
     return r.empty() ? r : "- The user has asked for " + r + " by name, and there is no such file. Write what is missing. If one of them makes no sense any more, say so in the report, with the reason.";
+}
+// With 「進めろ」 the real Qwen4 made the files that were missing, and left the one that let nobody in as it was: nothing had told it so any more.
+std::string CodeTools::left_wrong(const std::set<std::string>& paths) {
+    carried_ = paths; std::string r; int n = 0; for (auto& f : host_.files()) if (paths.contains(f.path) && valid_utf8(f.data) && f.data.find('\0') == f.data.npos) {
+        std::istringstream in(doubts(f.path, f.data, beside(f.path), known_, &found_)); for (std::string s; std::getline(in, s);) if (!s.empty() && (!s.starts_with("Not known to exist") || s.find(". This address, in") != s.npos) && doubted_.insert(s).second && n++ < 6) r += (r.empty() ? "" : "\n") + ("- " + s); }
+    return r;
 }
 // Told of a missing line in the instructions, the real Qwen4 wrote it into its report, and left the instructions wrong.
 std::string CodeTools::unmended() {
-    const auto l = host_.files(); std::set<std::string> seen; std::string r;
-    for (auto& x : done_) if (const std::string p = x.str("path"); x.str("tool") == "write_file" && x.num("code") == 0 && seen.insert(p).second) if (const auto f = std::find_if(l.begin(), l.end(), [&](auto& y) { return y.path == p; }); f != l.end()) {
+    const auto l = host_.files(); std::set<std::string> seen; std::string r; std::vector<std::string> paths; for (auto& x : done_) if (x.str("tool") == "write_file" && x.num("code") == 0) paths.push_back(x.str("path")); paths.insert(paths.end(), carried_.begin(), carried_.end());
+    for (auto& p : paths) if (seen.insert(p).second) if (const auto f = std::find_if(l.begin(), l.end(), [&](auto& y) { return y.path == p; }); f != l.end()) {
         std::istringstream in(doubts(p, f->data, beside(p), known_, &found_)); for (std::string s; std::getline(in, s);) if (!s.empty() && doubted_.count(s) && (!s.starts_with("Not known to exist") || s.find(". This address, in") != s.npos) && s.find("(EULA)") == s.npos && pressed_.insert(s).second) r += (r.empty() ? "" : "\n") + ("- " + s); }
     if (const std::string x = absent(); !x.empty()) r += (r.empty() ? "" : "\n") + x;
     return r;
