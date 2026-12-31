@@ -614,7 +614,14 @@ std::string CodeTools::in_folder(const std::string& path) {
     if (std::any_of(all.begin(), all.end(), [&](auto& f) { return f.path == path; }) && (!named || std::any_of(done_.begin(), done_.end(), [&](const Json& d) { return d.str("tool") == "write_file" && d.str("path") == path; }))) return path;
     moved_ = true; return *l.begin() + "/" + path;
 }
-std::string CodeTools::call(const ChatFormat::Call& c, Json& done) { const std::string r = work(c, done); done_.push_back(done); return r; }
+// Between two forms of the same eight lines the real Qwen4 went to and fro fourteen times, until no call was left, and six files that were asked for were never written.
+std::string CodeTools::to_and_fro(const std::string& path, const std::string& was, const std::string& text) {
+    const std::hash<std::string> h; auto& f = forms_[path]; f.insert(h(was)); if (f.insert(h(text)).second) return "";
+    std::string left; for (auto& x : unmade()) left += (left.empty() ? "" : ", ") + x; left = left.empty() ? " Go on with what is still missing; if nothing is, answer." : " Still asked for and not there: " + left + ". Write the next of them now, with write_file.";
+    if (turns_[path]++) { barred_ = "edit_file"; throw std::runtime_error("Nothing was changed: " + path + " would be again as it was before, and it has gone to and fro already. It stays as it is now. Do not change this place any more." + left); }
+    return "\nWith that the file is again as it was before in this answer. Leave it so, and do not change it back." + left;
+}
+std::string CodeTools::call(const ChatFormat::Call& c, Json& done) { barred_.clear(); const std::string r = work(c, done); done_.push_back(done); return r; }
 std::string CodeTools::work(const ChatFormat::Call& c, Json& done) {
     const auto arg = [&](const char* k) { const auto i = c.args.find(k); return i == c.args.end() ? std::string() : i->second; };
     if (const std::string path = trimmed(arg("path")); needs_pc(c) && !runs(c.name)) {  // the user's folder is reached only from within the PC, and there his permission counts
@@ -652,8 +659,8 @@ std::string CodeTools::work(const ChatFormat::Call& c, Json& done) {
                 std::string why; Place p = place(f->data, old, put); if (p.lines.empty()) { Place q = place_by_ends(f->data, old, put, why); if (!q.lines.empty()) p = std::move(q); } if (p.put.empty() && p.size && (!p.at || f->data[p.at - 1] == '\n') && f->data[p.at + p.size - 1] != '\n' && p.at + p.size < f->data.size() && f->data[p.at + p.size] == '\n') p.size++;
                 if (p.lines.size() != 1) throw std::runtime_error(unplaced(f->data, to, old, p, why));
                 const auto bare_gap = [](const std::string& x) { for (auto& y : lines_of(x)) if (y == "..." || y == "…") return true; return false; }; if (bare_gap(p.put) && !bare_gap(f->data.substr(p.at, p.size))) throw std::runtime_error("Nothing was changed: new has a line with nothing but ..., which would stand in " + to + " just so. Put such a line into old, too, between the lines around it, if what lies there is to stay. Else write out what is to stand there.");
-                std::string text = f->data; text.replace(p.at, p.size, p.put); text = with_sources(to, text, sources_); done.set("text", text); done.set("tool", "write_file"); done.set("path", to); done.set("old", f->data.substr(p.at, p.size)); done.set("new", p.put); tell("run", done);
-                host_.change({{to, line_ends(to, text)}}, {}); wrote_ = true; Json made = Json::array(); made.a.push_back(to); done.set("code", 0); done.set("made", made); tell("outcome", Json::object({{"code", 0}, {"made", made}})); return "Changed: " + to + ", from line " + std::to_string(p.lines[0]) + " on. It was not run since." + reads_well(to, text) + more_of(to, f->data.substr(p.at, p.size), p.put, text) + [&] { const std::string d = doubt(to, text); return d.empty() ? d : "\n" + d; }();
+                std::string text = f->data; text.replace(p.at, p.size, p.put); text = with_sources(to, text, sources_); const std::string again = to_and_fro(to, f->data, text); done.set("text", text); done.set("tool", "write_file"); done.set("path", to); done.set("old", f->data.substr(p.at, p.size)); done.set("new", p.put); tell("run", done);
+                host_.change({{to, line_ends(to, text)}}, {}); wrote_ = true; Json made = Json::array(); made.a.push_back(to); done.set("code", 0); done.set("made", made); tell("outcome", Json::object({{"code", 0}, {"made", made}})); return "Changed: " + to + ", from line " + std::to_string(p.lines[0]) + " on. It was not run since." + reads_well(to, text) + more_of(to, f->data.substr(p.at, p.size), p.put, text) + [&] { const std::string d = doubt(to, text); return d.empty() ? d : "\n" + d; }() + again;
             }
             tell("run", done); std::string want = meant(path);
             auto l = host_.files(); const auto find = [&] { return std::find_if(l.begin(), l.end(), [&](auto& x) { return x.path == want; }); }; auto f = find(); size_t part = 1; if (const size_t i = want.rfind('#'); f == l.end() && i != want.npos) part = std::max(1, std::atoi(&want[i + 1])), want.resize(i), f = find(); if (f == l.end()) throw std::runtime_error("There is no file " + path + ". " + there());
@@ -700,7 +707,7 @@ std::string CodeTools::work(const ChatFormat::Call& c, Json& done) {
     for (auto& [k, v] : {std::pair{"late", r.late}, {"stopped", r.stopped}, {"cut", r.cut}}) if (v) end.set(k, true);
     if (!r.why.empty()) end.set("why", r.why);
     tell("outcome", end); for (auto& [k, v] : end.o) done.set(k, v); done.set("out", middle_cut(whole(r.out), 20000)); done.set("err", middle_cut(whole(r.err), 20000));
-    if (r.code >= 0) { ran_ = true; last_code_ = r.code; last_good_ = r.code == 0 && !r.late && !r.stopped; if (last_good_) for (auto& f : job.files) if (f.data.size() < 200000) good_ += f.data + "\n"; }
+    if (r.code >= 0) { if (!only_looks(arg("command"))) forms_.clear(), turns_.clear(); ran_ = true; last_code_ = r.code; last_good_ = r.code == 0 && !r.late && !r.stopped; if (last_good_) for (auto& f : job.files) if (f.data.size() < 200000) good_ += f.data + "\n"; }
     const bool slip = never_began(r) && slips_ < kSlips; if (slip) slips_++, runs_--;  // it does not count
     else if (host_.bounded && c.name == "run_command" && looks_ < kLooks && only_looks(job.command)) looks_++, runs_--;
     const bool says = c.name == "run_code" && r.code == 0 && done.str("language") == "python" && only_says(done.str("text"));
