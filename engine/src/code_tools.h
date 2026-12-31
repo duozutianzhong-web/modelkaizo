@@ -79,7 +79,7 @@ public:
     static std::string has(const Workshop::State& s, bool far = false);  // the languages that are there and those that are not, and what of the user's, for the model. far: asked through the relay, so without his folder
     static bool walks(const std::string& path, const std::string& text, const std::vector<Workshop::File>& all); static bool serves(const std::string& path, const std::string& text);
     static bool only_says(const std::string& code);  // Python that does nothing but print what stands written in it
-    std::string doubt(const std::string& path, const std::string& text);  // doubts(), each of them said once in an answer
+    std::string doubt(const std::string& path, const std::string& text);  // doubts(), each of them said once in an answer, and once more if the file is written or changed and it is still so
     std::vector<Workshop::File> beside(const std::string& path = "") const;  // the files that belong to this one, or to those of this answer: of its folder, or written in this answer. What an earlier order has left elsewhere is no part of this one
     std::string unmended(bool once = true);  // what doubt() has said and is still so; once: each of them only once, and what lets nobody in twice
     static std::vector<std::string> ordered(const std::string& order);  // the files to be made that an order names
@@ -126,7 +126,7 @@ private:
     std::map<std::string, std::string> everywhere_;  // words that edit_file changes wherever they stand, and what they become
     bool shown_above(const Json& done) const;
     std::string reads_well(const std::string& path, const std::string& text) const;  // what sh finds in a script without running it
-    Host host_; std::string said_, known_, found_, order_; std::set<std::string> doubted_, pressed_; std::vector<std::string> ordered_; int guesses_ = 0, vains_ = 0, copies_ = 0, looked_at_ = 0, surplus_ = 0; std::map<int, std::pair<std::string, std::string>> sources_; bool wrote_ = false; int runs_ = 0, calls_ = 0, looks_ = 0, beyond_ = 0, shown_;  // beyond_: runs that were asked for after the last one
+    Host host_; std::string said_, known_, found_, order_; std::set<std::string> doubted_, again_, pressed_; std::vector<std::string> ordered_; int guesses_ = 0, vains_ = 0, copies_ = 0, looked_at_ = 0, surplus_ = 0; std::map<int, std::pair<std::string, std::string>> sources_; bool wrote_ = false; int runs_ = 0, calls_ = 0, looks_ = 0, beyond_ = 0, shown_;  // beyond_: runs that were asked for after the last one
     bool refused_ = false, last_ = false, ran_ = false, last_good_ = true; int last_code_ = 0; std::string good_; int slips_ = 0; std::vector<Json> done_; std::vector<Workshop::File> built_;  // good_: the code of all runs that ended well, with the files that lay beside it
 };
 

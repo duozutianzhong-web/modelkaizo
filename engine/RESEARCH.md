@@ -603,7 +603,9 @@ What is left for the driver at `--ram 5`: 1,323 MB are booked besides the expert
 |---|---|---|---|
 | before, 4 runs | 475 / 599 / 1,356 / 622 s | 700 / 971 / 1,298 / 1,124 s | 1,786 s on average |
 | calls are judged while they are written, 3 runs | 516 / 717 / 634 s | 568 / 392 / 590 s | 1,139 s on average |
+| a fault that is written once more is told at once, shorter results, 1 run | 574 s | 499 s | 1,073 s, within the spread of the three |
 
+- Fitted to 52 calls of these runs: a call costs 6.3 s before a letter of its own is written or read (about 57 tokens around it are written, 77 of its result are read), 1,000 letters of text 28 s, of the old lines of a change 31, of the new ones 17, of a result that is read 3.4, and 36 more for 1,000 letters that are Japanese. The spread is 6 s a call.
 - What is broken off after the first lines: a document nobody asked for, a file written once more as it is, a change whose old text is not in the file or copies more than 24 lines.
 - The search service was out of its quota in the second of the three runs and for part of the third; builds ran beside the second.
 - A run between them is not in the table, as its long order did not reach its goal: fourteen changes put the same eight lines in and took them out, no call was left, and six of seven files were missing. Since then the second such change is refused, the missing files are named, and edit_file cannot be the next call. The third run is with that; nothing went to and fro in it, so on the real model the refusal itself has not been seen at work, only in the tests.
