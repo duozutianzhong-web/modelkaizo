@@ -95,6 +95,9 @@ class Visit:  # of the page, from the opening of start.bat to the closing of its
     def settings(s):  # where the vault is chosen: since 1.2.0 in a part of its own
         s.p.click('#set'); part = s.p.locator('#parts [data-part=notes]')
         if part.count() and not s.p.is_visible('#vault'): part.click()
+        for _ in range(20):  # up to 1.3.13 the list stayed away if the settings were opened before the program had told the page of itself
+            if s.p.is_visible('#vault'): break
+            s.p.wait_for_timeout(500); s.p.click('#shut'); s.p.click('#set'); part.click() if part.count() and not s.p.is_visible('#vault') else None
     def choose(s, name):  # a vault in the settings
         s.settings(); s.p.select_option('#vault', label=name); s.p.locator('#vaultsay', has_text='Obsidianは使いません' if name == '使わない' else f'「{name}」').wait_for(); s.p.click('#shut')
     def noted(s):  # the last answer has the note, and its number opens it in Obsidian

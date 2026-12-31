@@ -113,6 +113,9 @@ public:
 private:
     std::string work(const ChatFormat::Call& c, Json& done);
     std::string more_of(const std::string& path, const std::string& old, const std::string& put, const std::string& text);  // where the same words are still to be changed
+    std::string as_written(const std::string& command);  // what is said when a command only shows a file which this answer has just written. Empty: it is run
+    std::string in_folder(const std::string& path);  // where a file belongs that the order wants in a folder of /work, and that is written beside it
+    bool moved_ = false; std::set<std::string> reread_;
     std::set<std::string> carried_;  // files of earlier answers that this one goes on with
     std::map<std::string, std::string> everywhere_;  // words that edit_file changes wherever they stand, and what they become
     bool shown_above(const Json& done) const;
