@@ -618,3 +618,25 @@ No real card was there: llvmpipe and SwiftShader with the Khronos layers 1.3.275
 - Now asked for: the largest single piece of memory (an RTX 4070 SUPER on Windows says 2 MB less than 4 GB), and whether RAM can be taken over for a buffer.
 - Left as harmless: "write after read" at the first copy of experts in a list. The step beside it reads other parts of the same buffers; the layer looks at whole buffers.
 - Left as SwiftShader's own: it does not say that it can take over RAM, but does, as our test at the start proves.
+
+## 16. Where a written token goes on an 8 GB laptop card, 6.0-bit experts (31 December)
+
+**Calculated, no card was measured, and no replay was made for these numbers of places.** Text, ms a token, `--ram 5`, 6.4 GB of the card, 1,690 experts in RAM. Assumed: 384 GB/s of memory on the card, of which half is reached; bus 25 GB/s; SSD 5 to 7 GB/s; 0.1 ms a list; 2.9 tokens kept of 4.1 a pass; nothing at the same time. All [C]:
+
+| | 3,000 tokens, 1,528 places | 32,000, 1,385 | 1.3.17, 1,019 + 1,597 |
+|---|---|---|---|
+| the card computes: 4.2 GB of weights a pass (22.4 if it reaches a sixth) | 7.5 | 7.5 | 7.5 |
+| experts from RAM over the bus | 5.6 | 6.2 | 7.8 |
+| experts from the SSD, 13 to 15 a token (1.3.17: 21) | 4.5-6.3 | 5.0-7.0 | 7.0-9.8 |
+| 38 to 40 stops a pass, 1.4 lists each, and 3 ms of barriers and steps | 2.8 | 2.9 | 3.0 |
+| processor: guesses, choice, rows | 0.9 | 0.9 | 0.9 |
+| sum | 21-23, 43-47 tok/s | 22-24, 41-45 | 26-29, 35-38 |
+| the same if the card reaches a sixth | 26-28 tok/s | 25-27 | 23-24 |
+
+It rests on: experts to the card and stops, the replay of section 10 for 1,622 and 2,400 places with 3,200 in RAM, carried on to these places [R]; from the SSD, the replay of the way back at 1,050 + 1,100 places [R], carried on so that it gives the gains of section 13; code reads about twice as much as text. The longer look into the attention memory at 32,000 tokens is not in it. 100 places more (236 MB) are 3 to 4%.
+
+What is left without changing the output [C]:
+
+- Guessed experts that lie in RAM go over the copy queue while the card computes: closed in section 10 with 2 bits, as the lists it needs (4 ms a pass) cost all it brings. With 6.0 bits the bus takes 16 ms a pass instead of 5.5, of which the replay hid 58%: 9 ms less, 4 for the lists, 1 for what wrong guesses push out. +6 to 7%, 4% on a slow card. A replay with these places decides.
+- How far to guess: the line through the timed passes makes a further token look cheaper than the experts it brings. Section 10: code +2 to +13%, stories and talk -1 to +2%, with 2 bits. Dearer experts should make it more, which was not replayed.
+- Nothing else above 3% was found. Still closed: rare experts computed by the processor (it paid with a bus of 12 GB/s, here it has 25); the output head on the processor (540 MB are 229 places, about 8%, but reading them there takes 11 of about 65 ms a pass).
