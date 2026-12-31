@@ -481,3 +481,40 @@ Replay of the recorded passes [R], for (a) with six guesses recorded at every pl
 - Reads in pieces of 256 KB to 1.2 MB instead of whole, 8 or 32 at once: 1, 2, 4 or 8 experts arrive no sooner, mostly 2 to 20% later [M].
 - Kernels, experts from RAM, one input, four cores: K5 52 (AVX2) and 58 GB/s (AVX-512), K6 56 and 58, B8 56 and 61, where only reading the RAM gives 70 to 75 [M]. A perfect kernel would save about 4 ms of 117 a token [C].
 - So only more places, or better knowledge of what comes next, would help; no constant does.
+
+## 13. Where the memory goes, 1,048,576 tokens of room (31 December)
+
+The file with 6.0-bit experts, `--ram 5`; every block above 64 KB was logged where it is taken, with the pages that are really there, against what the system counts [M]. The card was the software one with 6.4 GB; what a real driver takes in RAM is not known from here. The file with 8-bit experts has the same fixed weights, so only the number of places differs [C].
+
+RAM, MB:
+
+| | without a card | with a card | needed |
+|---|---|---|---|
+| fixed weights | 2,574 | 8 | every pass |
+| places of their own for experts | 1,540 | 3,780 | |
+| index of the attention memory, scales, 100 MB of blocks | 566 | 566 | as the conversation grows; **holds experts until then** |
+| tables by block that do not | 43 | 55 | the same, but taken at once |
+| linear attention | 107 | 107 | every pass; with a card only when the conversation leaves it |
+| room for vectors on the card, there and back | - | 97 (booked 117) | mostly a copy of what only the card uses |
+| way of the experts | - | 67, booked twice | the second only if the SSD cannot be read into the driver's memory |
+| driver | - | 74 booked | ? |
+| pictures, if the file for them is there | 32 booked | 112 booked | only with a picture |
+| the program besides | 80 to 110 of 160 booked | the same | |
+
+Without a card the whole program with its server, two conversations and 25,000 tokens read came to 4,943 MB at most, 4,925 at the end [M]. So only about 75 MB can still be had there, 31 places of 2.4 MB, 1 to 2% [C].
+
+The card, MB of 6,400: fixed weights 2,566, experts 2,854 at best, linear attention 122, room for vectors 49, small things 12, and 797 of attention memory, none of which holds experts: 415 for the index of 1,048,576 tokens, 373 for 8,204 blocks in each of 11 layers, as many as 16 tokens can look at in the worst case, 9 for the same table of angles 11 times. A conversation of 3,000 tokens uses about 45 of them, one of 32,000 nearly all of the blocks. 352 more stay free for pictures.
+
+Replay with 8-bit experts, card and RAM as two shelves with the way back, SSD 2.6 and bus 12 GB/s, side by side [R, C]; added one after the other, a conversation of 3,000 tokens, places on the card + in RAM:
+
+| | places | story / talk / Python / C++ |
+|---|---|---|
+| today, with the file for pictures | 749 + 1,255 | |
+| the card's attention memory holds experts until it is needed | 957 + 1,255 | +12 +11 +10 +9% |
+| and the room for pictures | 1,062 + 1,255 | +18 +16 +16 +14% |
+| and RAM: small copies of the card's room, the second way only where it is used | 1,062 + 1,303 | +19 +17 +17 +16% |
+| and the linear attention while it is on the card | 1,062 + 1,335 | +20 +17 +19 +18% |
+| and the room for pictures in RAM | 1,062 + 1,368 | +20 +17 +20 +19% |
+| and the tables by block | 1,062 + 1,383 | +21 +18 +20 +20% |
+| all of it without a file for pictures, against 854 + 1,288 | 1,062 + 1,383 | +13 +11 +13 +13% |
+| all of it at 32,000 tokens, against 749 + 1,150 | 854 + 1,278 | +8 +8 +10 +10% |
