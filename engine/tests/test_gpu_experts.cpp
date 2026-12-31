@@ -6,6 +6,7 @@
 #include <ctime>
 #include <filesystem>
 #include <fstream>
+#include <numeric>
 #include <random>
 #include <set>
 
@@ -81,6 +82,11 @@ public:
         }
         expect(same && n == held().size(), "the bytes on the card are those of the file");
     }
+    // Every expert in RAM, however it came there, is the one of the file, and none is still on its way. Returns how many there are.
+    int in_ram() {
+        int n = 0; bool same = true; for (int l = 0; l < layers; l++) if (ws.dir.experts[l].part[0].nc) for (int i = 0; i < ws.experts(); i++) if (ws.resident(l, i)) { n++; if (ws.hold(l, i)) { const auto w = in_file(l, i); same = same && !std::memcmp(ws.stored(l, i), w.data(), w.size()); ws.release(l, &i, 1); } }
+        expect(same, "the bytes in RAM are those of the file"); return n;
+    }
     std::vector<int> held() const { std::vector<int> r; for (int l = 0; l < layers; l++) for (int i = 0; i < ws.experts(); i++) if (c->holds(l, i)) r.push_back(l * 256 + i); return r; }
     uint32_t at(int l) const { return c->end() + uint32_t(l) * 2 * kMost; }
     static constexpr uint32_t kMost = 512;
@@ -95,12 +101,37 @@ void random_passes(const std::string& path, float compact, uint64_t card, Thread
         std::vector<Ids> ids(5); const int tokens = i % 25 == 7 ? 16 : 1 + r() % 8;
         for (int l : {0, 1, 2, 4}) for (int k = 0; k < tokens * 8; k++) ids[l].push_back(i % 25 == 7 ? (k + i) % E : r() % 4 ? (r() % 40 + i / 30 * 20) % E : r() % E);
         if (i % 20 == 11) t.ws.set_aside(2 << 20); if (i % 20 == 14) t.ws.take_back();
-        if (i % 3 == 1) ids[4].clear(); lists += t.pass(ids, tokens, i % 2); if (i % 30 == 0) t.compare();
+        if (i % 3 == 1) ids[4].clear(); lists += t.pass(ids, tokens, i % 2); if (i % 30 == 0) t.compare(), t.in_ram();
         if (r() % 3 == 0) { const int l = int(r() % 3); int some[8]; for (int k = 0; k < 8; k++) some[k] = int((r() % (E / 8)) * 8 + k); for (int x : some) for (double& u : t.uses[(l == 1 ? 4 : l) * 256 + x]) u++; t.ws.acquire(l == 1 ? 4 : l, some, 8); t.ws.send(); for (int x : some) t.ws.wait(l == 1 ? 4 : l, x); t.ws.release(l == 1 ? 4 : l, some, 8); }
     }
-    t.compare(); expect(t.c->stats.ram && t.c->stats.disk && t.c->stats.dropped, "from RAM and from the file");
+    t.compare(); t.in_ram(); const auto& c = t.c->stats; expect(c.ram && c.disk && c.dropped, "from RAM and from the file");
+    expect(c.back && c.back <= c.dropped && g->did.back == double(c.back) && plain == (c.back == c.back_copied), "back to RAM, straight into the cache if the card can");
     expect(plain == (t.c->stats.copied == t.c->stats.ram + t.c->stats.disk), "the card fetches out of the cache itself, if it can");
-    std::printf("%d passes, places %d %d %d: %.1f stops each, %llu experts from RAM, %llu from the file, %llu copied, %llu dropped\n", n, t.c->places(0), t.c->places(1), t.c->places(4), double(lists) / n - 1, (unsigned long long)t.c->stats.ram, (unsigned long long)t.c->stats.disk, (unsigned long long)t.c->stats.copied, (unsigned long long)t.c->stats.dropped);
+    std::printf("%d passes, places %d %d %d: %.1f stops each, %llu experts from RAM, %llu from the file, %llu copied, %llu dropped, %llu back to RAM, %llu of them copied\n", n, t.c->places(0), t.c->places(1), t.c->places(4), double(lists) / n - 1, (unsigned long long)t.c->stats.ram, (unsigned long long)t.c->stats.disk, (unsigned long long)t.c->stats.copied, (unsigned long long)t.c->stats.dropped, (unsigned long long)c.back, (unsigned long long)c.back_copied);
+}
+
+// What the card drops goes back to RAM while the SSD reads. If that goes wrong, no slot may ever show what did not come as a whole.
+void back(const std::string& path, bool plain) {
+    std::string why; const Ids none; const uint64_t one = WeightStore(path, 0, 1).dir.expert_size(0); const int kRam = 100;
+    const auto start = [&](Gpu& g) { auto t = std::make_unique<Test>(g, path, 1, 0, kRam * one + (64 << 10), 128 * one, nullptr); t->pass({range(0, 128)}, 1); return t; };  // the card is full, and RAM has copies of the first ones
+    auto g = Gpu::open(0, 0, why, plain); auto t = start(*g); auto& c = *t->c; const uint64_t ram = g->ram(); expect(c.places(0) == 128 && !c.stats.dropped, "a full card");
+    t->pass({range(0, 120)}, 1); const uint64_t read = c.stats.disk; expect(t->pass({range(128, 136)}, 1) == 2 && c.stats.back == 8 && c.stats.disk == read + 8, "eight go back");
+    for (int i = 120; i < 128; i++) expect(t->ws.resident(0, i) && !c.holds(0, i), "they lie in RAM now"); t->in_ram();
+    expect(t->pass({range(120, 128)}, 1) == 2 && c.stats.disk == read + 8, "and need no reading"); expect(c.stats.back == 8, "with nothing to read at this stop none goes back"); t->compare();
+    expect(g->ram() == ram && t->ws.cache_bytes() <= kRam * one + (64 << 10), "it takes no more memory");
+
+    // The first that go up out of RAM are compared at the same stop: they must not lie in the way of what comes back. Until then nothing went straight, as a part of the cache was set aside.
+    auto m = Gpu::open(0, 0, why, plain); Test w(*m, path, 1, 0, kRam * one + (64 << 10), 128 * one, nullptr); w.ws.set_aside(one); w.pass({range(0, 128)}, 1); w.pass({range(0, 120)}, 1); w.ws.take_back();
+    int six[6]; std::iota(six, six + 6, 130); w.ws.acquire(0, six, 6); w.ws.send(); for (int i : six) w.ws.wait(0, i); w.ws.release(0, six, 6); expect(w.c->stats.copied == 128 && !w.c->stats.back, "nothing went straight");
+    w.pass({range(128, 136)}, 1); expect(w.c->stats.ram == 6 && w.c->stats.back == 8 && w.c->stats.back_copied == (plain ? 8 : 0), "what goes up does not lie in the way of what comes back"); w.in_ram(); w.compare();
+
+    auto h = Gpu::open(0, 0, why, plain); auto u = start(*h); u->pass({range(0, 120)}, 1); const int before = u->in_ram(); h->lose();  // between the reads and the list that takes them back
+    expect(!thrown<GpuError>([&] { u->c->supply(0, report(range(128, 136))); }).empty(), "a lost card says so"); u->c->done(); for (int i = 120; i < 128; i++) expect(!u->ws.resident(0, i) && !u->ws.hold(0, i), "nothing that did not come is shown"); expect(u->in_ram() <= before && !u->c->stats.back, "and nothing counted");
+    int ids[8]; std::iota(ids, ids + 8, 120); u->ws.acquire(0, ids, 8); u->ws.send(); for (int i : ids) u->ws.wait(0, i); u->ws.release(0, ids, 8); for (int i = 120; i < 128; i++) expect(u->ws.resident(0, i), "their slots serve again"); u->in_ram();
+
+    auto k = Gpu::open(0, 0, why, plain); auto v = start(*k); auto& d = *v->c; const std::vector<uint8_t> wrong(one, 0x5a); const auto spoil = [&](int id) { const uint32_t p = v->last[id] - 1; const auto& s = d.shelves(0)[0]; k->write({s.at.arena, s.at.at + (p - s.first) * uint32_t(one / 4)}, wrong.data(), one); };
+    v->pass({range(0, 120)}, 1); spoil(123); v->pass({range(128, 136)}, 1); expect(!d.stats.back && !v->ws.resident(0, 123), "other bytes than those of the file: none of them stays"); v->in_ram();
+    Ids most = range(0, 104); for (uint32_t i : range(128, 136)) most.push_back(i); v->pass({most}, 1); v->pass({range(136, 152)}, 1); expect(plain ? !d.stats.back : d.stats.back && d.stats.back_copied == d.stats.back, "after that the other way, or none"); v->in_ram(); v->compare();
 }
 
 void rules(const std::string& path, ThreadPool* pool) {
@@ -178,7 +209,7 @@ int main() {
     ThreadPool pool(4); const std::string small = utf8(dir / "small.mkp"), large = utf8(dir / "large.mkp");
     try {
         make(small, 160, {{Fmt::K6, 32, 256}, {Fmt::K5, 48, 256}, {Fmt::K6, 32, 256}, {Fmt::K6, 0, 0}, {Fmt::D3, 16, 256}}, ~uint64_t(0)); const uint64_t least = 128 * (24576 + 28672 + 8192);
-        random_passes(small, 0, least, &pool); random_passes(small, 1, least + (2 << 20), nullptr); random_passes(small, 0, least, &pool, true); rules(small, &pool); lends(small, &pool);
+        random_passes(small, 0, least, &pool); random_passes(small, 1, least + (2 << 20), nullptr); random_passes(small, 0, least, &pool, true); rules(small, &pool); lends(small, &pool); back(small, false); back(small, true);
         make(large, 240, {{Fmt::K6, 128, 1024}, {Fmt::K6, 128, 1024}, {Fmt::K6, 128, 1024}, {Fmt::K6, 128, 1024}, {Fmt::K5, 128, 1024}, {Fmt::B8, 16, 1024}}, 4096); arenas(large); fs::remove(large);
         measure(small, "small ones", &pool); make(large, 48, {{Fmt::K6, 512, 2048}}, 0); measure(large, "one thread", nullptr); measure(large, "4 threads", &pool);
     } catch (const std::exception& e) { std::printf("%s\n", e.what()); bad++; }

@@ -292,12 +292,14 @@ void WeightStore::find_victims(int layer, int from, int n, double max_score, std
 const File& WeightStore::by_use(int k) {
     const int l = k / per_layer_, id = k % per_layer_; return map_ && (uses_[k].often > 1.5 * now_.often || map_->there(dir.expert_off(l, id), dir.expert_size(l, id))) ? from(experts_from_) : direct_;
 }
-void WeightStore::start_load(int k, int s, bool urgent) {
+uint8_t* WeightStore::assign(int k, int s) {
     const int layer = k / per_layer_, id = k % per_layer_; auto& x = slots_[s]; if (x.key >= 0) where_[x.key] = -1;
-    x.key = k; x.pins = 0; x.speculative = !urgent; x.copy = false; x.state.store(LOADING, std::memory_order_release); where_[k] = s; bind(x, k, x.p);
-    // The compact form goes to the end of the slot, so that it can be expanded in place from the front.
-    const size_t n = dir.expert_size(layer, id); const uint64_t off = dir.expert_off(layer, id); const bool stored = as_stored(dir.expert(layer, id));
-    const File& f = by_use(k); io_.read(f, stored ? x.p : x.p + pools_[pool_of_[k]].bytes - n, n, off, &x.state, stored ? READY : RAW, FAILED); stats.bytes_read += n; if (&f == &kept_) seen_[k] = 1;
+    x.key = k; x.pins = 0; x.speculative = x.copy = false; x.state.store(LOADING, std::memory_order_release); where_[k] = s; bind(x, k, x.p);
+    return as_stored(dir.expert(layer, id)) ? x.p : x.p + pools_[pool_of_[k]].bytes - dir.expert_size(layer, id);  // the compact form goes to the end of the slot, so that it can be expanded in place from the front
+}
+void WeightStore::start_load(int k, int s, bool urgent) {
+    const int layer = k / per_layer_, id = k % per_layer_; uint8_t* to = assign(k, s); auto& x = slots_[s]; x.speculative = !urgent; const size_t n = dir.expert_size(layer, id);
+    const File& f = by_use(k); io_.read(f, to, n, dir.expert_off(layer, id), &x.state, as_stored(dir.expert(layer, id)) ? READY : RAW, FAILED); stats.bytes_read += n; if (&f == &kept_) seen_[k] = 1;
 }
 void WeightStore::expand(Slot& s) {
     const int layer = s.key / per_layer_, id = s.key % per_layer_; uint8_t* p = s.p; auto& E = dir.expert(layer, id); const size_t n = dir.expert_size(layer, id);
@@ -407,6 +409,21 @@ void WeightStore::fetch(int layer, int id, uint8_t* to, std::atomic<int>* state)
 }
 bool WeightStore::reads_to(uint8_t* page) const { try { direct_.read_at(page, kPage, 0); return true; } catch (const std::exception&) { return false; } }
 void WeightStore::elsewhere(int layer, int id, bool yes) { if (const int s = where_[key(layer, id)]; s >= 0) slots_[s].copy = yes; }
+void WeightStore::expect(std::vector<Return>& some, int now, size_t most) {
+    std::erase_if(some, [&](auto& r) { return where_[key(r.layer, r.id)] >= 0; }); std::vector<std::pair<double, Return>> all; for (auto& r : some) all.push_back({worth(r.layer, r.id, now), r});
+    std::sort(all.begin(), all.end(), [](auto& a, auto& b) { return a.first > b.first; }); if (all.size() > most) all.resize(most); some.clear();
+    for (size_t p = 0; p < pools_.size() && !all.empty(); p++) {
+        std::vector<std::pair<double, Return>> own; for (auto& x : all) if (pool_of_[key(x.second.layer, x.second.id)] == int(p)) own.push_back(x);
+        std::vector<int> to; if (!own.empty()) find_victims(now, int(p), int(own.size()), own[0].first, to);
+        for (size_t i = 0; i < to.size(); i++) {  // the best one in place of the worst one, as long as that gains something
+            auto& x = slots_[to[i]]; const int st = x.state.load(std::memory_order_acquire); if (st != FREE && st != FAILED && value(x, near(x.key / per_layer_, now)) >= own[i].first) break;
+            Return r = own[i].second; r.to = assign(key(r.layer, r.id), to[i]); x.pins = 1; some.push_back(r);
+        }
+    }
+}
+void WeightStore::arrived(const Return& r, bool whole) {
+    int& w = where_[key(r.layer, r.id)]; auto& x = slots_[w]; x.pins = 0; x.state.store(!whole ? FREE : as_stored(dir.expert(r.layer, r.id)) ? READY : RAW, std::memory_order_release); if (!whole) x.key = w = -1;
+}
 const Expert& WeightStore::wait(int layer, int id) {
     auto& s = slots_[where_[key(layer, id)]]; io_.wait(s.state, LOADING); int st = RAW;
     if (s.state.compare_exchange_strong(st, EXPANDING, std::memory_order_acq_rel)) { expand(s); s.state.store(st = READY, std::memory_order_release); }
