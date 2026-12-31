@@ -178,6 +178,20 @@ bool Rounds::push(int token) {
     return round_ = olds_ >= kRound * 15 / 16;
 }
 
+bool CallRounds::push(int token, std::string_view piece, bool twice_is_right) {
+    if (round_) return true;
+    tokens_.push_back(token); if (repeated(tokens_) >= kInRows) return round_ = true;
+    for (char c : piece) {
+        if (c != '\n') { line_ += c; continue; }
+        const size_t a = line_.find_first_not_of(" \t\r"), e = line_.find_last_not_of(" \t\r"); const std::string s = a == line_.npos ? "" : line_.substr(a, e - a + 1); line_.clear(); if (s.size() < 12) continue;
+        last_.push_back(s); if (last_.size() > windows_[0].lines) last_.pop_front();
+        const int n = ++seen_[s]; for (auto& w : windows_) {
+            w.l.push_back(n >= w.times); w.bad += n < w.times; if (w.l.size() > w.lines) w.bad -= !w.l.front(), w.l.pop_front();
+            if (w.l.size() == w.lines && w.bad <= w.misses && !(twice_is_right && w.times < 3) && std::set<std::string>(last_.end() - w.lines, last_.end()).size() > 3) round_ = true; }
+    }
+    return round_;
+}
+
 Answer::Answer(const Owner& who, std::string i, int question, bool a, Json o) : owner(who), id(std::move(i)), at(question), added(a), options(std::move(o)), since_(now_s()) {}
 
 void Answer::begin() { { std::lock_guard<std::mutex> l(m_); since_ = now_s(); } tell(Json::object({{"type", "begins"}})); }

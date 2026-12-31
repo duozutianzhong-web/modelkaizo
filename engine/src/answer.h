@@ -53,6 +53,16 @@ private:
     std::vector<int> last_; std::unordered_map<uint64_t, int> seen_; std::deque<bool> old_; int olds_ = 0; bool round_ = false;
 };
 
+// The same for the text of a call. Changing a file, the real Qwen4 wrote the same lines for twelve minutes, and nobody saw it. A file may hold equal lines in good
+// order: of 27,000 files of other people this would have stopped about 30, long ones that say the same of many things. Lines that are short count only by their tokens, and so do less than four that take turns: the 64 squares of a board are two of them.
+class CallRounds {
+public:
+    bool push(int token, std::string_view piece, bool twice_is_right);  // the latter: an old and a new text stand in it (edit_file)
+private:
+    struct Window { size_t lines; int times, misses; std::deque<bool> l = {}; int bad = 0; };
+    std::vector<int> tokens_; std::string line_; std::deque<std::string> last_; std::unordered_map<std::string, int> seen_; std::vector<Window> windows_{{60, 2, 1}, {40, 3, 1}, {24, 6, 1}}; bool round_ = false;
+};
+
 class Answer {
 public:
     // Question number `at` of conversation `id` of `owner`; `added`: it was put there for this answer.

@@ -60,22 +60,30 @@ public:
     void keep_named(const std::string& answer, const std::string& wish, Json& done);
     void saw(std::string said) { said_ = std::move(said); }  // what the person has read of this answer: code that stands there is not written twice
 
-    void knows(const std::string& text) { known_ += text + "\n"; }  // what the user has written and what was found: names that stand there are not doubted
+    void wants(const std::string& order);  // what the user has asked for: files that it names have to be there at the end, and a command that deletes one is told so
+    void knows(const std::string& text) { known_ += text + "\n"; found_ += text + "\n"; }  // what the user has written and what was found: names that stand there are not doubted
+    void own(const std::string& text) { known_ += without_guesses(text) + "\n"; }  // what an earlier answer said. A name of an image may come from what was found then; an address counts only if the user or a page has named it
+    static std::string without_guesses(std::string answer);  // without the names that unknown() has warned of
 
-    void cites(const Json& sources) { for (const Json& x : sources.a) if (const int n = (int)x.num("n"); n > 0 && !x.find("note")) sources_[n] = {x.str("title"), x.str("url")}; }  // what the numbers in a text stand for
+    void cites(const Json& sources) { for (const Json& x : sources.a) if (const int n = (int)x.num("n"); n > 0 && !x.find("note")) sources_[n] = {x.str("title"), x.str("url")}, found_ += x.str("url") + "\n"; }  // what the numbers in a text stand for
     // --- For themselves
     static bool for_windows(const std::string& path);  // a batch file: nothing here can run it
     static std::string line_ends(const std::string& path, const std::string& text);  // as they have to be in such a file
     static std::string with_sources(const std::string& path, const std::string& text, const std::map<int, std::pair<std::string, std::string>>& sources);  // a text with numbers such as [1] gets the list of them at its end: outside of the conversation they say nothing
     // What cannot be right, or was only guessed, in a file for another program: the name of an image that nothing has shown, and ${NAME} where nobody puts the value in. Empty: nothing.
-    static std::string doubts(const std::string& path, const std::string& text, const std::vector<Workshop::File>& all, const std::string& known);
+    static std::string doubts(const std::string& path, const std::string& text, const std::vector<Workshop::File>& all, const std::string& known, const std::string* found = nullptr);  // found: where addresses have to stand, else in `known`, too
     static std::string changes(const std::string& was, const std::string& now);  // the lines that differ: "- " is gone, "+ " is new
     static std::string middle_cut(const std::string& s, size_t most);  // the first and the last half of `most` letters, whole letters, with what is missing between them
     static std::string has(const Workshop::State& s, bool far = false);  // the languages that are there and those that are not, and what of the user's, for the model. far: asked through the relay, so without his folder
     static bool walks(const std::string& path, const std::string& text, const std::vector<Workshop::File>& all); static bool serves(const std::string& path, const std::string& text);
     static bool only_says(const std::string& code);  // Python that does nothing but print what stands written in it
     std::string doubt(const std::string& path, const std::string& text);  // doubts(), each of them said once in an answer
+    std::vector<Workshop::File> beside(const std::string& path = "") const;  // the files that belong to this one, or to those of this answer: of its folder, or written in this answer. What an earlier order has left elsewhere is no part of this one
     std::string unmended();  // what doubt() has said and is still so, each once; what only the user can settle is left out
+    static std::vector<std::string> ordered(const std::string& order);  // the files to be made that an order names
+    std::string absent();  // the ones that were asked for by name and are not there, each once
+    static std::vector<std::string> made_up(const std::string& path, const std::string& text, const std::string& known);  // hosts of addresses in instructions and scripts that nobody has named, nothing has shown and that are not known everywhere
+    std::string unknown(const std::string& answer, bool japanese) const;  // what is said when a file names an image or an address that nothing has shown, and the answer does not tell
     static std::string unset(const std::string& path, const std::string& text, const std::vector<Workshop::File>& all);  // a name in a shell script that nobody gives a value, or nothing
     std::string agreed(const std::string& answer, bool japanese) const;  // what is said when a file accepts the terms of Mojang and the answer does not tell
     static bool relays(const std::vector<Workshop::File>& all);          // a way from outside that asks nothing of the visitor is among them
@@ -86,6 +94,7 @@ public:
     static bool to_files(const std::string& line);     // a line of an answer that says: now I make the files
     static bool asks_first(const std::string& line);   // one that asks whether to make them
     static bool of_making(const std::string& wish);    // files are to be made
+    static std::pair<std::string, int> being_written(const std::string& asked);  // the file that a call which is not through yet writes, and how many lines of it stand there. Empty: none
     static bool only_looks(const std::string& command);  // a command that only looks at what is there
     static std::string not_run(bool ja);  // what is put behind an answer that claims a run without one
     static std::string none_made(bool ja);  // and behind one that reports files which nobody wrote
@@ -98,7 +107,7 @@ private:
     std::string work(const ChatFormat::Call& c, Json& done);
     bool shown_above(const Json& done) const;
     std::string reads_well(const std::string& path, const std::string& text) const;  // what sh finds in a script without running it
-    Host host_; std::string said_, known_; std::set<std::string> doubted_, pressed_; std::map<int, std::pair<std::string, std::string>> sources_; bool wrote_ = false; int runs_ = 0, calls_ = 0, looks_ = 0, beyond_ = 0, shown_;  // beyond_: runs that were asked for after the last one
+    Host host_; std::string said_, known_, found_; std::set<std::string> doubted_, pressed_; std::vector<std::string> ordered_; int guesses_ = 0; std::map<int, std::pair<std::string, std::string>> sources_; bool wrote_ = false; int runs_ = 0, calls_ = 0, looks_ = 0, beyond_ = 0, shown_;  // beyond_: runs that were asked for after the last one
     bool refused_ = false, last_ = false, ran_ = false, last_good_ = true; int last_code_ = 0; std::string good_; int slips_ = 0; std::vector<Json> done_; std::vector<Workshop::File> built_;  // good_: the code of all runs that ended well, with the files that lay beside it
 };
 

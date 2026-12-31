@@ -268,12 +268,31 @@ static bool wants_arguments(const std::string& code) { static const std::regex r
 
 // Asked for a relay with frp, the real Qwen4 made up the name of the image, and wrote ${VPS_HOST} into a file that only frp reads. Neither can be seen by running it here: there is no Docker.
 static const std::regex kAgreed("(?:^|\\n)[ \\t]*(?:-[ \\t]+)?(?:accept_?)?eula[ \\t]*[:=][ \\t]*[\"']?true|(?:echo|printf)[^\\n]*eula[ \\t]*=[ \\t]*true[^\\n]*>|s/eula=false/eula=true", std::regex::icase);
-std::string CodeTools::doubts(const std::string& path, const std::string& text, const std::vector<Workshop::File>& all, const std::string& known) {
+// With no search left, the real Qwen4 told the user to download a program from a site that it had made up. Whoever owns such a name can put anything there.
+std::vector<std::string> CodeTools::made_up(const std::string& path, const std::string& text, const std::string& known) {
+    static const std::regex where("(\\.(md|markdown|txt|sh|bat|cmd|ps1|ya?ml)|(^|/)Dockerfile)$", std::regex::icase), address("https?://([A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)*\\.[A-Za-z]{2,})(?![A-Za-z0-9.-]*[$<{%])"), stands_in("(^|[.-])(example|your|my|sample|test|placeholder|domain|host|localhost|server|foo|bar|xxx+|abc[0-9]*)[a-z0-9]*([.-]|$)|\\.(local|lan|internal|invalid|localhost|tld|arpa)$", std::regex::icase);
+    static const std::regex everywhere("(^|\\.)(github\\.(com|io)|githubusercontent\\.com|gitlab\\.com|bitbucket\\.org|codeberg\\.org|google\\.com|googleapis\\.com|gstatic\\.com|microsoft\\.com|visualstudio\\.com|aka\\.ms|apple\\.com|mozilla\\.org|w3\\.org|schema\\.org|json-schema\\.org|python\\.org|pypa\\.io|readthedocs\\.io|nodejs\\.org|nodesource\\.com|npmjs\\.(com|org)|jsdelivr\\.net|unpkg\\.com|cloudflare\\.com|trycloudflare\\.com|docker\\.com|docker\\.io|debian\\.org|ubuntu\\.com|alpinelinux\\.org|archlinux\\.org|fedoraproject\\.org|redhat\\.com|kernel\\.org|gnu\\.org|freedesktop\\.org|oracle\\.com|java\\.com|openjdk\\.org|java\\.net|adoptium\\.net|azul\\.com|amazon\\.com|amazonaws\\.com|minecraft\\.net|mojang\\.com|minecraft\\.wiki|papermc\\.io|fabricmc\\.net|minecraftforge\\.net|spigotmc\\.org|modrinth\\.com|curseforge\\.com|geysermc\\.org|playit\\.gg|ngrok\\.com|tailscale\\.com|wireguard\\.com|openvpn\\.net|zerotier\\.com|letsencrypt\\.org|eff\\.org|nginx\\.(org|com)|apache\\.org|haproxy\\.(org|com)|traefik\\.io|gofrp\\.org|tcpshield\\.com|duckdns\\.org|noip\\.com|steampowered\\.com|discord\\.(com|gg)|wikipedia\\.org|stackoverflow\\.com|youtube\\.com|x\\.com|twitter\\.com|sqlite\\.org|postgresql\\.org|mysql\\.com|mariadb\\.org|redis\\.io|php\\.net|go\\.dev|golang\\.org|rust-lang\\.org|rustup\\.rs|crates\\.io|ruby-lang\\.org|git-scm\\.com|ietf\\.org|rfc-editor\\.org|opensource\\.org|creativecommons\\.org|obsidian\\.md|huggingface\\.co|httpbin\\.org|open-meteo\\.com|openstreetmap\\.org|shields\\.io|brew\\.sh|chocolatey\\.org|ssh\\.com|openssh\\.com)$", std::regex::icase);
+    std::vector<std::string> r; if (!std::regex_search(path, where)) return r;
+    for (std::sregex_iterator i(text.begin(), text.end(), address), e; i != e && r.size() < 6; ++i) {
+        std::string x = (*i)[1]; for (char& k : x) k = (char)std::tolower((unsigned char)k); if (x.starts_with("www.")) x.erase(0, 4);
+        if (known.find(x) != known.npos || std::regex_search(x, stands_in) || std::regex_search(x, everywhere) || std::find(r.begin(), r.end(), x) != r.end()) continue; r.push_back(x);
+    }
+    return r;
+}
+std::string CodeTools::without_guesses(std::string s) {
+    static const std::regex note("(?:アドレス|イメージの名前|the address|the name of the image) ([^\\n]*?) (?:は、調べた結果のどこにも|stands in nothing that was found)"); std::set<std::string> l;
+    for (std::sregex_iterator i(s.begin(), s.end(), note), e; i != e; ++i) { std::istringstream in((*i)[1].str()); for (std::string x; std::getline(in, x, ',');) { x = x.substr(std::min(x.find_first_not_of(' '), x.size())); x = x.substr(0, x.find(" (")); if (x.size() > 3) l.insert(x); } }
+    for (auto& x : l) for (size_t p = 0; (p = s.find(x, p)) != s.npos;) s.erase(p, x.size()); return s;
+}
+std::string CodeTools::doubts(const std::string& path, const std::string& text, const std::vector<Workshop::File>& all, const std::string& known, const std::string* found) {
     static const std::regex image("(?:^|\\n)[ \\t]*(?:-[ \\t]+)?(?:image:|FROM)[ \\t]+[\"']?(?:docker\\.io/)?([a-z0-9._-]+(?:/[a-z0-9._-]+)+)"), value("\\$\\{([A-Z][A-Z0-9_]*)[^}\\n]*\\}"), config("\\.(toml|ini|cfg|conf|properties|json|ya?ml)$"), compose("(^|/)(docker-)?compose[^/]*\\.ya?ml$"), actions("(^|/)\\.(github|gitlab)[^/]*(/|$)");
-    static const std::regex there("cloudflare/cloudflared|itzg/minecraft-(server|bedrock-server)|snowdreamtech/frp[cs]|grafana/grafana|prom/prometheus|portainer/portainer-ce|jellyfin/jellyfin|vaultwarden/server|louislam/uptime-kuma");  // these are, and much used
+    static const std::regex there("cloudflare/cloudflared|itzg/minecraft-(server|bedrock-server)|snowdreamtech/frp[cs]|grafana/grafana|prom/prometheus|portainer/portainer-ce|jellyfin/jellyfin|vaultwarden/server|louislam/uptime-kuma|alpine/socat|jc21/nginx-proxy-manager|pihole/pihole|adguard/adguardhome|homeassistant/home-assistant|gitea/gitea|n8nio/n8n|ollama/ollama|(lscr\\.io/)?linuxserver/wireguard|(ghcr\\.io/)?playit-cloud/playit-agent|playitcloud/playit");  // these are, and much used
     std::string r; std::set<std::string> had;
     for (std::sregex_iterator i(text.begin(), text.end(), image), e; i != e; ++i) if (const std::string x = (*i)[1]; known.find(x) == known.npos && !std::regex_match(x, there)) had.insert(x);
     if (!had.empty()) { for (auto& x : had) r += (r.empty() ? "" : ", ") + x; r = "Not known to exist: " + r + ". This name of an image stands in nothing that was found or said here. Look it up with web_search if that is possible, and mend the file if it is another one. If not, the user has to be told that it was not checked."; }
+    if (std::any_of(had.begin(), had.end(), [](auto& x) { return x.find("playit") != x.npos; })) r += " The image of playit.gg itself is ghcr.io/playit-cloud/playit-agent, and it takes the secret key from the variable SECRET_KEY.";
+    else if (static const std::regex playit("(ghcr\\.io/playit-cloud/playit-agent|playitcloud/playit)([^A-Za-z-]|$)"); std::regex_search(path, compose) && std::regex_search(text, playit) && text.find("SECRET_KEY") == text.npos && text.find("env_file") == text.npos) r += (r.empty() ? "" : "\n") + ("The agent of playit.gg in " + path + " takes its secret key from the variable SECRET_KEY, which stands nowhere there: environment: SECRET_KEY: ${PLAYIT_SECRET_KEY}, with the value in .env.");
+    if (const auto l = made_up(path, text, found ? *found : known); !l.empty()) { r += r.empty() ? "" : "\n"; r += "Not known to exist: "; for (auto& x : l) r += (&x == &l[0] ? "" : ", ") + x; r += ". This address, in " + path + ", stands in nothing that was found or said here: it comes from your memory or is made up. Somebody else can own that name, and the user would run a program from there. Look it up with web_search if that is possible. If not, take a way whose address is sure (as playit.gg, or github.com/fatedier/frp for frp), or write that the user has to look for the official site, and leave the address out."; }
     // Services for the VPS and for the PC at home stood in one file, and nothing led from the one to the other. docker compose starts all of them where it is called.
     static const std::regex service("(^|\\n)[ \\t]+image:"), away("(^|[^A-Za-z])vps([^A-Za-z]|$)", std::regex::icase), home("自宅|家のPC|(^|[^A-Za-z])home([^A-Za-z/]|$)", std::regex::icase), of_one("home|vps|relay|local|自宅|中継", std::regex::icase), game("image:[^\\n]*(minecraft|palworld|valheim|terraria|game)", std::regex::icase), relays("image:[^\\n]*(socat|haproxy|nginx|traefik|frps|gost|rinetd|envoy)", std::regex::icase), into_home("(socat|haproxy|nginx|proxy_pass|iptables|ssh)[^\\n]*(home[A-Za-z_-]*ip|自宅[^\\n]{0,12}ip)", std::regex::icase), opened("ポート(の|を|)(開放|転送|開け)|ポートフォワ|ルーター|ルータ|port[ -]?forward|router", std::regex::icase);
     if (std::regex_search(path, compose) && std::distance(std::sregex_iterator(text.begin(), text.end(), service), std::sregex_iterator()) > 1 && std::regex_search(text, away) && ((std::regex_search(text, home) && !std::regex_search(path.substr(path.rfind('/') + 1), of_one)) || (std::regex_search(text, game) && std::regex_search(text, relays))))
@@ -306,10 +325,10 @@ std::string CodeTools::doubts(const std::string& path, const std::string& text, 
     static const std::regex starts("(^|\\n)[ \\t]*command:([^\\n]*[^\\w-])?tunnel([^\\w-][^\\n]*)?(?=\\n|$)"), runs_it("[^\\w-]run([^\\w-]|$)|--url|--hello-world");
     if (std::smatch m; std::regex_search(path, compose) && text.find("cloudflare/cloudflared") != text.npos && std::regex_search(text, m, starts) && !std::regex_search(m.str(), runs_it) && trimmed(m.str()).back() != '[') r += (r.empty() ? "" : "\n") + ("In " + path + " cloudflared tunnel stands without the word run: it starts no tunnel that way. As in command: tunnel --no-autoupdate run, with TUNNEL_TOKEN in the environment.");
     // With no search left, the real Qwen4 promised: 「参加者は mc.example.com を入力するだけで接続できる」, with the tunnel alone.
-    static const std::regex kind("(^|\\n)[ \\t]*(-[ \\t]*)?service:[ \\t]*[\"']?([a-z][a-z0-9+]*)://", std::regex::icase), known_kind("https?|unix(\\+tls)?|tcp|ssh|rdp|smb", std::regex::icase), tunnel("cloudflare/cloudflared|cloudflared[ \\t]+tunnel|service:[ \\t]*tcp://", std::regex::icase), own_program("cloudflared access|access tcp", std::regex::icase);
+    static const std::regex kind("(^|\\n)[ \\t]*(-[ \\t]*)?service:[ \\t]*[\"']?([a-z][a-z0-9+]*)://", std::regex::icase), known_kind("https?|unix(\\+tls)?|tcp|ssh|rdp|smb", std::regex::icase), tunnel("cloudflare/cloudflared|cloudflared[ \\t]+tunnel|service:[ \\t]*tcp://", std::regex::icase), own_program("cloudflared access|access tcp", std::regex::icase), nothing_else("(cloudflared|vpn|ランチャー|ソフト|アプリ|何も)[^\\n]{0,80}(入れさせない|入れさせず|入れなくて|インストールさせない|インストールしない|インストールなし|インストール不要)|アドレス[^\\n]{0,40}(だけ|のみ)[^\\n]{0,40}(入れる|入れて|参加|接続|つなが)|(only|just) (enter|type|need)[^\\n]{0,40}address", std::regex::icase);
     if (std::smatch m; text.find("ingress:") != text.npos && std::regex_search(text, m, kind) && !std::regex_match(m[3].str(), known_kind)) r += (r.empty() ? "" : "\n") + ("cloudflared knows no service of the kind " + m[3].str() + ":// (" + path + "): for a Minecraft server it is tcp://, as in service: tcp://minecraft:25565.");
     { std::string both = text; for (auto& f : all) if (f.path != path) both += "\n" + f.data; std::vector<Workshop::File> now = {{path, text}}; for (auto& f : all) if (f.path != path) now.push_back(f);
-      if (std::regex_search(text, tunnel) && std::regex_search(both, tunnel) && std::regex_search(both, game) && !std::regex_search(both, own_program) && !CodeTools::relays(now)) r += (r.empty() ? "" : "\n") + std::string("A Cloudflare Tunnel alone lets no player in who only types the address into Minecraft: for a plain TCP connection each player has to run cloudflared too (cloudflared access tcp --hostname NAME --url localhost:25565), or Cloudflare Spectrum is needed, which costs money. If the players are to install nothing, a relay is needed that Minecraft can reach by itself: a VPS to which the PC at home builds the connection (ssh -N -R, frp or WireGuard), or a service for that such as playit.gg. Write its files and steps now, beside the tunnel, and write nowhere that the address is enough with the tunnel alone."); }
+      if (std::regex_search(text, tunnel) && std::regex_search(both, tunnel) && std::regex_search(both, game) && (!std::regex_search(both, own_program) || std::regex_search(known, nothing_else)) && !CodeTools::relays(now)) r += (r.empty() ? "" : "\n") + std::string("A Cloudflare Tunnel alone lets no player in who only types the address into Minecraft: for a plain TCP connection each player has to run cloudflared too (cloudflared access tcp --hostname NAME --url localhost:25565), or Cloudflare Spectrum is needed, which costs money. If the players are to install nothing, a relay is needed that Minecraft can reach by itself: a VPS to which the PC at home builds the connection (ssh -N -R, frp or WireGuard), or a service for that such as playit.gg. Write its files and steps now, beside the tunnel, and write nowhere that the address is enough with the tunnel alone."); }
     if (const std::string x = unset(path, text, all); !x.empty()) r += (r.empty() ? "" : "\n") + x;
     std::smatch m; const std::string name = path.substr(path.rfind('/') + 1);
     if (std::regex_search(path, config) && !std::regex_search(path, compose) && !std::regex_search(path, actions) && std::regex_search(text, m, value) && std::none_of(all.begin(), all.end(), [&](auto& f) { return f.path != path && (f.data.find("envsubst") != f.data.npos || (f.data.find("sed ") != f.data.npos && f.data.find(name) != f.data.npos)); }))
@@ -374,14 +393,47 @@ std::string CodeTools::reads_well(const std::string& path, const std::string& te
     std::string e = middle_cut(trimmed(r.err), 600); for (size_t i = 0; (i = e.find("check.sh", i)) != e.npos; i += path.size()) e.replace(i, 8, path); return " sh -n finds a fault in it, which has to be mended:\n" + e;
 }
 
+std::vector<Workshop::File> CodeTools::beside(const std::string& path) const {
+    const auto top = [](const std::string& p) { return p.substr(0, p.find('/') == p.npos ? 0 : p.find('/') + 1); }; std::set<std::string> now, tops; if (!path.empty()) tops.insert(top(path));
+    for (auto& x : done_) if (x.str("tool") == "write_file" && x.num("code") == 0) { now.insert(x.str("path")); if (path.empty()) tops.insert(top(x.str("path"))); }
+    auto l = host_.files(); std::erase_if(l, [&](auto& f) { return !now.count(f.path) && !tops.count("") && !tops.count(top(f.path)); }); return l;
+}
 std::string CodeTools::doubt(const std::string& path, const std::string& text) {
-    std::istringstream in(doubts(path, text, host_.files(), known_)); std::string r; for (std::string l; std::getline(in, l);) if (!l.empty() && doubted_.insert(l).second) r += (r.empty() ? "" : "\n") + l; return r;
+    std::istringstream in(doubts(path, text, beside(path), known_, &found_)); std::string r; for (std::string l; std::getline(in, l);) if (!l.empty()) {
+        // One name of an image after the other was tried, five of them, until one came round that it had been told of before.
+        if (l.starts_with("Not known to exist")) { doubted_.insert(l); if (guesses_++ > 0) l += " Do not try one name after the other: a guess does not become right by not being named again."; } else if (!doubted_.insert(l).second) continue;
+        r += (r.empty() ? "" : "\n") + l; }
+    return r;
+}
+std::vector<std::string> CodeTools::ordered(const std::string& order) {
+    static const std::regex file("[A-Za-z0-9_./-]*[A-Za-z0-9_-]*\\.(env\\.example|py|js|ts|html|css|sh|bat|ps1|ya?ml|toml|ini|conf|md|template)(\\.(template|example|sample|tmpl))?(?![A-Za-z0-9_/-])|\\bDockerfile\\b"), source("^(」|』|[ `\"'])*(を|から|は|の|)(読|見て|見た|参考|参照|もと|元に|使って|消|削除|作らない|作らなく|不要|要らない|いらない)|^[ `\"']*(is there|exists|as (a )?(source|model))", std::regex::icase), not_so("(without|delete|remove|no|read|see|look at|based on|use)[ `\"']+$", std::regex::icase);
+    std::vector<std::string> r; if (!of_making(order)) return r; std::istringstream in(order); bool code = false;
+    for (std::string l; std::getline(in, l) && r.size() < 24;) { if (l.starts_with("```")) code = !code; if (code || l.size() > 2000) continue;
+        for (std::sregex_iterator i(l.begin(), l.end(), file), e; i != e; ++i) { std::string x = i->str(); const std::string after = l.substr(size_t(i->position(0)) + x.size(), 60), before = l.substr(0, size_t(i->position(0)));
+            if (before.ends_with(':') || x.find("//") != x.npos || std::regex_search(after, source) || std::regex_search(before.size() > 40 ? before.substr(before.size() - 40) : before, not_so)) continue;
+            if (x.starts_with("/work/")) x.erase(0, 6); if (x.starts_with("./")) x.erase(0, 2); if (x.empty() || x[0] == '/' || x.starts_with("../") || std::find(r.begin(), r.end(), x) != r.end()) continue;
+            r.push_back(x); } }
+    return r;
+}
+void CodeTools::wants(const std::string& order) { ordered_ = ordered(order); }
+std::pair<std::string, int> CodeTools::being_written(const std::string& asked) {
+    size_t at = asked.rfind("write_file"); if (at == asked.npos) at = asked.rfind("edit_file"); if (at == asked.npos) return {}; at = asked.find("path", at); if (at == asked.npos) return {};
+    at = asked.find_first_not_of(" \t\r\n\"':=><|", at + 4); const size_t end = at == asked.npos ? at : asked.find_first_of("\r\n\"'<|,}", at); if (end == asked.npos || end - at > 200) return {};
+    int lines = 0; for (size_t i = asked.find("text", end); i < asked.size(); i++) lines += asked[i] == '\n' || (asked[i] == '\\' && i + 1 < asked.size() && asked[i + 1] == 'n'); return {asked.substr(at, end - at), lines};
+}
+static bool stands_for(const std::string& path, const std::string& name) { return path == name || path.ends_with("/" + name); }
+// Asked for cloudflared/config.yml.template among seven files, and going on to another way, the real Qwen4 deleted it and said nothing of it.
+std::string CodeTools::absent() {
+    std::string r; const auto l = host_.files();
+    for (auto& x : ordered_) if (std::none_of(l.begin(), l.end(), [&](auto& f) { return stands_for(f.path, x); }) && pressed_.insert("absent " + x).second) r += (r.empty() ? "" : ", ") + x;
+    return r.empty() ? r : "- The user has asked for " + r + " by name, and there is no such file. Write what is missing. If one of them makes no sense any more, say so in the report, with the reason.";
 }
 // Told of a missing line in the instructions, the real Qwen4 wrote it into its report, and left the instructions wrong.
 std::string CodeTools::unmended() {
     const auto l = host_.files(); std::set<std::string> seen; std::string r;
     for (auto& x : done_) if (const std::string p = x.str("path"); x.str("tool") == "write_file" && x.num("code") == 0 && seen.insert(p).second) if (const auto f = std::find_if(l.begin(), l.end(), [&](auto& y) { return y.path == p; }); f != l.end()) {
-        std::istringstream in(doubts(p, f->data, l, known_)); for (std::string s; std::getline(in, s);) if (!s.empty() && doubted_.count(s) && !s.starts_with("Not known to exist") && s.find("(EULA)") == s.npos && pressed_.insert(s).second) r += (r.empty() ? "" : "\n") + ("- " + s); }
+        std::istringstream in(doubts(p, f->data, beside(p), known_, &found_)); for (std::string s; std::getline(in, s);) if (!s.empty() && doubted_.count(s) && (!s.starts_with("Not known to exist") || s.find(". This address, in") != s.npos) && s.find("(EULA)") == s.npos && pressed_.insert(s).second) r += (r.empty() ? "" : "\n") + ("- " + s); }
+    if (const std::string x = absent(); !x.empty()) r += (r.empty() ? "" : "\n") + x;
     return r;
 }
 // A relay was set up for ${HOME_PC_IP}, and no line, no .env and no instructions said where that comes from.
@@ -484,6 +536,7 @@ std::string CodeTools::work(const ChatFormat::Call& c, Json& done) {
     const bool slip = never_began(r) && slips_ < kSlips; if (slip) slips_++, runs_--;  // it does not count
     else if (host_.bounded && c.name == "run_command" && looks_ < kLooks && only_looks(job.command)) looks_++, runs_--;
     const bool says = c.name == "run_code" && r.code == 0 && done.str("language") == "python" && only_says(done.str("text"));
+    for (auto& g : r.gone) if (std::any_of(ordered_.begin(), ordered_.end(), [&](auto& x) { return stands_for(g, x); })) trouble += "\n" + g + " is one of the files that the user has asked for by name, and it is gone now. Write it again if the user has not said that it may go.";
     std::string s = told(r) + trouble; if (says) s += "\n\nThis program only prints what you have written into it. It has looked at nothing, so it shows nothing: every OK in it is a claim of your own, and it can be wrong. Do not call it a check. Go by what the searches and the files say. Write no other program of this kind: think it through, mend the files where it is needed, and answer.";
     if (r.code >= 0 && host_.bounded && runs_ >= kRuns) s += "\n\nThis was the last run in this answer. If a file that was asked for is still missing, write it now with write_file: that is still possible. Else write the answer now" + std::string(last_good_ ? "." : ". It ended with an error" + std::string(r.out.empty() ? " and printed nothing, so nothing was shown to work. Say so." : ": only what stands under Output above was tried. Every case that is not in that output was NOT tried: name those as not tried, and do not say that all is as expected.") + " Say what does not work yet."); else if (r.code >= 0 && !last_good_ && !r.stopped) s += c.name == "run_command" && only_looks(job.command) ? "\n\nThat is no fault of the code: it only shows what is there and what is not. Go on with what was asked for." : "\n\nFind the cause, mend the code and run all of it again.";
     else if (last_good_ && r.code == 0 && !says) s += host_.bounded ? "\n\nCompare this with what was asked for. If something is wrong or missing, mend it and run it again. If all is right, write the answer now, " + std::string(shown_above(done) ? "without the code: the user has it above already, just as it ran. Refer to it, and do not write it a second time." : "with the code just as it ran.") : "";
@@ -603,11 +656,19 @@ std::string CodeTools::agreed(const std::string& answer, bool ja) const {
     if (l.empty()) return "";
     return ja ? "\n\n(プログラムからの確認: " + l + " では、Minecraftの利用規約(EULA)に同意することになっています。https://www.minecraft.net/eula を読み、同意できるときだけ使ってください。同意しないなら false にします。)" : "\n\n(From the program: " + l + " accepts the terms of Minecraft (EULA). Read https://www.minecraft.net/eula first, and use it only if you agree; else put false there.)";
 }
+std::string CodeTools::unknown(const std::string& answer, bool ja) const {
+    static const std::regex told("(イメージ|image)[^\\n]*(確認|確かめ|未確認|推測|不明|not (checked|verified|known)|unverified|guess)", std::regex::icase); std::set<std::string> l, hosts; const std::string begins = "Not known to exist: "; const bool says = std::regex_search(answer, told);
+    for (auto& f : host_.files()) if (std::any_of(done_.begin(), done_.end(), [&](const Json& x) { return x.str("tool") == "write_file" && x.str("path") == f.path; })) { const std::string d = doubts(f.path, f.data, {}, known_); if (d.starts_with(begins) && d.find(". This name") != d.npos && !says) l.insert(d.substr(begins.size(), d.find(". This name") - begins.size()) + " (" + f.path + ")"); for (auto& x : made_up(f.path, f.data, found_)) hosts.insert(x + " (" + f.path + ")"); }
+    const auto all = [](const std::set<std::string>& v) { std::string s; for (auto& x : v) s += (s.empty() ? "" : ", ") + x; return s; }; std::string r;
+    if (const std::string s = all(hosts); !s.empty()) r = ja ? "\n\n(プログラムからの確認: アドレス " + s + " は、調べた結果のどこにもありません。推測で書かれた可能性があります。本物の公式サイトだと確かめるまで、そこから何もダウンロードしないでください。)" : "\n\n(From the program: the address " + s + " stands in nothing that was found. It may be a guess. Download nothing from there before you know that it is the real site.)";
+    if (l.empty()) return r; const std::string s = all(l);
+    return r + (ja ? "\n\n(プログラムからの確認: イメージの名前 " + s + " は、調べた結果のどこにもありません。推測で書かれた可能性があります。あることを確かめてから使ってください。)" : "\n\n(From the program: the name of the image " + s + " stands in nothing that was found. It may be a guess. Make sure that it exists before you use it.)");
+}
 bool CodeTools::relays(const std::vector<Workshop::File>& all) {
     static const std::regex way("(^|[^A-Za-z])(ssh[ \\t][^\\n]*-[A-Za-z]*R|frp[cs]|playit|tcpshield|wireguard|wg-quick|socat|proxy_pass)([^A-Za-z]|$)", std::regex::icase), command("(^|\\n)[ \\t]*(sudo )?(ssh[ \\t][^\\n]*-[A-Za-z]*R[ \\t]*[^ \\t\\n]*:[0-9]|socat[ \\t]+[^\\n]*listen|frpc?[ \\t]+-c)", std::regex::icase), paper("\\.(md|markdown|txt)$", std::regex::icase);
     return std::any_of(all.begin(), all.end(), [](auto& f) { return std::regex_search(f.data, std::regex_search(f.path, paper) ? command : way); });  // instructions also name what was not chosen
 }
-std::string CodeTools::closing(const std::string& answer, bool ja, Json* done, const std::string& above) { const std::string s = close(answer, ja, done, above); return (s.empty() ? not_started(answer, ja) : s) + agreed(answer, ja); }
+std::string CodeTools::closing(const std::string& answer, bool ja, Json* done, const std::string& above) { const std::string s = close(answer, ja, done, above); return (s.empty() ? not_started(answer, ja) : s) + unknown(answer, ja) + agreed(answer, ja); }
 std::string CodeTools::close(const std::string& answer, bool ja, Json* done, const std::string& above) {
     const bool claims = claims_run(answer);
     if (!claims && unwritten(answer)) return none_made(ja);
