@@ -37,8 +37,8 @@ GpuRun::Report report(const Ids& missing) {
 
 class Test {
 public:
-    Test(Gpu& g, const std::string& path, int layers, float compact, uint64_t ram, uint64_t card, ThreadPool* pool, uint64_t ground = 0, uint64_t besides = 0) : g(g), ws(path, compact, 2), layers(layers) {
-        ws.load(ram, layers); c = std::make_unique<CardExperts>(g, ws, layers, card, pool, ground, besides); file.open(path); shader = g.shader(k_try_experts, sizeof k_try_experts); want.resize(layers); uses.assign(size_t(layers) * 256, {});
+    Test(Gpu& g, const std::string& path, int layers, float compact, uint64_t ram, uint64_t card, ThreadPool* pool, uint64_t ground = 0, uint64_t besides = 0, uint64_t instead = 0) : g(g), ws(path, compact, 2), layers(layers) {
+        ws.load(ram, layers); c = std::make_unique<CardExperts>(g, ws, layers, card, pool, ground, besides, instead); file.open(path); shader = g.shader(k_try_experts, sizeof k_try_experts); want.resize(layers); uses.assign(size_t(layers) * 256, {});
         g.work((c->end() + size_t(layers) * 2 * kMost) * 4);
     }
     static Ids picks(const Ids& ids) { Ids r; for (size_t i = 0; i < ids.size(); i += 8) { r.insert(r.end(), &ids[i], &ids[i] + 8); r.insert(r.end(), 8, 0x3e000000u + uint32_t(i)); } return r; }  // with weights behind the numbers
@@ -201,7 +201,10 @@ void lends(const std::string& path, ThreadPool* pool) {
           expect(d.open() == open, "and gives them back"); v.pass(ids, 8); v.compare();
       }
       { const uint64_t left = m->left(); Gpu::Aside a(*m, more + one, 4096, 4096); expect(m->left() < left && d.open() == open, "a larger one has its own memory"); }
+      { Gpu::Aside a(*m, one, 4096, 4096); const int less = d.open(); { Gpu::Aside b(*m, one, 4096, 4096); expect(d.open() == less, "one at a time"); } expect(d.open() == less, "and it stays with the first one"); }
       m->read(*d.ground(), is.data(), is.size()); expect(is == mine, "the attention memory is not touched"); }
+    // If it cannot be lent, as there is room for all or as it is more than the card gives at once, so much stays free.
+    for (const bool all : {true, false}) { auto m = Gpu::open(0, 0, why); const uint64_t spare = align_up(30 * one, kPage), room = all ? align_up(uint64_t(t.ws.experts()) * one, kPage) + spare : 140 * one + spare, much = all ? kPage : m->widest(), left = m->left(); Test v(*m, path, 1, 0, 14 << 20, room, pool, kPage, much, spare); expect(!m->lends && (!all || !v.c->lent()), "nothing is lent for that"); expect(left - m->left() <= room - spare + (uint64_t(4) << 20), "room stays free instead"); }
     // Experts of several sizes: the two largest pools share the ground, and every pool keeps what it has without it.
     { auto k = Gpu::open(0, 0, why); uint64_t each = 0; { WeightStore w(path, 0, 1); for (int l : {0, 1, 4}) each += w.dir.expert_size(l); } const uint64_t room = 150 * each, more = align_up(20 * each, kPage);
       std::vector<int> least; { auto m = Gpu::open(0, 0, why); least = Test(*m, path, 5, 0, 60 << 20, room, pool).c->pools(); }

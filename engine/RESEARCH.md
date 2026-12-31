@@ -425,14 +425,16 @@ If experts have several sizes, as in the 2-bit file (24 layers with 1.25 MB, 16 
 
 The 352 MB for pictures hold experts, too, behind that room and in the same way: `Gpu::Aside`, in which the encoder works, lies there for as long as a picture takes (`Gpu::lends`), and takes as many places as it needs. The experts that lay there have to come again afterwards, at most 97 of 8 bits, 0.14 s from an SSD with 2.6 GB/s [C].
 
+A long text needs room, too, for the streams that wait between two layers: 128 MB for 2,048 tokens. Never is one read while a picture is looked at, so they lie in the same room (without pictures there is one just for them), and what they had of their own is 33 more places at any length [C]. While a text is read there are as many as before; afterwards up to 34 experts have to come again. If nothing can be lent, they have room of their own as before.
+
 Places on a card of 6.4 GB [C]; before, 749 with 8 bits and 2,145 with 2, at any length:
 
-| tokens | 8 bits | 8 bits and the room for pictures | 2 bits |
+| tokens | 8 bits | 8 bits and the room for pictures; now: and that for long texts | 2 bits |
 |---|---|---|---|
-| 3,000 | 947 | 1,043 | 2,722 |
-| 32,000 | 858 | 954 | 2,452 |
-| 200,000 | 837 | 933 | 2,395 |
-| 1,048,576 | 750 | 846 | 2,144 |
+| 3,000 | 947 | 1,043, now 1,076 | 2,722 |
+| 32,000 | 858 | 954, now 987 | 2,452 |
+| 200,000 | 837 | 933, now 966 | 2,395 |
+| 1,048,576 | 750 | 846, now 879 | 2,144 |
 
 With 2 bits the 8 MB of the angles come on top, six places, so that it is never fewer than before there either.
 

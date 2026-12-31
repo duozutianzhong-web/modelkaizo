@@ -59,7 +59,7 @@ public:
         std::function<void(double part)> between;                                                                  // after each layer; may throw
     };
     void read(const Long& t, const Read& block);
-    void widen(int tokens);  // makes room for so many, once
+    void widen(int tokens, bool own = true);  // makes room for so many, once; or not its own, but what Gpu::lends() gives while it reads
     size_t waiting() const;  // bytes on the card that each of them needs
     int wide() const { return wide_; }
     // What the look-ahead layer expects after a token that follows the P there are, be they from run() or guesses themselves. Each guess stands in the attention memory
