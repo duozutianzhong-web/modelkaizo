@@ -140,6 +140,11 @@ void WeightStore::load(uint64_t ram, int layers, uint64_t lend, uint64_t cache, 
         for (auto& s : stream_) if (s.layer == l) mat_[n] = place_[s.place].p + (m.off - s.off);
     }
     for (auto& [n, v] : dir.vecs) if (layer_of(n) < layers) vec_[n] = load(v.off, v.n * 4);
+    if (const auto h = dir.mats.find("output.weight"); h != dir.mats.end() && h->second.fmt == Fmt::B8 && !card_.count(h->first)) {  // so that words() can read half of it
+        const PackMat& m = h->second; uint8_t* const at = const_cast<uint8_t*>(mat_.at(h->first)); const size_t one = qmat_bytes(m.fmt, kRows, m.nc); const int G = m.nr / kRows; std::vector<std::thread> all;
+        for (int t = 0; t < 4; t++) all.emplace_back([&, t] { for (int g = G * t / 4; g < G * (t + 1) / 4; g++) split_group(at + one * g, m.nc); });
+        for (auto& t : all) t.join(); h->second.fmt = Fmt::P8;
+    }
     init_cache(std::min(cache, ram > all ? ram - all : 0), layers); read_ahead();
 }
 

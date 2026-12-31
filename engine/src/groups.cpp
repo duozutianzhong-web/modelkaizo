@@ -4,7 +4,7 @@
 
 namespace mk::groups {
 
-std::string kind(uint32_t f) { static const char* const names[] = {"X3", "N4", "K5", "K6", "B8", "BF", "FF", "T6", "X2", "S4", "K2", "D3", "Y3", "R2", "R3", "R4", "Q4", "K4", "M4", "X1", "K3", "Y2"}; return f < uint32_t(kFmts) ? names[f] : "kind " + std::to_string(f); }
+std::string kind(uint32_t f) { static const char* const names[] = {"X3", "N4", "K5", "K6", "B8", "BF", "FF", "T6", "X2", "S4", "K2", "D3", "Y3", "R2", "R3", "R4", "Q4", "K4", "M4", "X1", "K3", "Y2", "P8", "H8"}; return f < uint32_t(kFmts) ? names[f] : "kind " + std::to_string(f); }
 Table table_of(const GroupHead& h) { Table t; for (int i = 0; i < 48; i++) t[i] = h.table[i] + 0.f; return t; }  // no negative zeros
 bool ring(const GroupHead& h) { return ring_layout(Fmt(h.fmt)); }
 

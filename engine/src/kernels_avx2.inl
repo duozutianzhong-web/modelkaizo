@@ -187,6 +187,25 @@ template <int M, bool MX> FLATTEN static void q4(const uint8_t* g, const GroupLa
     }
     EACH { _mm256_storeu_ps(out[i], acc[i][0]); _mm256_storeu_ps(out[i] + 8, acc[i][1]); }
 }
+// B8 in two planes. The upper one alone: every weight as if the lower four bits were 7.5, twice that to stay whole.
+template <int M, bool ALL> FLATTEN static void p8(const uint8_t* g, const GroupLayout& L, int nc, const QInput* in, float* const* out) {
+    const I nib = _mm256_set1_epi8(15); __m256 acc[M][2]; EACH acc[i][0] = acc[i][1] = _mm256_setzero_ps();
+    Fetch f(g, L, nc / 32, L.extra);
+    for (int b = 0; b < nc / 32; b++) for (int o = 0; o < 16; o += 8) {
+        if (!o) f.to(b);
+        const auto plane = [&](const uint8_t* p, I* ia) {
+            I half[M]; EACH ia[i] = half[i] = _mm256_setzero_si256();
+            times<4>([&](auto k) { const int c = b * 4 + k; const I v = ld(p + size_t(c) * 64 + o * 4), lo = _mm256_and_si256(v, nib), hi = _mm256_and_si256(_mm256_srli_epi16(v, 4), nib); EACH { add<8>(ia[i], half[i], 2 * k, lo, four(in[i].q + c * 8)); add<8>(ia[i], half[i], 2 * k + 1, hi, four(in[i].q + c * 8 + 4)); } });
+        };
+        I ia[M], low[M]; plane(g + L.extra, ia); if (ALL) plane(g, low);
+        const __m256 sc = ALL ? half8(g + L.scales + size_t(b) * 32 + o * 2) : _mm256_mul_ps(half8(g + L.scales + size_t(b) * 32 + o * 2), _mm256_set1_ps(0.5f));
+        EACH {
+            I a = _mm256_sub_epi32(_mm256_slli_epi32(ia[i], ALL ? 4 : 5), _mm256_set1_epi32((ALL ? 128 : 241) * (in[i].sum16[2 * b] + in[i].sum16[2 * b + 1]))); if (ALL) a = _mm256_add_epi32(a, low[i]);
+            acc[i][o / 8] = _mm256_fmadd_ps(_mm256_cvtepi32_ps(a), _mm256_mul_ps(sc, _mm256_set1_ps(in[i].scale[b])), acc[i][o / 8]);
+        }
+    }
+    EACH { _mm256_storeu_ps(out[i], acc[i][0]); _mm256_storeu_ps(out[i] + 8, acc[i][1]); }
+}
 #ifdef MK_VNNI  // the weights made unsigned; both halves of a cache line in one go
 template <int M> FLATTEN static void b8(const uint8_t* g, const GroupLayout& L, int nc, const QInput*, const Tile& t, float* const* out) {
     const I flip = _mm256_set1_epi8(-128); __m256 acc[M][2]; EACH acc[i][0] = acc[i][1] = _mm256_setzero_ps();
@@ -547,6 +566,8 @@ template <int M> static void group(const QMat& m, const GroupLayout& L, const ui
         case Fmt::K6: k6<M>(g, L, m.nc, t, out); break;
         case Fmt::B8: b8<M>(g, L, m.nc, in, t, out); break;
         case Fmt::Q4: q4<M, false>(g, L, m.nc, in, out); break;
+        case Fmt::P8: p8<M, true>(g, L, m.nc, in, out); break;
+        case Fmt::H8: p8<M, false>(g, L, m.nc, in, out); break;
         case Fmt::M4: q4<M, true>(g, L, m.nc, in, out); break;
         case Fmt::BF: bf<M>(g, L, m.nc, in, out); break;
         case Fmt::FF: ff<M>(g, L, m.nc, in, out); break;
@@ -879,7 +900,7 @@ static void matmul(const QMat& m, const QInput* in, int n, float* out, size_t st
     if (n >= 3 && m.fmt == Fmt::BF) return several_floats<true>(m, L, in, n, out, stride, g0, g1);
     if (n >= 3 && m.fmt == Fmt::FF) return several_floats<false>(m, L, in, n, out, stride, g0, g1);
     // Fewer inputs do not make up for the unpacking.
-    if (n >= (m.fmt == Fmt::X2 || m.fmt == Fmt::K3 ? 1 : book_layout(m.fmt) ? 4 : 5) && m.fmt != Fmt::T6) {
+    if (n >= (m.fmt == Fmt::X2 || m.fmt == Fmt::K3 ? 1 : book_layout(m.fmt) ? 4 : 5) && !only_read(m.fmt)) {
         const Shape S = shape(m); lines.set(L, m.nc / kSuper);
         for (int from = 0; from < n; from += kMost) {
             const int k = std::min(kMost, n - from); prepare(S, m.nc, in + from, k, ring_layout(m.fmt) ? kWidth : kTile);

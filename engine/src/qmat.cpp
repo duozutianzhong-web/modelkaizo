@@ -3,6 +3,7 @@
 #include <cctype>
 #include <cstring>
 #include <stdexcept>
+#include <vector>
 
 #include "iq_tables.h"
 
@@ -39,6 +40,7 @@ GroupLayout group_layout(Fmt f, int nc) {
         case Fmt::K4: lay(2048, 0, 128, 128, 32, 32); break;
         case Fmt::K6: case Fmt::T6: lay(2048, 1024, 256, 0, 32, 0); break;
         case Fmt::B8: lay(4096, 0, 256, 0, 0, 0); break;
+        case Fmt::P8: case Fmt::H8: lay(2048, 2048, 256, 0, 0, 0); break;
         case Fmt::Q4: lay(2048, 0, 256, 0, 0, 0); break;
         case Fmt::M4: lay(2048, 0, 128, 0, 0, 0); break;
         case Fmt::R2: case Fmt::R3: case Fmt::R4: lay(1024 + 512 * ring_planes(f), 0, 32, 0, 0, 0); l.dmin = l.d + 2 * kRows; l.stride = align_up(l.dmin, 64); break;
@@ -320,6 +322,12 @@ static void expand_book3(Fmt f, const uint8_t* x3, int nc, uint8_t* n4) {
 
 void expand_group(Fmt f, const uint8_t* src, int nc, uint8_t* dst) { if (small_book(f)) expand_x2_group(f, src, nc, dst); else expand_book3(f, src, nc, dst); }
 
+void split_group(uint8_t* g, int nc) {
+    const size_t half = size_t(nc) * 8; std::vector<uint8_t> up(half); uint8_t* h = up.data();
+    for (size_t c = 0; c < half; c += 64) for (int i = 0; i < 64; i++) { const uint8_t a = g[2 * c + i], b = g[2 * c + 64 + i]; h[c + i] = uint8_t((a >> 4 | (b & 0xF0)) ^ 0x88); g[c + i] = uint8_t((a & 15) | b << 4); }
+    std::memcpy(g + half, h, half);
+}
+
 int ring_window(Fmt f, const uint8_t* g, int row, int input) {
     const int p = ring_planes(f), at = 2 * ring_place(input); g += size_t(input / 32) * (128 + 64 * p);
     uint64_t u; std::memcpy(&u, g + (row >> 1 & 1) * 64 + ring_word(row) * 8, 8); int v = int((at ? u >> at | u << (64 - at) : u) & (63 >> p));
@@ -344,6 +352,7 @@ void decode_group(const QMat& m, int gi, float* out) {
         int s = c / kSuper, b = c / 32;
         auto h16 = [&](size_t base, int i) { return half_to_float(rd16(g + base + i * 2)); };
         auto nib = [&] { return (g[L.codes + size_t(c / 8) * 64 + r * 4 + (c & 3)] >> ((c & 4) ? 4 : 0)) & 15; };
+        auto upper = [&] { return (g[L.extra + size_t(c / 8) * 64 + r * 4 + (c & 3)] >> (c & 4)) & 15; };
         switch (m.fmt) {
         case Fmt::X3: case Fmt::D3: case Fmt::Y3: v = h16(L.d, s * kRows + r) * kLutUnit[m.lut] * book3_scale(m.fmt, g, L, r, b) * kLut[m.lut][book3_code(m.fmt, g, L, r, c)]; break;
         case Fmt::N4: v = h16(L.d, s * kRows + r) * kLutUnit[m.lut] * (int8_t)g[L.scales + b * kRows + r] * kLut[m.lut][nib()]; break;
@@ -361,6 +370,8 @@ void decode_group(const QMat& m, int gi, float* out) {
             v = h16(L.d, s * kRows + r) * (int8_t)g[L.scales + (c / 16) * kRows + r] * (q - 32); break; }
         case Fmt::B8: v = h16(L.scales, b * kRows + r) * (int8_t)g[L.codes + size_t(c / 4) * 64 + r * 4 + (c & 3)]; break;
         case Fmt::Q4: v = h16(L.scales, b * kRows + r) * (nib() - 8); break;
+        case Fmt::P8: v = h16(L.scales, b * kRows + r) * (upper() * 16 + nib() - 128); break;
+        case Fmt::H8: v = h16(L.scales, b * kRows + r) * (upper() * 16 - 120.5f); break;
         case Fmt::M4: v = power_of_two(g[L.scales + b * kRows + r]) * kLut[LUT_MX][nib()]; break;
         case Fmt::T6: v = h16(L.d, s * kRows + r) * (int8_t)g[L.scales + (c / 16) * kRows + r] * (((g[L.extra + size_t(c / 16) * 64 + r * 4 + (c & 3)] >> (2 * ((c >> 2) & 3))) & 3) * 16 - 24.5f); break;
         case Fmt::R2: case Fmt::R3: case Fmt::R4: { const uint32_t u = uint32_t(rd16(g + L.d + r * 2)) << 16; std::memcpy(&v, &u, 4); v *= m.ring->step[ring_scale(g, L, r, c)] * ring_value(*m.ring, ring_window(m.fmt, g, r, c)); break; }

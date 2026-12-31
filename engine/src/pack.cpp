@@ -96,7 +96,7 @@ static void check_places(const PackDir& d, uint64_t end) {
     const auto rings = d.vecs.find("ring.tables"); const uint64_t tables = rings == d.vecs.end() || rings->second.n % 48 ? 0 : rings->second.n / 48;
     auto sound = [&](const PackMat& m) {
         const bool floats = m.fmt == Fmt::BF || m.fmt == Fmt::FF; constexpr int kMost = 1 << 28;
-        return int(m.fmt) < kFmts && m.fmt != Fmt::T6 && m.lut < (ring_layout(m.fmt) ? tables : LUTS) && m.nc > m.pad && m.nc <= kMost && (floats || m.nc % kSuper == 0) && m.rows > 0 && m.rows <= kMost && m.nr == (int)align_up(m.rows, kRows) && m.bytes == qmat_bytes(m.fmt, m.rows, m.nc);
+        return int(m.fmt) < kFmts && !only_read(m.fmt) && m.lut < (ring_layout(m.fmt) ? tables : LUTS) && m.nc > m.pad && m.nc <= kMost && (floats || m.nc % kSuper == 0) && m.rows > 0 && m.rows <= kMost && m.nr == (int)align_up(m.rows, kRows) && m.bytes == qmat_bytes(m.fmt, m.rows, m.nc);
     };
     auto table = [&](const PackRows& t) { const auto k = gtype_info(t.type); return t.dim > 0 && t.dim % k.block == 0 && t.row_bytes == uint64_t(t.dim / k.block) * k.bytes && t.rows > 0 && t.rows <= ~uint64_t(0) / t.row_bytes; };
     bool ok = d.i("layers") > 0 && d.i("layers") <= 4096 && table(d.embed) && fits(d.embed.off, d.embed.rows * d.embed.row_bytes) && (d.ngram_file.empty() && !d.ngram.dim ? true : table(d.ngram) && (!d.ngram_file.empty() || fits(d.ngram.off, d.ngram.rows * d.ngram.row_bytes)));

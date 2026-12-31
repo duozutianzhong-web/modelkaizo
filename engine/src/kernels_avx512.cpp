@@ -288,6 +288,19 @@ template <int M, bool MX> static void q4(const uint8_t* g, const GroupLayout& L,
     EACH _mm512_storeu_ps(out[i], acc[i]);
 }
 
+// B8 in two planes. The upper one alone: every weight as if the lower four bits were 7.5, twice that to stay whole.
+template <int M, bool ALL> static void p8(const uint8_t* g, const GroupLayout& L, int nc, const QInput* in, float* const* out) {
+    __m512 acc[M]; EACH acc[i] = _mm512_setzero_ps();
+    Fetch f(g, L, nc / 32, L.extra); const I nib = _mm512_set1_epi8(15);
+    const auto plane = [&](const uint8_t* p, int b, I* ia) { for (int c = b * 4; c < b * 4 + 4; c++) { const I v = ld(p + size_t(c) * 64), lo = _mm512_and_si512(v, nib), hi = _mm512_and_si512(_mm512_srli_epi16(v, 4), nib); EACH { ia[i] = dot(ia[i], lo, in[i].q + c * 8); ia[i] = dot(ia[i], hi, in[i].q + c * 8 + 4); } } };
+    for (int b = 0; b < nc / 32; b++) {
+        f.to(b); I ia[M]; EACH ia[i] = _mm512_setzero_si512(); plane(g + L.extra, b, ia); EACH ia[i] = _mm512_add_epi32(_mm512_slli_epi32(ia[i], ALL ? 4 : 5), start(in[i], b, ALL ? 128 : 241)); if (ALL) plane(g, b, ia);
+        __m512 sc = half16(g + L.scales + size_t(b) * 32); if (!ALL) sc = _mm512_mul_ps(sc, _mm512_set1_ps(0.5f));
+        EACH acc[i] = _mm512_fmadd_ps(_mm512_cvtepi32_ps(ia[i]), _mm512_mul_ps(sc, _mm512_set1_ps(in[i].scale[b])), acc[i]);
+    }
+    EACH _mm512_storeu_ps(out[i], acc[i]);
+}
+
 template <int M> static void bf(const uint8_t* g, const GroupLayout& L, int nc, const QInput* in, float* const* out) {
     __m512 acc[M][4]; EACH for (auto& a : acc[i]) a = _mm512_setzero_ps();
     Fetch f(g, L, nc / 4);
@@ -421,6 +434,8 @@ template <int M> static void group(const QMat& m, const GroupLayout& L, const ui
         case Fmt::K6: k6<M>(g, L, m.nc, in, out); break;
         case Fmt::B8: b8<M>(g, L, m.nc, in, out); break;
         case Fmt::Q4: q4<M, false>(g, L, m.nc, in, out); break;
+        case Fmt::P8: p8<M, true>(g, L, m.nc, in, out); break;
+        case Fmt::H8: p8<M, false>(g, L, m.nc, in, out); break;
         case Fmt::M4: q4<M, true>(g, L, m.nc, in, out); break;
         case Fmt::BF: bf<M>(g, L, m.nc, in, out); break;
         case Fmt::FF: ff<M>(g, L, m.nc, in, out); break;
@@ -643,7 +658,7 @@ static void several(const QMat& m, const GroupLayout& L, const QInput* in, int n
 static void matmul(const QMat& m, const QInput* in, int n, float* out, size_t stride, int g0, int g1) {
     const auto L = group_layout(m.fmt, m.nc);
     // Fewer inputs do not make up for the unpacking.
-    if (n >= 5 && m.fmt != Fmt::T6 && m.fmt != Fmt::BF && m.fmt != Fmt::FF) return several(m, L, in, n, out, stride, g0, g1);
+    if (n >= 5 && !only_read(m.fmt) && m.fmt != Fmt::BF && m.fmt != Fmt::FF) return several(m, L, in, n, out, stride, g0, g1);
     if (n >= 5 && m.fmt == Fmt::BF) return several_floats<true>(m, L, in, n, out, stride, g0, g1);
     if (n >= 5 && m.fmt == Fmt::FF) return several_floats<false>(m, L, in, n, out, stride, g0, g1);
     for (int gi = g0; gi < g1; gi++) {

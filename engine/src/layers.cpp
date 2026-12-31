@@ -380,11 +380,11 @@ void Model::best(const float* l, int n, int most, std::vector<std::pair<float, i
     std::sort(top.begin(), top.end(), better); if (!top.empty() && !(top[0].first < INFINITY)) throw Spoiled(kNoNumber);
 }
 
-// The logits of n tokens. Where they are for writing, the top two bits of the weights, a third of the bytes, tell which words can be meant at all;
+// The logits of n tokens. Where they are for writing, the highest bits of the weights, a third or half of the bytes, tell which words can be meant at all;
 // only those get their exact logit. The others keep the rough one, but never above those.
 void Model::words(const float* x, int n, float* out) {
-    const size_t V = head_.nr; if (!writes || head_.fmt != Fmt::K6 || head_.card >= 0 || head_.groups() <= kExact * 4) { mm(head_, x, head_.nc - head_.pad, n, out, V); return; }
-    QMat rough = head_; rough.fmt = Fmt::T6; mm(rough, x, head_.nc - head_.pad, n, out, V);
+    const size_t V = head_.nr; if (!writes || rough(head_.fmt) == head_.fmt || head_.card >= 0 || head_.groups() <= kExact * 4) { mm(head_, x, head_.nc - head_.pad, n, out, V); return; }
+    QMat upper = head_; upper.fmt = rough(head_.fmt); mm(upper, x, head_.nc - head_.pad, n, out, V);
     for (int t = 0; t < n; t++) for (size_t i = vocab; i < V; i++) out[t * V + i] = -1e30f;  // padding
     std::vector<std::vector<int>> of(n); std::vector<std::vector<std::pair<float, int>>> tops(n); pool.dynamic(n, 1, [&](int a, int e) { for (int t = a; t < e; t++) {
         auto& top = tops[t]; best(out + t * V, (int)V, kExact, top); auto& g = of[t]; for (auto& [l, i] : top) g.push_back(i / kRows);
@@ -404,7 +404,7 @@ void Model::words(const float* x, int n, float* out) {
 // The likeliest tokens, for a guess. Only looks at a part of the vocabulary of constant size, and finds the candidates by the top two
 // bits of the weights; those are then scored in full.
 void Model::quick_head(const float* x, int most, Guess& g, const Rows& rows, const QMat* other) {
-    const QMat& head = other ? *other : head_; const int G = head.groups(), D = head.nc; QMat rough = head; if (rough.fmt == Fmt::K6) rough.fmt = Fmt::T6;
+    const QMat& head = other ? *other : head_; const int G = head.groups(), D = head.nc; QMat upper = head; upper.fmt = rough(head.fmt);
     if (hot_.empty() || ++hot_age_ >= 32) {
         std::vector<int> pick(G); for (int i = 0; i < G; i++) pick[i] = i;
         if (G > kHot) { std::nth_element(pick.begin(), pick.begin() + kHot, pick.end(), [&](int a, int b) { return heat_[a] != heat_[b] ? heat_[a] > heat_[b] : a < b; }); pick.resize(kHot); std::sort(pick.begin(), pick.end()); }  // low numbers are common tokens
@@ -414,7 +414,7 @@ void Model::quick_head(const float* x, int most, Guess& g, const Rows& rows, con
     float* lg = scratch(S_GUESS, size_t(n)); QInput in{}; if (!rows) { quantize_all(x, D - head.pad, 1, D, S_Q, head.pad); in = qin_[0]; }
     if (rows) rows(hot_, lg); else if (head.card >= 0) {  // in full at once
         std::vector<CardJob> jobs; for (size_t i = 0; i < hot_.size(); i++) jobs.push_back({&head, &in, lg + at[i], size_t(n), hot_[i].first, hot_[i].second}); on_card(jobs, 1);
-    } else pool.dynamic((int)hot_.size(), 4, [&](int a, int e) { for (int i = a; i < e; i++) K.matmul(rough, &in, 1, lg + at[i], n, hot_[i].first, hot_[i].second); });
+    } else pool.dynamic((int)hot_.size(), 4, [&](int a, int e) { for (int i = a; i < e; i++) K.matmul(upper, &in, 1, lg + at[i], n, hot_[i].first, hot_[i].second); });
     if (hot_.back().second == G) for (int i = vocab - (G - 1) * kRows; i < kRows; i++) lg[n - kRows + i] = -1e30f;  // padding
     auto& top = g.top; best(lg, n, most, top); K.softmax(lg, n); double sum = 1, first = 0;
     for (auto& [l, i] : top) {  // swaps each candidate's rough share of the total for the exact one

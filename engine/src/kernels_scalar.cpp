@@ -51,7 +51,8 @@ static void matmul(const QMat& m, const QInput* in, int n, float* out, size_t st
                         const int q = x.q[c], byte = c & 3;
                         for (int r = 0; r < kRows; r++) {
                             int w;
-                            if (m.fmt == Fmt::B8) w = (int8_t)g[size_t(c / 4) * 64 + r * 4 + byte];
+                            if (m.fmt == Fmt::P8 || m.fmt == Fmt::H8) { const size_t at = size_t(c / 8) * 64 + r * 4 + byte; const int up = g[L.extra + at] >> (c & 4) & 15; w = m.fmt == Fmt::H8 ? up * 32 - 241 : up * 16 + (g[at] >> (c & 4) & 15) - 128; }
+                            else if (m.fmt == Fmt::B8) w = (int8_t)g[size_t(c / 4) * 64 + r * 4 + byte];
                             else if (m.fmt == Fmt::K3) w = k3_code(g, L, r, c) - 4;
                             else if (m.fmt == Fmt::Y2) w = kLut[LUT_IQ2][y2_code(g, L, r, c)];
                             else if (small_book(m.fmt)) w = kLut[LUT_IQ2][x2_code(m.fmt, g + size_t(c / 32) * 128, r, c & 31)];
@@ -71,7 +72,7 @@ static void matmul(const QMat& m, const QInput* in, int n, float* out, size_t st
                     const float xs = x.scale[c0 / 32];
                     const int32_t sum = x.sum16[c0 / 16] + (step == 32 ? x.sum16[c0 / 16 + 1] : 0);
                     for (int r = 0; r < kRows; r++) {
-                        if (m.fmt == Fmt::B8 || m.fmt == Fmt::Q4) { uint16_t h; std::memcpy(&h, g + L.scales + (size_t(c0 / 32) * kRows + r) * 2, 2); acc[r] += half_to_float(h) * xs * ia[r]; continue; }
+                        if (m.fmt == Fmt::B8 || m.fmt == Fmt::Q4 || only_read(m.fmt)) { uint16_t h; std::memcpy(&h, g + L.scales + (size_t(c0 / 32) * kRows + r) * 2, 2); acc[r] += half_to_float(h) * xs * ia[r] * (m.fmt == Fmt::H8 ? 0.5f : 1.0f); continue; }
                         if (m.fmt == Fmt::M4) { acc[r] += power_of_two(g[L.scales + size_t(c0 / 32) * kRows + r]) * xs * ia[r]; continue; }
                         uint8_t sc = book3 ? uint8_t(book3_scale(m.fmt, g, L, r, c0 / 32)) : two_bit_book(m.fmt) ? uint8_t(x2_scale(m.fmt, g, L, r, c0)) : g[L.scales + size_t(c0 / step) * kRows + r];
                         float f = five || book3 ? (float)sc : (float)(int8_t)sc;
@@ -80,7 +81,7 @@ static void matmul(const QMat& m, const QInput* in, int n, float* out, size_t st
                         if (five) sm[r] += g[L.mins + size_t(c0 / 32) * kRows + r] * (xs * sum);
                     }
                 }
-                if (m.fmt == Fmt::B8 || m.fmt == Fmt::Q4 || m.fmt == Fmt::M4) continue;
+                if (m.fmt == Fmt::B8 || m.fmt == Fmt::Q4 || m.fmt == Fmt::M4 || only_read(m.fmt)) continue;
                 const float k = book3 || two_bit_book(m.fmt) || m.fmt == Fmt::N4 || m.fmt == Fmt::S4 ? kLutUnit[m.lut] : 1.0f;
                 for (int r = 0; r < kRows; r++) {
                     uint16_t h; std::memcpy(&h, g + L.d + (s * kRows + r) * 2, 2); acc[r] += half_to_float(h) * k * sa[r];

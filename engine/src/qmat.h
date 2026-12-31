@@ -35,8 +35,10 @@ enum class Fmt : uint32_t {
     X1 = 19,  // X2 with a 256-entry codebook and a scale per 32 inputs, 2.06 bits: IQ2_XXS, no larger than its file
     K3 = 20,  // 3-bit signed with per-16 scale, 3.56 bits: what K6 would hold of Q3_K, for the same results
     Y2 = 21,  // 2-bit magnitudes from a 1024-entry codebook, explicit signs, a scale per 16, 2.56 bits: IQ2_S, no larger than its file
+    P8 = 22,  // B8 with the lower and the upper four bits of its weights apart, for the same results. Only in RAM, see split_group
+    H8 = 23,  // reads a P8 matrix but only the upper four bits, as T6 does with K6
 };
-constexpr int kFmts = int(Fmt::Y2) + 1;  // behind the last
+constexpr int kFmts = int(Fmt::H8) + 1;  // behind the last
 
 // Value tables for N4, whose codes 8..15 are the positive half, so bit 3 doubles as the sign, and for M4, where they are the negative one.
 enum : uint32_t { LUT_IQ3XXS = 0, LUT_IQ3S = 1, LUT_IQ4 = 2, LUT_IQ2 = 3, LUT_MX = 4, LUTS = 5 };
@@ -80,6 +82,9 @@ inline bool small_book(Fmt f) { return f == Fmt::X2 || f == Fmt::X1; }
 inline bool two_bit_book(Fmt f) { return small_book(f) || f == Fmt::Y2; }
 inline Fmt expanded(Fmt f) { return f == Fmt::X3 || f == Fmt::D3 || f == Fmt::Y3 || f == Fmt::X1 ? Fmt::N4 : f == Fmt::X2 ? Fmt::S4 : f; }
 void expand_group(Fmt f, const uint8_t* src, int nc, uint8_t* dst);
+inline Fmt rough(Fmt f) { return f == Fmt::K6 ? Fmt::T6 : f == Fmt::P8 ? Fmt::H8 : f; }  // the same matrix by the highest bits alone, where they lie together
+inline bool only_read(Fmt f) { return f == Fmt::T6 || f == Fmt::P8 || f == Fmt::H8; }  // in no file
+void split_group(uint8_t* g, int nc);  // from B8 to P8, where it lies
 int x2_code(Fmt f, const uint8_t* block, int row, int input);  // the code in kLut[LUT_IQ2] of one of the 32 inputs that a block of X2 or X1 covers
 int y2_code(const uint8_t* g, const GroupLayout& L, int row, int input);
 int x2_scale(Fmt f, const uint8_t* g, const GroupLayout& L, int row, int input);

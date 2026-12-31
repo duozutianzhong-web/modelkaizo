@@ -27,10 +27,10 @@ static uint64_t bits_of(const Kernels& K) {
     std::vector<int8_t> q(N * nc), qp(q); std::vector<float> scale(N * nc / 32); std::vector<int32_t> sums(N * nc / 16); std::vector<QInput> in(N);
     for (int i = 0; i < N; i++) { in[i] = {&x[i * nc], &q[i * nc], &qp[i * nc], &scale[i * nc / 32], &sums[i * nc / 16]}; K.quantize(&x[i * nc], nc, &q[i * nc], &qp[i * nc], &scale[i * nc / 32], &sums[i * nc / 16]); }
     add(q); add(qp); add(scale); add(sums);
-    for (auto [f, lut] : {FmtChoice{Fmt::X3, 0}, {Fmt::N4, 0}, {Fmt::N4, 1}, {Fmt::N4, 2}, {Fmt::N4, 3}, {Fmt::K5, 0}, {Fmt::K6, 0}, {Fmt::B8, 0}, {Fmt::BF, 0}, {Fmt::FF, 0}, {Fmt::T6, 0}, {Fmt::X2, 3}, {Fmt::S4, 3}, {Fmt::K2, 0}, {Fmt::D3, 0}, {Fmt::Y3, 1}, {Fmt::M4, LUT_MX}, {Fmt::X1, 3}, {Fmt::K3, 0}, {Fmt::Y2, 3}}) {
+    for (auto [f, lut] : {FmtChoice{Fmt::X3, 0}, {Fmt::N4, 0}, {Fmt::N4, 1}, {Fmt::N4, 2}, {Fmt::N4, 3}, {Fmt::K5, 0}, {Fmt::K6, 0}, {Fmt::B8, 0}, {Fmt::BF, 0}, {Fmt::FF, 0}, {Fmt::T6, 0}, {Fmt::X2, 3}, {Fmt::S4, 3}, {Fmt::K2, 0}, {Fmt::D3, 0}, {Fmt::Y3, 1}, {Fmt::M4, LUT_MX}, {Fmt::X1, 3}, {Fmt::K3, 0}, {Fmt::Y2, 3}, {Fmt::P8, 0}, {Fmt::H8, 0}}) {
         const auto L = group_layout(f, nc); Buffer w(L.stride * 2); for (size_t i = 0; i < w.n; i++) if ((w.p[i] = uint8_t(raw())) == 128 && f == Fmt::B8) w.p[i] = 0;
         auto put = [&](size_t from, size_t bytes, int size) { for (int g = 0; g < 2; g++) for (size_t i = 0; i < bytes; i += size) { const float v = num(); const uint16_t h = float_to_half(v / 100); std::memcpy(w.p + g * L.stride + from + i, size == 4 ? (const char*)&v : f == Fmt::BF ? (const char*)&v + 2 : (const char*)&h, size); } };
-        if (f == Fmt::BF || f == Fmt::FF) put(0, L.stride, f == Fmt::FF ? 4 : 2); else if (f == Fmt::B8) put(L.scales, nc, 2); else if (f == Fmt::M4) { for (int g = 0; g < 2; g++) for (size_t i = L.scales; i < L.d; i++) { uint8_t& e = w.p[g * L.stride + i]; e = uint8_t(112 + e % 16); } } else { put(L.d, nc / 8, 2); if (f == Fmt::K5 || f == Fmt::K2) put(L.dmin, nc / 8, 2); }
+        if (f == Fmt::BF || f == Fmt::FF) put(0, L.stride, f == Fmt::FF ? 4 : 2); else if (f == Fmt::B8 || f == Fmt::P8 || f == Fmt::H8) put(L.scales, nc, 2); else if (f == Fmt::M4) { for (int g = 0; g < 2; g++) for (size_t i = L.scales; i < L.d; i++) { uint8_t& e = w.p[g * L.stride + i]; e = uint8_t(112 + e % 16); } } else { put(L.d, nc / 8, 2); if (f == Fmt::K5 || f == Fmt::K2) put(L.dmin, nc / 8, 2); }
         QMat m; m.fmt = f; m.lut = lut; m.nr = 32; m.nc = nc; m.data = w.p; for (int k : {1, 2, 3, 4, 8, 16}) { std::vector<float> out(k * 32); K.matmul(m, in.data(), k, out.data(), 32, 0, 2); add(out); }
     }
     std::vector<float> o(4 * n); auto next = [&] { add(o); o = a; };
@@ -110,6 +110,7 @@ int main() {
             mats.push_back(x);
         }
         if (ch.fmt == Fmt::K6) { QMat x = m; x.fmt = Fmt::T6; mats.push_back(x); }
+        if (ch.fmt == Fmt::B8) { QMat x = m; x.fmt = Fmt::P8; ex.reset(qmat_bytes(x.fmt, nr, nc)); std::memcpy(ex.p, packed.p, st * 3); for (int g = 0; g < 3; g++) split_group(ex.p + st * g, nc); x.data = ex.p; mats.push_back(x); x.fmt = Fmt::H8; mats.push_back(x); }
         if (ch.fmt == Fmt::BF) { QMat x = m; x.fmt = Fmt::FF; ex.reset(qmat_bytes(Fmt::FF, nr, nc)); x.data = ex.p; for (int g = 0; g < 3; g++) { decode_group(m, g, dec.data()); for (int r = 0; r < 16; r++) for (int c = 0; c < nc; c++) x.data ? void(std::memcpy(ex.p + (size_t(g) * nc * 16 + c * 16 + r) * 4, &dec[size_t(r) * nc + c], 4)) : void(); } mats.push_back(x); }
         std::vector<float> x(size_t(n) * nc); for (auto& v : x) v = nrm(); std::fill(x.end() - nc, x.end(), 1.f);
         std::vector<float> compact;
@@ -128,13 +129,13 @@ int main() {
                 if (r < nr) for (int c = 0; c < nc; c++) want += (double)dec[size_t(r % 16) * nc + c] * (mm.fmt == Fmt::BF || mm.fmt == Fmt::FF ? x[i * nc + c] : q[i * nc + c] * sc[(i * nc + c) / 32]);
                 err = std::max(err, std::fabs(want - out[i * 48 + r])); mag = std::max(mag, std::fabs(want));
             }
-            std::string w = std::string("matmul ") + gtype_name(t) + (dense ? " dense" : "") + (&mm == &mats[0] ? "" : mm.fmt == Fmt::T6 ? " top bits" : mm.fmt == Fmt::FF ? " as float" : " expanded");
+            std::string w = std::string("matmul ") + gtype_name(t) + (dense ? " dense" : "") + (&mm == &mats[0] ? "" : mm.fmt == Fmt::T6 || mm.fmt == Fmt::H8 ? " top bits" : mm.fmt == Fmt::FF ? " as float" : " expanded");
             check(err < 2e-6 * mag + 1e-6, w.c_str(), K->name, err / mag);
             std::vector<float> some(out.size()); double off = 0;  // the same down to the last bit, however many inputs are worked on together
             for (int k = 1; k < n; k += k < 17 ? 1 : k < 25 ? 8 : k < 60 ? 35 : 1) { K->matmul(mm, &in[n - k], k, some.data(), 48, 0, 3); for (int i = 0; i < k * 48; i++) off += std::memcmp(&some[i], &out[(n - k) * 48 + i], 4) != 0; }
             if (off) check(false, (w + ", other batches").c_str(), K->name, off);
             if (&mm == &mats[0]) compact = out;
-            else if (mm.fmt == expanded(ch.fmt) || ch.fmt == Fmt::Q4 || ch.fmt == Fmt::K4) check(!std::memcmp(compact.data(), out.data(), out.size() * 4), (w + " = compact").c_str(), K->name, 0);  // which of the two is in RAM depends on the budget
+            else if (mm.fmt == expanded(ch.fmt) || ch.fmt == Fmt::Q4 || ch.fmt == Fmt::K4 || mm.fmt == Fmt::P8) check(!std::memcmp(compact.data(), out.data(), out.size() * 4), (w + " = compact").c_str(), K->name, 0);  // which of the two is in RAM depends on the budget
         }
     }
 
