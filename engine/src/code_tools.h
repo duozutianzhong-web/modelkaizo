@@ -81,7 +81,7 @@ public:
     static bool only_says(const std::string& code);  // Python that does nothing but print what stands written in it
     std::string doubt(const std::string& path, const std::string& text);  // doubts(), each of them said once in an answer
     std::vector<Workshop::File> beside(const std::string& path = "") const;  // the files that belong to this one, or to those of this answer: of its folder, or written in this answer. What an earlier order has left elsewhere is no part of this one
-    std::string unmended();  // what doubt() has said and is still so, each once; what only the user can settle is left out
+    std::string unmended(bool once = true);  // what doubt() has said and is still so; once: each of them only once
     static std::vector<std::string> ordered(const std::string& order);  // the files to be made that an order names
     std::string left_wrong(const std::set<std::string>& paths);  // what is wrong in files of an earlier answer; from then on they count as files of this one
     std::string absent();  // the ones that were asked for by name and are not there, each once

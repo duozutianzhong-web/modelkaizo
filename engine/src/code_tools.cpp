@@ -534,11 +534,12 @@ std::string CodeTools::left_wrong(const std::set<std::string>& paths) {
     return r;
 }
 // Told of a missing line in the instructions, the real Qwen4 wrote it into its report, and left the instructions wrong.
-std::string CodeTools::unmended() {
+// An agreement in the user's name (EULA=TRUE) counts as well: told at the writing only, the real Qwen4 left it in three orders of three.
+std::string CodeTools::unmended(bool once) {
     const auto l = host_.files(); std::set<std::string> seen; std::string r; std::vector<std::string> paths; for (auto& x : done_) if (x.str("tool") == "write_file" && x.num("code") == 0) paths.push_back(x.str("path")); paths.insert(paths.end(), carried_.begin(), carried_.end());
     for (auto& p : paths) if (seen.insert(p).second) if (const auto f = std::find_if(l.begin(), l.end(), [&](auto& y) { return y.path == p; }); f != l.end()) {
-        std::istringstream in(doubts(p, f->data, beside(p), known_, &found_)); for (std::string s; std::getline(in, s);) if (!s.empty() && doubted_.count(s) && (!s.starts_with("Not known to exist") || s.find(". This address, in") != s.npos) && s.find("(EULA)") == s.npos && pressed_.insert(s).second) r += (r.empty() ? "" : "\n") + ("- " + s); }
-    if (const std::string x = absent(); !x.empty()) r += (r.empty() ? "" : "\n") + x;
+        std::istringstream in(doubts(p, f->data, beside(p), known_, &found_)); for (std::string s; std::getline(in, s);) if (!s.empty() && doubted_.count(s) && (!s.starts_with("Not known to exist") || s.find(". This address, in") != s.npos) && (!once || pressed_.insert(s).second)) r += (r.empty() ? "" : "\n") + ("- " + s); }
+    if (const std::string x = once ? absent() : ""; !x.empty()) r += (r.empty() ? "" : "\n") + x;
     return r;
 }
 // A relay was set up for ${HOME_PC_IP}, and no line, no .env and no instructions said where that comes from.

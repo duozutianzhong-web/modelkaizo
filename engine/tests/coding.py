@@ -118,6 +118,11 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     with Server(program, circle, os.path.join(d, 'sp'), *how, env=env) as s:  # the same as a plain answer
         a = send(s, text='設定ファイル a.yml と b.yml を作って。', new=True, search=True, max_tokens=3000); m = s.get('/api/chats/' + a.id)['messages'][-1]; l = [x['result'] for x in m['steps'] if 'まだ無いもの: a.yml、b.yml' in x.get('result', '')]
         check(len([x for x in runs(a, 'run') if x['tool'] == 'write_file']) >= 2 and l and a.done['tokens'] < 2000, 'searches in vain do not end the work with files, and it is told which are not there', [a.done, m])
+    ask = 'ssh の手順を書いて。設定ファイル a.md を作って。'; bad = 'a.md\n</parameter>\n<parameter=text>\nssh -N -R 25565:localhost:25565 a@vps\n</parameter>\n</function>\n'
+    seeks_on = pack('seeks', json.dumps({'<think>': '</think>', '</think>': '<tool_call>', '<tool_call>': seeks, seeks: '</tool_call>', '\n': bad, bad: '</tool_call>', '</tool_call>': '<|im_end|>'}))
+    with Server(program, seeks_on, os.path.join(d, 'sq'), *how, env=env) as s:  # it searches on and on, and the file has a fault
+        a = send(s, text=ask, new=True, search=True, max_tokens=3000); m = s.get('/api/chats/' + a.id)['messages'][-1]; l = [x['result'] for x in m['steps'] if 'can be mended without one' in x.get('result', '')]
+        check(l and 'a.md' in l[0] and len(l) < 5 and a.done['tokens'] < 2500, 'and when a file has a fault, it is told so instead of being sent to its answer', [a.done, m])
     short = pack('short', calls('write_file', path='a.md', text='Minecraft: java -jar server.jar')); ends = pack('ends', calls('step_done', result='済んだ'))
     with Server(program, short, os.path.join(d, 'e')) as s:  # instructions for a server that leave out what it cannot start without
         id = send(s, text='マイクラのサーバーの設定ファイルを作って。', new=True, max_tokens=3000).id; quiet(s); there = [f['path'] for f in s.get(f'/api/chats/{id}/work')['files']]; s.end(); s.how[2] = ends; s.start(); a = send(s, id, 'マイクラのサーバーの手順を作って。', **go); a = Answer(list(s.listen('/api/send', {'chat': id, 'more': True, 'options': go}))) if a.done.get('agent') == 'ask' else a; p = s.get('/api/chats/' + id)['messages'][-1]['agent']['plan']
