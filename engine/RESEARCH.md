@@ -423,18 +423,22 @@ Measured with the pack of 2 bits, `--ram 5`, 4 cores with AVX-512, a server with
 
 If experts have several sizes, as in the 2-bit file (24 layers with 1.25 MB, 16 with 1.36, the look-ahead layer with 1.77), the two largest pools get a part each, on both sides of the border between them, so that a pool still lies in one piece.
 
-Places on a card of 6.4 GB [C], own ones and those in the attention memory:
+The 352 MB for pictures hold experts, too, behind that room and in the same way: `Gpu::Aside`, in which the encoder works, lies there for as long as a picture takes (`Gpu::lends`), and takes as many places as it needs. The experts that lay there have to come again afterwards, at most 97 of 8 bits, 0.14 s from an SSD with 2.6 GB/s [C].
 
-| tokens | 8 bits, before 749 | 2 bits, before 2,145 |
-|---|---|---|
-| 3,000 | 945 | 2,722 |
-| 32,000 | 856 | 2,452 |
-| 200,000 | 835 | 2,395 |
-| 1,048,576 | 748 | 2,144 |
+Places on a card of 6.4 GB [C]; before, 749 with 8 bits and 2,145 with 2, at any length:
 
-The 8 MB of the angles come on top, two places with 8 bits, so that it is never fewer than before.
+| tokens | 8 bits | 8 bits and the room for pictures | 2 bits |
+|---|---|---|---|
+| 3,000 | 947 | 1,043 | 2,722 |
+| 32,000 | 858 | 954 | 2,452 |
+| 200,000 | 837 | 933 | 2,395 |
+| 1,048,576 | 750 | 846 | 2,144 |
+
+With 2 bits the 8 MB of the angles come on top, six places, so that it is never fewer than before there either.
 
 A tiny model on the software card, 79 places before and 97 now besides those lent, 300 tokens [M]: 13.8 -> 4.7 experts a pass come from RAM, 4.9 -> 3.1 stops, the same logits. The new order costs the programs nothing that could be measured there (24.3 and 26.9 ms a pass, before 26.9 and 26.5). How many fewer the SSD has to read with the main model is only calculated so far.
+
+Checked with a tiny model of 128 experts a layer on the software card, bit for bit against the processor: one conversation that goes from a tenth of its room to nearly all of it by one text, layer by layer; the short conversations after it, which have all places again; and a card that breaks at the first thing it is asked after places have closed, whereupon the processor goes on from what was saved. This found an older fault: a pass that fails before it has fetched its rows of the n-gram table left reads under way, which wrote into memory that was gone if the model was closed then. It waits for them now.
 
 ## 11. How many bits the experts of the main model need (29 December)
 

@@ -37,8 +37,8 @@ GpuRun::Report report(const Ids& missing) {
 
 class Test {
 public:
-    Test(Gpu& g, const std::string& path, int layers, float compact, uint64_t ram, uint64_t card, ThreadPool* pool, uint64_t ground = 0) : g(g), ws(path, compact, 2), layers(layers) {
-        ws.load(ram, layers); c = std::make_unique<CardExperts>(g, ws, layers, card, pool, ground); file.open(path); shader = g.shader(k_try_experts, sizeof k_try_experts); want.resize(layers); uses.assign(size_t(layers) * 256, {});
+    Test(Gpu& g, const std::string& path, int layers, float compact, uint64_t ram, uint64_t card, ThreadPool* pool, uint64_t ground = 0, uint64_t besides = 0) : g(g), ws(path, compact, 2), layers(layers) {
+        ws.load(ram, layers); c = std::make_unique<CardExperts>(g, ws, layers, card, pool, ground, besides); file.open(path); shader = g.shader(k_try_experts, sizeof k_try_experts); want.resize(layers); uses.assign(size_t(layers) * 256, {});
         g.work((c->end() + size_t(layers) * 2 * kMost) * 4);
     }
     static Ids picks(const Ids& ids) { Ids r; for (size_t i = 0; i < ids.size(); i += 8) { r.insert(r.end(), &ids[i], &ids[i] + 8); r.insert(r.end(), 8, 0x3e000000u + uint32_t(i)); } return r; }  // with weights behind the numbers
@@ -192,6 +192,16 @@ void lends(const std::string& path, ThreadPool* pool) {
     c.need({{0, ground}}); { LongExperts many(c, t.ws, 1); const int n = t.ws.experts() / 8; std::vector<uint32_t> picks(size_t(n) * 16); for (int i = 0; i < n * 8; i++) picks[size_t(i / 8 * 16 + i % 8)] = uint32_t(i); int at = 0, times = 0;
       for (; at < n; times++) { const int k = many.bring(0, &picks[size_t(at) * 16], n - at); expect(k > 0, "not one token fits"); if (k <= 0) break; for (int i = at * 8; i < (at + k) * 8; i++) expect(c.holds(0, i), "what a long text wants is there"); at += k; }
       expect(times > 1, "in turns"); c.done(); many.done(n); t.pass({range(0, 64)}, 8); t.compare(); } c.need({});
+    // An aside lies there too, between passes; the attention memory keeps its own.
+    { auto m = Gpu::open(0, 0, why); const uint64_t more = 40 * one; Test v(*m, path, 1, 0, 14 << 20, 140 * one, pool, align_up(ground, kPage), more); auto& d = *v.c; const int places = d.open(); std::vector<uint8_t> mine(ground / 2, 0xa5), is(mine);
+      d.need({{0, mine.size()}}); m->write(*d.ground(), mine.data(), mine.size()); const int open = d.open(); expect(v.c->places(0) == places && d.lent() >= 88, "both hold experts");
+      for (int i = 0; i < 6; i++) {
+          std::vector<Ids> ids(1); for (int k = 0; k < 64; k++) ids[0].push_back(r() % v.ws.experts()); v.pass(ids, 8); const uint64_t left = m->left(); const size_t n = (i % 3 + 1) * 6 * one;
+          { Gpu::Aside a(*m, n, n, n, {n}); expect(m->left() == left && d.open() < open - 2 * int(n / one) + 2, "an aside takes places, not memory"); std::memset(m->there(), 0x5a + i, n); m->begin(); m->up(0, n); m->up_to(a.more(0), 0, n); m->then(); m->down(0, n); m->run(); expect(m->back()[0] == 0x5a + i && !std::memcmp(m->back(), m->back() + 1, n - 1), "what is written there"); }
+          expect(d.open() == open, "and gives them back"); v.pass(ids, 8); v.compare();
+      }
+      { const uint64_t left = m->left(); Gpu::Aside a(*m, more + one, 4096, 4096); expect(m->left() < left && d.open() == open, "a larger one has its own memory"); }
+      m->read(*d.ground(), is.data(), is.size()); expect(is == mine, "the attention memory is not touched"); }
     // Experts of several sizes: the two largest pools share the ground, and every pool keeps what it has without it.
     { auto k = Gpu::open(0, 0, why); uint64_t each = 0; { WeightStore w(path, 0, 1); for (int l : {0, 1, 4}) each += w.dir.expert_size(l); } const uint64_t room = 150 * each, more = align_up(20 * each, kPage);
       std::vector<int> least; { auto m = Gpu::open(0, 0, why); least = Test(*m, path, 5, 0, 60 << 20, room, pool).c->pools(); }

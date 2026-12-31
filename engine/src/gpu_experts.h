@@ -36,8 +36,9 @@ public:
     struct Shelf { Gpu::Block at; uint32_t first, end; };  // the places [first, end) lie there, one behind the other, each with an expert as it is in the file
     // For the experts of the first `layers` layers, with at most `bytes` of the card's memory. Throws GpuError if a pass of 16 tokens with 8 experts
     // each would not fit in every layer. pool: helps to copy what comes from RAM, if the card cannot fetch it there. ground: so many bytes more are
-    // for something else, which gets them bit by bit, and until then they hold experts too.
-    CardExperts(Gpu& g, WeightStore& ws, int layers, uint64_t bytes, ThreadPool* pool = nullptr, uint64_t ground = 0);
+    // for something else, which gets them bit by bit, and until then they hold experts too. besides: the same for
+    // whoever needs an aside, see Gpu::Aside.
+    CardExperts(Gpu& g, WeightStore& ws, int layers, uint64_t bytes, ThreadPool* pool = nullptr, uint64_t ground = 0, uint64_t besides = 0);
     ~CardExperts();
     CardExperts(const CardExperts&) = delete;
     uint32_t end() const { return kTable + uint32_t(layers_) * kEach; }  // the first word behind the table; Gpu::work() must give more than that
@@ -77,6 +78,7 @@ private:
     uint32_t bits_at(int layer) const { return kTable - uint32_t(layers_ - layer) * kBits; }  // the end of the report, where others can write only if they stop the list: look() says there what a layer needs
     std::vector<int> needs(const uint32_t* report, int layer) const;
     int key(int layer, int id) const { return layer * int(kEach) + id; }
+    std::optional<Gpu::Block> aside(uint64_t bytes);  // so many of `besides` are needed until the next call
     void make_places(uint64_t bytes, uint64_t ground);
     bool over(int place, uint64_t from, uint64_t to) const;  // whether it has some of these bytes of the ground
     void drop(uint32_t place);
@@ -88,7 +90,7 @@ private:
     std::vector<Size> sizes_; std::vector<int> size_of_;  // by layer, -1: no experts
     std::vector<uint32_t> table_; std::vector<char> changed_; int works_ = -1;  // changed_: layers whose part of the table is still to be sent
     std::vector<int> lies_; std::vector<char> needed_;  // by place, one pool after the other: the expert or -1, and whether the running pass needs it: 1 in an earlier layer, 2 in this one
-    std::optional<Gpu::Block> ground_; uint64_t ground_bytes_ = 0; std::vector<char> closed_;  // by place: no expert may lie there
+    std::optional<Gpu::Block> ground_; uint64_t ground_bytes_ = 0, besides_ = 0, aside_ = 0; std::vector<std::pair<uint64_t, uint64_t>> used_; std::vector<char> closed_;  // ground_bytes_: with besides_, which are the last ones; used_: by the latest need(); closed_: by place: no expert may lie there
     uint8_t* stage_ = nullptr; size_t stage_at_ = 0, stage_bytes_ = 0; Buffer detour_;  // detour_: if the system cannot read into the memory of the driver
     std::vector<Sent> sent_;    // for the next list
     static constexpr int kProven = 8; int proven_ = 0;  // so many of those that the card fetches itself are compared before they are used

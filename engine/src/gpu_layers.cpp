@@ -97,8 +97,8 @@ void GpuLayers::finish(const Layer& L, int l) {
     add(L, kNone, L.own_after, L.scale, at_.y);
 }
 
-void GpuLayers::take_experts(WeightStore& ws, uint64_t bytes, ThreadPool* pool, uint64_t ground) {
-    auto s = std::make_unique<CardExperts>(g_, ws, int(layer.size()), bytes, pool, ground); auto p = std::make_unique<ExpertProducts>(g_); pack_ = &ws.dir;
+void GpuLayers::take_experts(WeightStore& ws, uint64_t bytes, ThreadPool* pool, uint64_t ground, uint64_t besides) {
+    auto s = std::make_unique<CardExperts>(g_, ws, int(layer.size()), bytes, pool, ground, besides); auto p = std::make_unique<ExpertProducts>(g_); pack_ = &ws.dir;
     for (int l = 0; l < int(layer.size()); l++) if (layer[l].experts) { std::vector<ExpertProducts::Shelf> at; for (auto& x : s->shelves(l)) at.push_back({x.at, x.first, x.end}); p->lie(l, std::move(at), pack_->expert_size(l)); }
     products_ = std::move(p); store = std::move(s); many = std::make_unique<LongExperts>(*store, ws, int(layer.size()));
 }

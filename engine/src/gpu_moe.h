@@ -8,8 +8,8 @@ namespace mk {
 
 class GpuMoe final : public GpuExperts {
 public:
-    // With at most `bytes` of the card's memory, and `ground` more, see CardExperts
-    GpuMoe(Gpu& g, WeightStore& ws, const Config& c, uint64_t bytes, ThreadPool* pool = nullptr, uint64_t ground = 0);
+    // With at most `bytes` of the card's memory, and `ground` and `besides` more, see CardExperts
+    GpuMoe(Gpu& g, WeightStore& ws, const Config& c, uint64_t bytes, ThreadPool* pool = nullptr, uint64_t ground = 0, uint64_t besides = 0);
     static uint32_t words(const Config& c, int layers) { return CardExperts::kTable + uint32_t(layers) * CardExperts::kEach + room(c); }  // GpuPass::Size::words
     void look(int layer, uint32_t stage, uint32_t picks, int n, uint32_t x, uint32_t record) override { store.look(layer, stage, picks, n, x, record); }
     void supply(int layer, const GpuRun::Report& r) override { store.supply(layer, r); }

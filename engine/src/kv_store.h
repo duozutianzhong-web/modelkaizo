@@ -73,7 +73,7 @@ public:
     void lend(std::function<void(const uint8_t* end, bool over)> claim) { claim_ = std::move(claim); }
     uint8_t* ram() const { return ram_.p; }
     size_t ram_bytes() const { return ram_.n; }
-    ~KvStore() { if (claim_) claim_(ram_.p + ram_.n, true); }
+    ~KvStore() { for (size_t i = 0; i < asked_; i++) io_.wait(done_[i], 0); if (claim_) claim_(ram_.p + ram_.n, true); }
     size_t ram_blocks() const { return entries_.size(); }
     bool on_disk() const { return file_.is_open(); }
     bool holds(int layer, int slot) const { return !on_disk() || file_.size() >= offset(key(layer, slot)) + kBlock; }  // the file goes as far as this block

@@ -356,7 +356,7 @@ void Qwen4::ngram_rows(const Qwen4State& st, const int* tokens, int at, int n, s
 }
 // Asks for the rows of a short batch before anything else runs, so that the disk works in the background.
 void Qwen4::ngram_start(const Qwen4State& st, const int* tokens, int n) {
-    ngram_n_ = 0; for (auto& g : ngram_got_) ws->io().wait(g, 0);  // left over if the previous call failed half-way
+    ngram_n_ = 0; ngram_wait();
     if (n > kUndo) return;
     const auto& T = ws->dir.ngram; ngram_rows(st, tokens, 0, n, ngram_ids_); ngram_raw_.resize(ngram_ids_.size() * T.row_bytes); ngram_got_ = std::vector<std::atomic<int>>(ngram_ids_.size());
     for (size_t i = 0; i < ngram_ids_.size(); i++) ws->io().read(ws->ngram_file(), &ngram_raw_[i * T.row_bytes], T.row_bytes, T.off + ngram_ids_[i] * T.row_bytes, &ngram_got_[i], 1, 2);

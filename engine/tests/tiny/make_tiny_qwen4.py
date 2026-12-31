@@ -1,15 +1,15 @@
 # Random tiny Qwen4; called by make_tiny.py: make_tiny_qwen4.py OUT.gguf [KIND]
 # KIND: float = all weights as float32; mixed = in the formats of the real model; many = mixed, with as
-# many experts for a token as the real one, so that they can lie on a graphics card; eight = many, with matrices and experts in 8 bits; {...} = a model that writes what it is told: JSON that
+# many experts for a token as the real one, so that they can lie on a graphics card; crowd = many, with so many experts that long texts are read layer by layer on it although not all fit; eight = many, with matrices and experts in 8 bits; {...} = a model that writes what it is told: JSON that
 # maps what the text ends with, the last thing written, a control token or a letter, to what is written next; of a list one by chance. Everything between
 # embedding and output is then without effect, but is computed all the same.
 import json, os, sys, numpy as np
 import gguf
 from gguf import GGMLQuantizationType as Q
 from blocks import blocks
-out=sys.argv[1]; kind=sys.argv[2] if len(sys.argv)>2 else 'float'; eight=kind=='eight'; many=eight or kind=='many'; mixed=many or kind=='mixed'; script={a:b if type(b) is list else [b] for a,b in json.loads(kind).items()} if kind[0]=='{' else {}; A='qwen4exp'; rng=np.random.default_rng(11)
+out=sys.argv[1]; kind=sys.argv[2] if len(sys.argv)>2 else 'float'; eight=kind=='eight'; crowd=kind=='crowd'; many=eight or crowd or kind=='many'; mixed=many or kind=='mixed'; script={a:b if type(b) is list else [b] for a,b in json.loads(kind).items()} if kind[0]=='{' else {}; A='qwen4exp'; rng=np.random.default_rng(11)
 D=FF=256 if mixed else 64; VH=8 if mixed else 4
-S,LOW,H,G,HD,KH,LD,XH,NE,NU=4,32,16,2,256,2,128,4,*((24,8) if many else (12,3)); W=S*D; layers=[1,1,0,1,0]; NL=len(layers); primes=[211,223,227,229]; NG=32
+S,LOW,H,G,HD,KH,LD,XH,NE,NU=4,32,16,2,256,2,128,4,*((128,8) if crowd else (24,8) if many else (12,3)); W=S*D; layers=[1,1,0,1,0]; NL=len(layers); primes=[211,223,227,229]; NG=32
 w=gguf.GGUFWriter(out,A)
 u=lambda k,v: w.add_uint32(f'{A}.{k}',v)
 bs=list(range(33,127))+list(range(161,173))+list(range(174,256)); cs=bs[:]; k=0
