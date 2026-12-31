@@ -19,6 +19,11 @@ struct GpuExperts {
     virtual void look(int layer, uint32_t stage, uint32_t picks, int n, uint32_t x, uint32_t record) = 0;
     virtual void supply(int layer, const GpuRun::Report& r) = 0;
     virtual void compute(int layer, uint32_t picks, uint32_t record, int n, uint32_t outs) = 0;  // outs: [n][top_k][dim], ranks as in picks
+    // For GpuPass::read(), between lists. bring(): the experts that the first of these n tokens chose, picks as above, will all be there for compute() without look(); returns how many
+    // tokens that are, 0: it cannot. count(): that is what all tokens chose; done() makes use of it. expect(): this layer is next, so what it is likely to need can be read while the card computes.
+    virtual int bring(int /*layer*/, const uint32_t* /*picks*/, int /*n*/) { return 0; }
+    virtual void count(int /*layer*/, const uint32_t* /*picks*/, int /*n*/) {}
+    virtual void expect(int /*layer*/) {}
     virtual void done(int /*tokens*/, bool /*whole*/) {}  // after each pass and each guess; whole: it was not broken off
 };
 
@@ -41,6 +46,18 @@ public:
     void open(const Qwen4State& s);
     void close(Qwen4State& s);
     int run(const Tokens& t, const Read& block);  // block: reads one of the attention memory. Returns how many lists it took
+    // Many tokens, layer by layer: each layer takes all of them in slices of Size::most before the next one begins, so that an expert comes once for all of them. Between the layers what
+    // belongs to the tokens waits on the card. The bits are those of run(), slice by slice, the first one shorter if need be, and only the last slice can be taken back.
+    struct Long {
+        Tokens tokens; float* logits;                                                                              // n up to wide(); logits: [tokens.logits][rows of the head]
+        std::function<void(int attention, int i, const uint8_t* block, const uint8_t* record)> done;               // the i-th block that they complete, as block() and GpuAttention::record(). Before anybody asks for it
+        std::function<void(int attention, int token, const std::vector<int>& slots)> looked;                      // the blocks a token chose, if there were more
+        std::function<void(double part)> between;                                                                  // after each layer; may throw
+    };
+    void read(const Long& t, const Read& block);
+    void widen(int tokens);  // makes room for so many, once
+    size_t waiting() const;  // bytes on the card that each of them needs
+    int wide() const { return wide_; }
     // What the look-ahead layer expects after a token that follows the P there are, be they from run() or guesses themselves. Each guess stands in the attention memory
     // where the next run() puts its tokens: that one begins at the first guess or before. In a layer that looks at all blocks there are, the logits are those of
     // Qwen4::guess(); beyond that, a block that guesses complete is chosen like any other, while it always looks at its own.
@@ -51,7 +68,7 @@ public:
     int guess(const Guess& t, const Read& block);
     const float* logits() const { return reinterpret_cast<const float*>(g_.back() + size_t(logits_) * 4); }   // [logits][rows of the head]
     GpuAttention& attention() { return attention_; }
-    GpuShare& share() { return run_.share; }  // of the stages
+    GpuShare& share(bool many = false) { return many ? long_.share : run_.share; }  // of the stages; many: of read()
     // Of the pass before, until the next list: the i-th block that its tokens complete, as GpuAttention::Read has it, and its index key, as GpuAttention::record(). choice() of the
     // attention there knows which blocks a token looked at, if there are more than that.
     const uint8_t* block(int attention, int i) const { return g_.back() + size_t(blocks_) * 4 + (size_t(attention) * kDone + i) * GpuAttention::kBlock; }
@@ -71,6 +88,15 @@ private:
     static LinearLayers::Host host(const Qwen4State::Linear& l, int64_t* base) { return {{l.S.as<float>(), l.k.as<float>(), l.delta.as<float>(), const_cast<float*>(l.decay.data())}, l.conv.as<float>(), base}; }
     void attend(const Layer& L, int n, uint32_t y, bool asks);  // a layer of attention up to its choice of blocks: all that needs only the new tokens. asks: not just remembers them
     void add(int l, int64_t P, int n, uint32_t y, int done, const Read& block);
+    void attended(const Layer& L, int n);  // and from there to the input of the experts
+    void hash(int l, int64_t P, int n);    // the n-gram layer before layer l, whose rows are there
+    void last(int64_t P, int n, int logits);  // after all layers, and the memory of the look-ahead layer but for its attention
+    // What waits on the card for a token of read(), in this order, with its place in the room for vectors.
+    struct Kept { uint32_t at, words; }; std::vector<Kept> kept() const; enum { RES, INJECT, RECORD, PICKS, LOW, SHARE, BETWEEN, EMBED = BETWEEN, HASHED };
+    void keep(int what, int token, int n, bool out, uint32_t to = 0, int times = 1);
+    size_t back_each() const { return kDone * (GpuAttention::kBlock + GpuAttention::kRecord) + size_t(size_.most) * (2 * c_.top_k + c_.ix_budget / 4) * 4; }  // that a slice of a layer sends back: blocks, records, picks, choices
+    static constexpr int kSlices = 128;  // in a list, so that these have room where the logits come back
+    int wide_ = 0, keep_; std::vector<Gpu::Block> waits_; GpuRun long_;
     int finish(int n);  // 0: a guess, whose only token does not stay
     int n_ = 1;  // tokens of the pass before: what was measured with one of them says little about the time of 16, see GpuShare
     Gpu& g_; const Config c_; const Size size_; GpuExperts& experts_; GpuRun run_;

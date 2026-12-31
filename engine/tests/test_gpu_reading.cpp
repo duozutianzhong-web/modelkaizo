@@ -1,5 +1,5 @@
 // Conversations that are computed now on the graphics card and now by the processor with only the matrices there, against the same without a
-// card: every logit bit for bit. In random order: passes on the card, long texts and pictures read here, tokens taken back, two other
+// card: every logit bit for bit. In random order: passes on the card, long texts there, as a whole or in slices, long texts and pictures read here, tokens taken back, two other
 // conversations, new ones, and saved ones that go on with the other program. Between a pass and accept(), and after it: guesses of the look-ahead
 // layer for either, a short conversation on the side, a pass that is broken off, and others at work on the card. Old blocks are dropped. test_gpu_reading MODEL [SEED [STEPS [MB]]], with MK_ISA=card; MB: of the card. Without a
 // model or a driver there is nothing to test (77).
@@ -17,7 +17,7 @@ int main(int argc, char** argv) {
     const fs::path dir = fs::temp_directory_path() / ("mk_gpu_reading_" + std::to_string(std::random_device{}())); fs::create_directories(dir); struct Away { fs::path p; ~Away() { std::error_code e; fs::remove_all(p, e); } } away{dir};
     Options o; o.path = argv[1]; o.ram = 1000000000; o.context = 1024; o.threads = 2; auto pc = open_model(o); o.card = 0; if (argc > 4) o.card_memory = uint64_t(std::atoi(argv[4])) * 1000000; auto both = open_model(o);
     auto* q = dynamic_cast<Qwen4*>(both.get()); if (!q || !q->card_layers()) { std::printf("no whole layers on the card\n"); return 1; }
-    const int V = pc->vocab_out(), D = pc->sees(), seed = argc > 2 ? std::atoi(argv[2]) : 0, steps = argc > 3 ? std::atoi(argv[3]) : 40; std::vector<float> x(size_t(256) * V), y(x); int bad = 0, files = 0, did[8] = {}, between[5] = {}, dropped = 0;
+    const int V = pc->vocab_out(), D = pc->sees(), seed = argc > 2 ? std::atoi(argv[2]) : 0, steps = argc > 3 ? std::atoi(argv[3]) : 40; std::vector<float> x(size_t(256) * V), y(x); int bad = 0, files = 0, did[8] = {}, between[5] = {}, dropped = 0, layers = 0;
     struct Talk { std::string a, b; std::unique_ptr<State> pc, both; int open = 0; };  // open: tokens not accepted yet
     auto fresh = [&] { Talk t; t.a = utf8(dir / std::to_string(files++)); t.b = utf8(dir / std::to_string(files++)); t.pc = pc->new_state(t.a, Vault()); t.both = both->new_state(t.b, Vault()); return t; };
     {
@@ -40,13 +40,13 @@ int main(int argc, char** argv) {
             const int who = r() % 4 ? 0 : 1 + int(r() % 2); Talk& t = talk[who]; const int what = i ? int(r() % 8) : 0; did[what]++; int n = 1 + int(r() % 16), back = 0; const bool here = what == 3 || what == 4; std::vector<float> seen;
             if (t.pc->len() > 5000 || what == 7) { t = fresh(); said += " new"; }
             if (here) n = 256;
-            if (what == 2) n = 17 + int(r() % 60);
+            if (what == 2) { n = 17 + int(r() % (r() % 2 ? 60 : 640)); n = std::min({n, pc->opt.max_batch, both->opt.max_batch}); layers += q->reads_on_card() >= n; }
             if (what == 5) { pc->accept(*t.pc, int(t.pc->fresh.size())); both->accept(*t.both, int(t.both->fresh.size())); t.open = 0; const int64_t at = t.pc->len(); n = 24; seen.resize(size_t(16) * D); for (float& v : seen) v = float(int(r() % 2001) - 1000) / 1000; for (State* s : {t.pc.get(), t.both.get()}) s->pictures.push_back({at + 2, 4, 4, seen.data()}); }
             if (what == 6 && t.pc->len() && t.pc->pictures.empty()) {  // each goes on with what the other one has saved
                 pc->save(*t.pc, t.a + ".state", Vault()); both->save(*t.both, t.b + ".state", Vault()); t.pc.reset(); t.both.reset(); std::swap(t.a, t.b); said += " saved";
                 t.pc = pc->new_state(t.a, Vault()); pc->load(*t.pc, t.a + ".state", Vault()); t.both = both->new_state(t.b, Vault()); both->load(*t.both, t.b + ".state", Vault());
             }
-            if (what < 2 && n > 1) back = int(r() % std::min(n, 8));
+            if ((what < 2 && n > 1) || (what == 2 && n <= 256)) back = int(r() % std::min(n, what == 2 ? 17 : 8));
             std::vector<int> ids(n); for (int& v : ids) v = 7 + int(r() % 200);
             q->reading = {}; if (here) q->reading.way[0] = {1e9, Reading::kLong}, q->reading.way[1] = {1, Reading::kLong};
             const int k = std::min(n, 256); pc->forward(*t.pc, ids.data(), n, x.data(), k);
@@ -60,5 +60,5 @@ int main(int argc, char** argv) {
             if (std::memcmp(x.data(), y.data(), size_t(k) * V * 4)) { std::printf("OTHER logits after:%s\n", said.c_str()); bad++; }
         }
     }
-    std::printf("seed %d: %d passes, %d on the card, %d longer, %d read here, %d with a picture, %d saved, %d new; between: %d guesses, %d on the side, %d broken off, %d at work beside; %d with blocks dropped: %s\n", seed, steps, did[0] + did[1], did[2], did[3] + did[4], did[5], did[6], did[7], between[0] + between[1], between[2], between[3], between[4], dropped, bad ? "FAILED" : "same bits"); return bad != 0;
+    std::printf("seed %d: %d passes, %d on the card, %d longer, %d of them layer by layer, %d read here, %d with a picture, %d saved, %d new; between: %d guesses, %d on the side, %d broken off, %d at work beside; %d with blocks dropped: %s\n", seed, steps, did[0] + did[1], did[2], layers, did[3] + did[4], did[5], did[6], did[7], between[0] + between[1], between[2], between[3], between[4], dropped, bad ? "FAILED" : "same bits"); return bad != 0;
 }
