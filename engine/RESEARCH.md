@@ -120,6 +120,7 @@ Do not repeat these unless the last column has come true.
 | Choose guesses by what is in RAM | perfect knowledge is worth 0.03-1.3 ms per guess [R] | nothing known |
 | Join reads, other order on disk, polling, registered buffers | under 3% each [exact figures ?]; reads are already 1.3 MB in one piece | many small reads |
 | Compute experts in the order in which they arrive from the SSD; split their reads into 2-16 parts | about 1% and nothing: missing experts are asked for together and arrive together. A corrected replay explains 63 of the 73 ms that code waits per pass, mostly plain reads of experts known only after the router [R] | names of experts one or more layers earlier |
+| Other constants for experts of 2.4 MB than those chosen with 1.3 MB: how far to guess, reading ahead, what a place is worth, pieces of a read | without a card at most +4% in one answer of four, none better in all of them [R], section 12; gate 10% | an SSD or a processor that shifts the balance much further |
 
 ### Fewer bytes per pass
 
@@ -437,3 +438,35 @@ One pass over 8,192 tokens the publisher has not tuned with (32 documents of 256
 
   Speed without a card, 4 cores, `--ram 5`, 120 tokens, no guesses, middle of three runs that scatter by 5 to 15%, text / code [M]: AVX-512 everything 6.8 / 6.1 -> 8.0 / 6.9, head and shared experts 7.4 / 6.1 -> 8.0 / 6.8; AVX2 6.9 / 6.0 -> 8.0 / 7.7 and 7.7 / 6.6 -> 7.9 / 6.8. Head and shared experts save 154 MB, 65 places.
 - **Where the error of the experts comes from:** 4.3 bits instead of 6.0 for five layers at a time, more KL [M]: layers 0-4 .0029, 5-9 .0015, 10-14 .0009, 15-19 .0022, 20-24 .0020, 25-29 .0017, 30-34 .0019, 35-39 .0028 (each +-.0004 to .0012); together .0161, all layers at once .0159: it adds up and lies everywhere. By part, in all layers: gate .0042, up .0048, down .0074. Up to the gate .0022 are left: layers 5-14 alone use that up, for 7% fewer bytes.
+
+## 12. The constants of the engine with experts of 2.4 MB, without a card (31 December)
+
+The file with 6.0-bit experts, `--ram 5`, 843 places, 4 cores, temperature 0, four answers of 400 tokens. Real runs, tok/s with guesses / without (copied words stay on) [M, one run each, AVX2 the second of two]; the ids are the same:
+
+| | story | talk | Python | C++ |
+|---|---|---|---|---|
+| AVX2 | 8.6 / 8.7 | 8.3 / 7.9 | 8.3 / 6.9 | 8.6 / 6.5 |
+| AVX-512 | 9.4 / 9.0 | 8.2 / 8.1 | 8.5 / 7.2 | 8.9 / 7.3 |
+| kept a pass, right (AVX2) | 1.39, 52% | 1.39, 65% | 2.98, 87% | 3.06, 92% |
+| ms a token: fixed weights / experts / waiting for the SSD / guessing | 39 / 19 / 53 / 6 | 38 / 18 / 58 / 6 | 27 / 14 / 72 / 7 | 24 / 13 / 73 / 6 |
+| MB a token from the SSD, with / without | 200 / 168 | 215 / 199 | 259 / 260 | 255 / 269 |
+
+A further token costs a pass 52 to 88 ms where a pass of one takes 113 to 148 [M]; the program's own estimate says 56 to 85. So it knows what guesses cost.
+
+Replay of the recorded passes [R], for (a) with six guesses recorded at every place, wrong ones too. The SSD gives 2.4 GB/s in it (single experts at random places: 1.7 to 2.1 [M]); it comes out 3 to 12% below the real speeds, waiting and bytes within 11%. Change against today, story / talk / Python / C++:
+
+| | |
+|---|---|
+| a guess must be worth .7 / .85 / 1.2 / 1.4 times its cost | -8 -4 -7 -5% / -3 -1 -5 -2% / -1 +1 0 -9% / 0 +3 -4 -9% |
+| no guesses | 0 +3 -5 -10% |
+| at most 2 / 3 / 4 | -2 -6 0 -4% / -2 0 +1 -2% / -1 0 -1 +1% |
+| *it knows which guesses are right* | *+11 +18 +15 +9%* |
+| reading ahead from a lead of 1.05 / 1.15 / 1.6 / 2 / none instead of 1.3 | -5 -6 -12 -11% / 0 +1 0 0% / -3 -4 -5 -6% / -6 -6 -8 -8% / -8 -8 -12 -11% |
+| *it knows the experts of the layer, or of the next one too, when it reads ahead* | *+15 +14 +10 +11%, +25 +23 +13 +14%* |
+| the last 128 tokens count .1 / .15 / .6 instead of .3 | +1 +3 +1 0% / +1 +2 +1 0% / -1 -2 -1 -1% |
+| ages 4 and 128 / 8 and 64 / 8 and 256 / 16 and 128 instead of 8 and 128 | 0 0 0 0% / 0 +2 +1 0% / -1 -2 -1 -1% / -1 -1 0 0% |
+| 1,000 / 1,200 places | +8% / +17% in all |
+
+- Reads in pieces of 256 KB to 1.2 MB instead of whole, 8 or 32 at once: 1, 2, 4 or 8 experts arrive no sooner, mostly 2 to 20% later [M].
+- Kernels, experts from RAM, one input, four cores: K5 52 (AVX2) and 58 GB/s (AVX-512), K6 56 and 58, B8 56 and 61, where only reading the RAM gives 70 to 75 [M]. A perfect kernel would save about 4 ms of 117 a token [C].
+- So only more places, or better knowledge of what comes next, would help; no constant does.
