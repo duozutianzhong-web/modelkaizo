@@ -137,6 +137,7 @@ Do not repeat these unless the last column has come true.
 | First layer from a table | 22 of 2,092 MB [C] | - |
 | Bits by the router's weight of this use: an expert lies in a base (4.3 bits) and a refinement, read only where the weight counts | Quality holds, speed does not. The 8 weights are flat: .226 .160 .131 .114 .102 .094 .089 .084, so the small ones that make 20% of the squares are only 38% of the uses, and every use still needs the base. Calculated at its best +14 / +18% over the file with 6.0 bits (gate: +25%), section 11 | Weights that fall off steeply (two of eight carrying nearly all), or a base of 2 to 3 bits as good as one of 4.3 |
 | Bits by the direction of the input: more for the columns or directions in which the inputs of a layer's experts are strong | At the very best .04 to .16 bits a weight by columns, .02 more beside feedback, .17 to .48 with a rotation of the layer, on texts not used for it; 1.0 was the gate, section 11 | A model whose expert inputs lie in few directions |
+| 8-bit file: fixed weights in 6 bits instead of 8, or 4.3 bits for the experts of the layers that bear it | All fixed weights: KL .031 (gate .025). Head and shared experts alone pass with .024, but give 3 to 10% without a card (gate 15%). No layers carry the error: every five add .001 to .003, section 11 | Rounding with the publisher's weighting that halves the error of mixing and linear layers |
 
 What simple packing consists of, all lossless, MB per pass: bf16 in 12 bits (sign, 4 bits of exponent below the largest of 16 rows, 7 bits, and a list of the 0.01-0.04% that do not fit) 27.4; scales and minima of the 5-bit blocks in 6 bits 13.8; a last group of 4 instead of 16 rows in the mixing matrices 8.4; scales of the 8-bit blocks in 13 or 14 bits 7.4. Only the first was timed.
 
@@ -422,3 +423,20 @@ One pass over 8,192 tokens the publisher has not tuned with (32 documents of 256
 | 38 | 29% / 64% | .16 (.07) | .40 | .02 (-.01) | .40 (.33) | .58 |
 
   Few directions are strong, but the other 1,800 share the rest too evenly. Feedback and a rotation reach the same bound, and feedback alone is already there. The last column is too good by the noise of the sample, and even that stays below 1.0. Not looked at: down, whose inputs are the expert's own, and inputs expert by expert.
+- **Fixed weights in 6 bits: too much error where the bytes are.** 7,648 places against the 8-bit file, experts in 6.0 bits if not said otherwise, n-gram table in Q5_1, rounded to Q6_K from the 8-bit values by a plain search without the publisher's weighting [M]. "More" is the KL over that of the first row, compared place by place.
+
+| in 6 bits | MB in 8 bits | KL | more | loss | next word right (8 bits: 4,823) |
+|---|---|---|---|---|---|
+| nothing | | .0228 | | +.002 +- .003 | 4,795 |
+| everything but routers | 2,330 | .0308 | .0080 +- .0011 | +.001 | 4,811 |
+| the same, experts in 8 bits | 2,330 | .0286 | .0058 +- .0012 | +.002 | 4,809 |
+| head | 540 | .0233 | .0005 +- .0001 | +.003 | 4,801 |
+| shared experts | 134 | .0234 | .0006 +- .0008 | +.001 | 4,811 |
+| linear layers | 1,280 | .0262 | .0034 +- .0008 | +.000 | 4,825 |
+| mixing | 372 | .0284 | .0056 +- .0012 | +.004 | 4,808 |
+| head and shared experts | 674 | .0239 | .0011 +- .0008 | +.002 | 4,811 |
+| these and the inputs of the linear layers | 1,680 | .0256 | .0028 +- .0008 | +.004 | 4,812 |
+| these and the outputs of the linear layers | 950 | .0266 | .0038 +- .0006 | +.009 +- .002 | 4,806 |
+
+  Speed without a card, 4 cores, `--ram 5`, 120 tokens, no guesses, middle of three runs that scatter by 5 to 15%, text / code [M]: AVX-512 everything 6.8 / 6.1 -> 8.0 / 6.9, head and shared experts 7.4 / 6.1 -> 8.0 / 6.8; AVX2 6.9 / 6.0 -> 8.0 / 7.7 and 7.7 / 6.6 -> 7.9 / 6.8. Head and shared experts save 154 MB, 65 places.
+- **Where the error of the experts comes from:** 4.3 bits instead of 6.0 for five layers at a time, more KL [M]: layers 0-4 .0029, 5-9 .0015, 10-14 .0009, 15-19 .0022, 20-24 .0020, 25-29 .0017, 30-34 .0019, 35-39 .0028 (each +-.0004 to .0012); together .0161, all layers at once .0159: it adds up and lies everywhere. By part, in all layers: gate .0042, up .0048, down .0074. Up to the gate .0022 are left: layers 5-14 alone use that up, for 7% fewer bytes.
