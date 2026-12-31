@@ -423,20 +423,20 @@ Measured with the pack of 2 bits, `--ram 5`, 4 cores with AVX-512, a server with
 
 If experts have several sizes, as in the 2-bit file (24 layers with 1.25 MB, 16 with 1.36, the look-ahead layer with 1.77), the two largest pools get a part each, on both sides of the border between them, so that a pool still lies in one piece.
 
-The 352 MB for pictures hold experts, too, behind that room and in the same way: `Gpu::Aside`, in which the encoder works, lies there for as long as a picture takes (`Gpu::lends`), and takes as many places as it needs. The experts that lay there have to come again afterwards, at most 97 of 8 bits, 0.14 s from an SSD with 2.6 GB/s [C].
+The 352 MB for pictures hold experts, too, behind that room and in the same way: `Gpu::Aside`, in which the encoder works, lies there for as long as a picture takes (`Gpu::lends`), and takes as many places as it needs. The experts that lay there have to come again afterwards, at most 107 of 8.5 bits, 0.14 s from an SSD with 2.6 GB/s [C].
 
-A long text needs room, too, for the streams that wait between two layers: 128 MB for 2,048 tokens. Never is one read while a picture is looked at, so they lie in the same room (without pictures there is one just for them), and what they had of their own is 33 more places at any length [C]. While a text is read there are as many as before; afterwards up to 34 experts have to come again. If nothing can be lent, they have room of their own as before.
+A long text needs room, too, for the streams that wait between two layers: 128 MB for 2,048 tokens, 78 for the 1,248 that a card of 6.4 GB takes at once. Never is one read while a picture is looked at, so they lie in the same room (without pictures there is one just for them), and what they had of their own is 23 more places with 8.5 bits and 33 with 6.0 at any length [C]. While a text is read there are as many as before; afterwards up to so many experts have to come again. If nothing can be lent, they have room of their own as before.
 
-Places on a card of 6.4 GB [C]; before, 749 with 8 bits and 2,145 with 2, at any length:
+Places on a card of 6.4 GB, the rooms for pictures and for long texts holding experts, too [C from the sizes in section 13 and the formulas of the program; 78 MB for the streams of a long text, a thirty-second of what experts have, counted in "before"]:
 
-| tokens | 8 bits | 8 bits and the room for pictures; now: and that for long texts | 2 bits |
-|---|---|---|---|
-| 3,000 | 947 | 1,043, now 1,076 | 2,722 |
-| 32,000 | 858 | 954, now 987 | 2,452 |
-| 200,000 | 837 | 933, now 966 | 2,395 |
-| 1,048,576 | 750 | 846, now 879 | 2,144 |
+| tokens | 8.5 bits, 3.34 MB: 1.3.17 / 1.3.18 / 1.3.19 | 6.0 bits, 2.36 MB |
+|---|---|---|
+| 3,000 | 720 / 1,056 / 1,079 | 1,019 / 1,495 / 1,528 |
+| 32,000 | 720 / 954 / 977 | 1,019 / 1,352 / 1,385 |
+| 200,000 | 720 / 931 / 954 | 1,019 / 1,319 / 1,352 |
+| 1,048,576 | 720 / 832 / 855 | 1,019 / 1,178 / 1,211 |
 
-With 2 bits the 8 MB of the angles come on top, six places, so that it is never fewer than before there either.
+An earlier form of this table took 3.81 MB for an expert of 8.5 bits, having left out that 352 of the 2,854 MB in section 13 stay free for pictures; its numbers were at most 29 places off.
 
 A tiny model on the software card, 79 places before and 97 now besides those lent, 300 tokens [M]: 13.8 -> 4.7 experts a pass come from RAM, 4.9 -> 3.1 stops, the same logits. The new order costs the programs nothing that could be measured there (24.3 and 26.9 ms a pass, before 26.9 and 26.5). How many fewer the SSD has to read with the main model is only calculated so far.
 
@@ -620,3 +620,25 @@ No real card was there: llvmpipe and SwiftShader with the Khronos layers 1.3.275
 - Now asked for: the largest single piece of memory (an RTX 4070 SUPER on Windows says 2 MB less than 4 GB), and whether RAM can be taken over for a buffer.
 - Left as harmless: "write after read" at the first copy of experts in a list. The step beside it reads other parts of the same buffers; the layer looks at whole buffers.
 - Left as SwiftShader's own: it does not say that it can take over RAM, but does, as our test at the start proves.
+
+## 16. Where a written token goes on an 8 GB laptop card, 6.0-bit experts (31 December)
+
+**Calculated, no card was measured, and no replay was made for these numbers of places.** Text, ms a token, `--ram 5`, 6.4 GB of the card, 1,690 experts in RAM. Assumed: 384 GB/s of memory on the card, of which half is reached; bus 25 GB/s; SSD 5 to 7 GB/s; 0.1 ms a list; 2.9 tokens kept of 4.1 a pass; nothing at the same time. All [C]:
+
+| | 3,000 tokens, 1,528 places | 32,000, 1,385 | 1.3.17, 1,019 + 1,597 |
+|---|---|---|---|
+| the card computes: 4.2 GB of weights a pass (22.4 if it reaches a sixth) | 7.5 | 7.5 | 7.5 |
+| experts from RAM over the bus | 5.6 | 6.2 | 7.8 |
+| experts from the SSD, 13 to 15 a token (1.3.17: 21) | 4.5-6.3 | 5.0-7.0 | 7.0-9.8 |
+| 38 to 40 stops a pass, 1.4 lists each, and 3 ms of barriers and steps | 2.8 | 2.9 | 3.0 |
+| processor: guesses, choice, rows | 0.9 | 0.9 | 0.9 |
+| sum | 21-23, 43-47 tok/s | 22-24, 41-45 | 26-29, 35-38 |
+| the same if the card reaches a sixth | 26-28 tok/s | 25-27 | 23-24 |
+
+It rests on: experts to the card and stops, the replay of section 10 for 1,622 and 2,400 places with 3,200 in RAM, carried on to these places [R]; from the SSD, the replay of the way back at 1,050 + 1,100 places [R], carried on so that it gives the gains of section 13; code reads about twice as much as text. The longer look into the attention memory at 32,000 tokens is not in it. 100 places more (236 MB) are 3 to 4%.
+
+What is left without changing the output [C]:
+
+- Guessed experts that lie in RAM go over the copy queue while the card computes: closed in section 10 with 2 bits, as the lists it needs (4 ms a pass) cost all it brings. With 6.0 bits the bus takes 16 ms a pass instead of 5.5, of which the replay hid 58%: 9 ms less, 4 for the lists, 1 for what wrong guesses push out. +6 to 7%, 4% on a slow card. A replay with these places decides.
+- How far to guess: the line through the timed passes makes a further token look cheaper than the experts it brings. Section 10: code +2 to +13%, stories and talk -1 to +2%, with 2 bits. Dearer experts should make it more, which was not replayed.
+- Nothing else above 3% was found. Still closed: rare experts computed by the processor (it paid with a bus of 12 GB/s, here it has 25); the output head on the processor (540 MB are 229 places, about 8%, but reading them there takes 11 of about 65 ms a pass).
