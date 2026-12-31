@@ -109,6 +109,8 @@ public:
 
 private:
     std::string work(const ChatFormat::Call& c, Json& done);
+    std::string more_of(const std::string& path, const std::string& old, const std::string& put, const std::string& text);  // where the same words are still to be changed
+    std::map<std::string, std::string> everywhere_;  // words that edit_file changes wherever they stand, and what they become
     bool shown_above(const Json& done) const;
     std::string reads_well(const std::string& path, const std::string& text) const;  // what sh finds in a script without running it
     Host host_; std::string said_, known_, found_, order_; std::set<std::string> doubted_, pressed_; std::vector<std::string> ordered_; int guesses_ = 0, vains_ = 0, copies_ = 0, looked_at_ = 0, surplus_ = 0; std::map<int, std::pair<std::string, std::string>> sources_; bool wrote_ = false; int runs_ = 0, calls_ = 0, looks_ = 0, beyond_ = 0, shown_;  // beyond_: runs that were asked for after the last one

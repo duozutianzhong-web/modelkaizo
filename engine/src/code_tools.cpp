@@ -134,6 +134,26 @@ std::string name_for(const Block& b, const std::string& answer) {  // the name t
     if (std::regex_search(answer, m, std::regex("\\b([A-Za-z][\\w-]{0,60})\\." + end + "\\b(?![\\w(])"))) return m[1];
     return std::regex_search(b.code, m, first_of()) ? m[2].str() : "program";
 }
+// Where `x` stands as words of their own: docker-compose, but not in docker-compose.yml.
+std::vector<size_t> own_places(const std::string& text, const std::string& x) {
+    std::vector<size_t> r; const auto in_word = [&](size_t i) { return i < text.size() && (std::isalnum((unsigned char)text[i]) || text[i] == '_'); };
+    for (size_t i = 0; !x.empty() && (i = text.find(x, i)) != text.npos; i += x.size()) {
+        const size_t e = i + x.size(); const auto tied = [&](size_t at, size_t beyond) { return at < text.size() && std::strchr("-./", text[at]) && text[at] && in_word(beyond); };
+        if (!(in_word(e) && in_word(e - 1)) && !(i && in_word(i - 1) && in_word(i)) && !tied(e, e + 1) && !(i > 1 && tied(i - 1, i - 2))) r.push_back(i); }
+    return r;
+}
+// The words that all changed lines have in common, if each of them differs in the same words only.
+std::pair<std::string, std::string> same_words(const std::string& old, const std::string& put) {
+    const auto a = lines_of(old), b = lines_of(put); std::pair<std::string, std::string> r; if (a.size() != b.size()) return r;
+    for (size_t i = 0; i < a.size() && r.first.empty(); i++) if (a[i] != b[i]) {
+        const std::string &x = a[i], &y = b[i]; size_t p = 0, s = 0; while (p < std::min(x.size(), y.size()) && x[p] == y[p]) p++; while (s < std::min(x.size(), y.size()) - p && x[x.size() - 1 - s] == y[y.size() - 1 - s]) s++;
+        const auto ends = [](char k) { return k == ' ' || k == '\t' || std::strchr("\"'`()[]{}<>,;:=|", k) || (unsigned char)k >= 0x80; };
+        const auto back = [&] { while (p && !ends(x[p - 1])) p--; }; back(); while (s && !ends(x[x.size() - s])) s--; if (x.size() - s - p < 4 && p > 1 && x[p - 1] == ' ') p--, back();
+        r = {x.substr(p, x.size() - s - p), y.substr(p, y.size() - s - p)}; if (r.second.empty() || trimmed(r.first).size() < 4 || !valid_utf8(r.first) || !valid_utf8(r.second)) return {};
+    }
+    if (r.first.empty()) return r; const auto changed = [&](std::string x) { const auto l = own_places(x, r.first); for (size_t i = l.size(); i--;) x.replace(l[i], r.first.size(), r.second); return x; };
+    for (size_t i = 0; i < a.size(); i++) if (a[i] != b[i] && changed(a[i]) != b[i]) return {}; if (!own_places(r.second, r.first).empty()) return {}; return r;
+}
 std::string size_of(size_t n) { return std::to_string(n) + (n == 1 ? " byte" : " bytes"); }
 }  // namespace
 
@@ -477,7 +497,7 @@ std::string CodeTools::vain(const std::string& asked) {
         const auto l = lines_of(asked.substr(from)); if ((int)l.size() <= kOldLines || gap(l) != std::string::npos || vains_ > 1) return ""; vains_++; calls_++;
         return "That call was broken off, and nothing was changed: old has more than " + std::to_string(kOldLines) + " lines already, and copying them takes minutes. Name only the few lines that change, once for each place. If all of a longer passage is to be replaced, old is short all the same: its first two lines, a line with nothing but ..., its last two lines. What is only added needs just the line before it, which then stands in new, too.";
     }
-    if (asked.find_first_not_of(" \r\n", till + 12) != asked.npos || asked.find('\n', till) == asked.npos) return ""; std::string old = asked.substr(from, till - from); if (old.ends_with('\n')) old.pop_back(); if (trimmed(old).empty()) return "";
+    if (asked.find_first_not_of(" \r\n", till + 12) != asked.npos || asked.find('\n', till) == asked.npos) return ""; std::string old = asked.substr(from, till - from); if (old.ends_with('\n')) old.pop_back(); if (trimmed(old).empty() || everywhere_.contains(trimmed(old))) return "";
     const auto l = host_.files(); const auto i = std::find_if(l.begin(), l.end(), [&](auto& x) { return x.path == to; }); if (i == l.end()) { calls_++; return "There is no file " + to + ". " + there(); }
     std::string text = i->data, why; if (for_windows(to)) std::erase(text, '\r'); const Place p = place(text, old, ""); if (p.lines.size() == 1 || (p.lines.empty() && !place_by_ends(text, old, "", why).lines.empty())) return "";
     calls_++; return unplaced(text, to, old, p, why);
@@ -515,6 +535,14 @@ std::string CodeTools::unset(const std::string& path, const std::string& text, c
     if (l.empty()) return ""; std::string r; for (auto& x : l) r += (r.empty() ? "" : ", ") + x; const bool one = l.size() == 1;
     return "In " + path + (one ? " this name has" : " these names have") + " no value, so what is made of " + (one ? "it" : "them") + " is empty: " + r + ". Nothing sets " + (one ? "it" : "them") + ", here or in the instructions. Take " + (one ? "it" : "them") + " as arguments, end with a message that tells how to call the script when one is missing, and show the call in the instructions.";
 }
+// To write `docker compose` for `docker-compose`, the real Qwen4 changed the same instructions in four calls, for 200 s, and other files kept the old words.
+std::string CodeTools::more_of(const std::string& path, const std::string& old, const std::string& put, const std::string& text) {
+    const auto [a, b] = same_words(old, put); if (a.empty() || everywhere_.contains(a)) return ""; std::string where; size_t n = 0; const auto top = [](const std::string& p) { const size_t i = p.find('/'); return i == p.npos ? std::string() : p.substr(0, i); };
+    const auto look = [&](const std::string& name, const std::string& data) { const auto l = own_places(data, a); if (l.empty()) return; n += l.size(); std::set<int> at; for (size_t i : l) at.insert(int(std::count(data.begin(), data.begin() + i, '\n')) + 1); std::string s; int k = 0; for (int x : at) if (k++ < 8) s += (s.empty() ? "" : ", ") + std::to_string(x); where += (where.empty() ? "" : "; ") + name + " (line " + s + (k > 8 ? ", ..." : "") + ")"; };
+    look(path, text); for (auto& f : host_.files()) if (f.path != path && top(f.path) == top(path) && valid_utf8(f.data) && f.data.find('\0') == f.data.npos) look(f.path, f.data);
+    if (n < 2) return ""; everywhere_[a] = b;
+    return "\nThe same words still stand in " + where + ". If they are to become the same there, one call for each file does it for all of its places: edit_file with old = " + a + " and new = " + b + ", and no more than these words.";
+}
 std::string CodeTools::call(const ChatFormat::Call& c, Json& done) { const std::string r = work(c, done); done_.push_back(done); return r; }
 std::string CodeTools::work(const ChatFormat::Call& c, Json& done) {
     const auto arg = [&](const char* k) { const auto i = c.args.find(k); return i == c.args.end() ? std::string() : i->second; };
@@ -546,11 +574,15 @@ std::string CodeTools::work(const ChatFormat::Call& c, Json& done) {
                 if (!valid_utf8(f->data) || f->data.find('\0') != f->data.npos) throw std::runtime_error(path + " is no text.");
                 const std::string old = whole(arg("old")); std::string put = whole(arg("new")); if (!put.empty() && old.ends_with('\n') != put.ends_with('\n')) { if (old.ends_with('\n')) put += '\n'; else put.pop_back(); }  // whole lines stay whole lines
                 if (trimmed(old).empty()) throw std::runtime_error("Nothing was changed: old is empty. A whole file is written with write_file."); if (old == put) throw std::runtime_error("Nothing was changed: old and new are the same.");
+                if (const auto e = everywhere_.find(trimmed(old)); e != everywhere_.end() && trimmed(put) == e->second) if (const auto at = own_places(f->data, e->first); at.size() > 1) {
+                    std::string text = f->data; for (size_t i = at.size(); i--;) text.replace(at[i], e->first.size(), e->second); done.set("text", text); done.set("tool", "write_file"); done.set("path", to); done.set("old", e->first); done.set("new", e->second); tell("run", done);
+                    host_.change({{to, line_ends(to, text)}}, {}); wrote_ = true; Json made = Json::array(); made.a.push_back(to); done.set("code", 0); done.set("made", made); tell("outcome", Json::object({{"code", 0}, {"made", made}})); return "Changed: " + to + ", in all " + std::to_string(at.size()) + " places. It was not run since." + reads_well(to, text);
+                }
                 std::string why; Place p = place(f->data, old, put); if (p.lines.empty()) { Place q = place_by_ends(f->data, old, put, why); if (!q.lines.empty()) p = std::move(q); } if (p.put.empty() && p.size && (!p.at || f->data[p.at - 1] == '\n') && f->data[p.at + p.size - 1] != '\n' && p.at + p.size < f->data.size() && f->data[p.at + p.size] == '\n') p.size++;
                 if (p.lines.size() != 1) throw std::runtime_error(unplaced(f->data, to, old, p, why));
                 const auto bare_gap = [](const std::string& x) { for (auto& y : lines_of(x)) if (y == "..." || y == "…") return true; return false; }; if (bare_gap(p.put) && !bare_gap(f->data.substr(p.at, p.size))) throw std::runtime_error("Nothing was changed: new has a line with nothing but ..., which would stand in " + to + " just so. Put such a line into old, too, between the lines around it, if what lies there is to stay. Else write out what is to stand there.");
                 std::string text = f->data; text.replace(p.at, p.size, p.put); done.set("text", text); done.set("tool", "write_file"); done.set("path", to); done.set("old", f->data.substr(p.at, p.size)); done.set("new", p.put); tell("run", done);
-                host_.change({{to, line_ends(to, text)}}, {}); wrote_ = true; Json made = Json::array(); made.a.push_back(to); done.set("code", 0); done.set("made", made); tell("outcome", Json::object({{"code", 0}, {"made", made}})); return "Changed: " + to + ", from line " + std::to_string(p.lines[0]) + " on. It was not run since." + reads_well(to, text) + [&] { const std::string d = doubt(to, text); return d.empty() ? d : "\n" + d; }();
+                host_.change({{to, line_ends(to, text)}}, {}); wrote_ = true; Json made = Json::array(); made.a.push_back(to); done.set("code", 0); done.set("made", made); tell("outcome", Json::object({{"code", 0}, {"made", made}})); return "Changed: " + to + ", from line " + std::to_string(p.lines[0]) + " on. It was not run since." + reads_well(to, text) + more_of(to, f->data.substr(p.at, p.size), p.put, text) + [&] { const std::string d = doubt(to, text); return d.empty() ? d : "\n" + d; }();
             }
             tell("run", done); std::string want = path; if (want.starts_with("/work/")) want.erase(0, 6); while (want.starts_with("./")) want.erase(0, 2);
             auto l = host_.files(); const auto find = [&] { return std::find_if(l.begin(), l.end(), [&](auto& x) { return x.path == want; }); }; auto f = find(); size_t part = 1; if (const size_t i = want.rfind('#'); f == l.end() && i != want.npos) part = std::max(1, std::atoi(&want[i + 1])), want.resize(i), f = find(); if (f == l.end()) throw std::runtime_error("There is no file " + path + ". " + there());
