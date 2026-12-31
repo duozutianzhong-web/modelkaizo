@@ -371,7 +371,7 @@ Measured with the pack of 2 bits, `--ram 5`, 4 cores with AVX-512, a server with
 | if the right ones were known | 0.65 / 1.65 / 65.0 | 1.32 / 2.32 / 80.5 | 3.22 / 4.22 / 68.3 |
 
   PCIe 4, today / 0.3 / 0.4: story 60.4 / 61.6 / 60.9, talk 76.1 / 76.3 / 75.4, code 65.8 / 69.8 / 70.2. With other costs (0.2 to 0.8 ms a guess, 0.05 to 0.5 a token) 0.3 changes stories and talk by -1 to +2%, code by +2 to +13%: only for code does today's choice go too far, as the line through the timed passes makes a further token look cheaper than the experts it brings. Not built: the gain is in one kind of three.
-- Reading a long text on the card, layer by layer instead of slice by slice (31 December). Every layer takes the whole piece, up to 2,048 tokens, in slices of 16; between two layers the streams of all tokens wait on the card (a thirty-second of what experts could have), and an expert comes once for the piece. Different experts of a layer, of 256, mean of four texts (Japanese, English, code, output of tools) [M]:
+- Reading a long text on the card, layer by layer instead of slice by slice (31 December). Every layer takes the whole piece, up to 2,048 tokens, in slices of 64, those of the attention memory of 16; between two layers the streams of all tokens wait on the card (a thirty-second of what experts could have), and an expert comes once for the piece. Different experts of a layer, of 256, mean of four texts (Japanese, English, code, output of tools) [M]:
 
 | tokens | 16 | 64 | 100 | 200 | 300 | 500 | 1,000 | 2,048 |
 |---|---|---|---|---|---|---|---|---|
@@ -381,13 +381,15 @@ Measured with the pack of 2 bits, `--ram 5`, 4 cores with AVX-512, a server with
 
 | tokens | 2 bits: 4 cores / 8 cores / card | 8 bits: 4 cores / 8 cores / card |
 |---|---|---|
-| 100 | 1.3 / 1.2 / 0.4-0.6 | 4.4 / 4.4 / 3.0-3.4 |
-| 300 | 3.1 / 2.1 / 0.7-1.3 | 6.7 / 6.7 / 5.1-6.1 |
-| 1,000 | 9.5 / 5.6 / 2.2-3.3 | 10.6 / 9.0 / 7.3-10.6 |
-| 2,048 | 18.9 / 11.3 / 4.5-6.2 | 20.8 / 12.5 / 8.8-15.6 |
+| 100 | 1.3 / 1.2 / 0.4-0.5 | 4.4 / 4.4 / 3.0-3.2 |
+| 300 | 3.1 / 2.1 / 0.6-0.9 | 6.7 / 6.7 / 5.1-5.6 |
+| 1,000 | 9.5 / 5.6 / 1.2-2.2 | 10.6 / 9.0 / 7.3-8.9 |
+| 2,048 | 18.9 / 11.3 / 2.1-3.8 | 20.8 / 12.5 / 8.8-12.1 |
 
-  At a sixth of the 448 GB/s instead, 2,048 tokens take 12 to 14 s in 2 bits and 20 to 28 s in 8: then 8 cores are faster, and `reading` goes on choosing by the clock. Slices one after the other would send 88,000 experts over the bus in 2 bits and 234,000 in 8 [R]. Most of the time on the card goes into reading weights: the fixed ones twice for each slice, as a product takes 8 inputs at a time.
+  At a sixth of the 448 GB/s instead, 1,000 tokens take 2.8 to 3.8 s in 2 bits and 7.3 to 11.9 in 8, 2,048 take 5.5 to 7.2 and 9.5 to 18.2: in 8 bits 8 cores can then be faster, and `reading` goes on choosing by the clock. Slices one after the other would send 88,000 experts over the bus in 2 bits and 234,000 in 8 [R].
+  Most of the time on the card goes into reading weights. For 2,048 tokens in 2 bits, GB: 731 with slices of 16 and 8 inputs in a reading of the weights, 519 with 16 inputs, 382 with slices of 64 besides [R]; that is 41% less time at a sixth of the 448 GB/s, 33% at a half [C]. In 8 bits 1,287, 1,033 and 684. An expert that more than 16 of the 64 tokens chose is read once for each 16. The open AMD driver keeps all sums of 16 inputs in registers (RX 6600, RX 7600), with no more instructions for each input than with 8 [M]. The room for vectors on the card grows by 13 MB. The software card, which arithmetic holds up and not its memory, takes as long as before: 340 s for 250 tokens, 326 with slices of 16 [M].
   Built, software card, the real model in 2 bits, 250 tokens: all logits have the bits of the scalar kernels, the 6,501 experts came once each [M]. While a layer computes, those of the next are read that were used most: replay, 73% of these are right with 100 tokens, 84% with 300, 88% with 2,048 [R].
+  Cards that share the RAM (not built) [C]: only reading could gain. An answer is held up by the RAM, which both share, and the card's part would be the same. 2,048 tokens in 2 bits, 382 GB at 45 to 63 GB/s: 6 to 9 s with 12 units of a Radeon 780M, 6 to 9 with 96 of an Iris Xe if its arithmetic keeps up, 10 to 20 with 32 of a UHD 770, against 19 s with 4 cores and 11 with 8. Matrices and experts have to lie in the RAM once, for the processor and the card: both read the same layouts, and the card can take in memory of the PC (VK_EXT_external_memory_host, as for loading).
   What lies where after the text. In a long text nearly every expert is used once, and counted like that the ones that are used often could no longer be told from the rest: the answer read more than after slices, and what the card dropped was called back in vain. Now the uses before the text decide while it is read, and its own count, slice by slice, afterwards. Experts read from the SSD, real choices through the real store without computing, another text and an answer before, 894 places on the card, 3,265 in RAM [R]:
 
 | 1,000 tokens: agent / English / code | the text | the first 20 tokens of the answer | the next 40 |

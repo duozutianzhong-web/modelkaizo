@@ -35,7 +35,7 @@ int GpuMoe::bring(int layer, const uint32_t* picks, int n) {
 // In a long text nearly every expert is used, and what the answer needs are those that are used often. While the text is read the uses before it decide what stays, which are the same
 // for all layers; afterwards its own count, slice by slice. Replay of three texts of 1,000 tokens: RESEARCH.md, section 10.
 void GpuMoe::count(int layer, const uint32_t* picks, int n) {
-    constexpr int R = ExpertProducts::kRanks, S = ExpertProducts::kTokens;
+    constexpr int R = ExpertProducts::kRanks, S = GpuAttention::kTokens;
     for (int a = 0; a < n; a += S) {
         auto& ids = uses_.emplace_back(Uses{layer, {}}).ids; for (int i = a * R; i < std::min(n, a + S) * R; i++) ids.push_back(int(picks[i / R * 2 * R + i % R]));
         std::sort(ids.begin(), ids.end()); ids.erase(std::unique(ids.begin(), ids.end()), ids.end());

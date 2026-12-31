@@ -94,7 +94,7 @@ bool check_gpu(const std::string& model, bool* none) {
         for (int plain = i.dot ? 0 : 1; plain < 2; plain++) try {
             auto g = Gpu::open(which, 0, why, plain); if (!g) { std::printf("  cannot be used: %s\n", why.c_str()); good = false; break; }
             std::printf(" %s fast integer products\n", plain ? "without" : "with"); Check c(*g); std::vector<uint8_t> w; expect(c.numbers());
-            for (Fmt f : {Fmt::K5, Fmt::K4, Fmt::K6, Fmt::B8, Fmt::Q4, Fmt::M4, Fmt::N4, Fmt::X2, Fmt::S4, Fmt::K2, Fmt::D3, Fmt::Y3, Fmt::X1, Fmt::K3, Fmt::Y2, Fmt::BF, Fmt::FF}) for (int n : {1, 3, 8, 13}) { const QMat m = random_mat(c, f, n == 3 ? 272 : 1024, n == 1 ? 256 : 2048, w); expect(c.same(name_of(f), m, n)); if (n == 3) expect(c.same(name_of(f), m, n, 5, 11)); }
+            for (Fmt f : {Fmt::K5, Fmt::K4, Fmt::K6, Fmt::B8, Fmt::Q4, Fmt::M4, Fmt::N4, Fmt::X2, Fmt::S4, Fmt::K2, Fmt::D3, Fmt::Y3, Fmt::X1, Fmt::K3, Fmt::Y2, Fmt::BF, Fmt::FF}) for (int n : {1, 3, 13, 17}) { const QMat m = random_mat(c, f, n == 3 ? 272 : 1024, n == 1 ? 256 : 2048, w); expect(c.same(name_of(f), m, n)); if (n == 3) expect(c.same(name_of(f), m, n, 5, 11)); }
             for (Fmt f : {Fmt::K6, Fmt::B8, Fmt::BF, Fmt::FF}) {  // nothing but -0 to add up: the kernels start at 0, so the sum is 0
                 const QMat m = random_mat(c, f, 16, 256, w); const auto L = group_layout(f, m.nc); if (f == Fmt::K6) std::memset(&w[L.scales], 0xff, L.d - L.scales);
                 for (size_t i = f == Fmt::B8 ? L.scales + 1 : f == Fmt::K6 ? L.stride : f == Fmt::FF ? 3 : 1; i < L.stride; i += f == Fmt::FF ? 4 : 2) w[i] |= 0x80;

@@ -1,7 +1,7 @@
 #version 450
 // The products of the experts of a layer, each with its own inputs, in the layouts D3, Y3, N4, K5, K4, K6, B8, Q4 and M4 of qmat.h. Which experts is known only on the
 // card, and the weights stay as small there as in the file. Numbers as in product.comp: those of kernels_scalar.cpp, bit for bit.
-// Several tokens may have chosen the same expert. The first of them computes for all, so the weights are read once; the others have nothing to do.
+// Several tokens may have chosen the same expert. The first of them computes for 16, the 17th for the next, and so on, so the weights are read once for all of these; the others have nothing to do.
 #extension GL_GOOGLE_include_directive : require
 #ifdef DOT
 #extension GL_EXT_spirv_intrinsics : require
@@ -14,7 +14,7 @@ int dot4(uint a, uint b) {
 }
 #endif
 layout(constant_id = 0) const uint KIND = 11;   // Fmt: 1 N4, 2 K5, 3 K6, 4 B8, 11 D3, 12 Y3, 16 Q4, 17 K4, 18 M4
-layout(constant_id = 1) const uint MOST = 16;   // tokens, up to a power of 2
+layout(constant_id = 1) const uint MOST = 16;   // tokens, up to a power of 2, or 16 if there are more: up to 64
 layout(constant_id = 2) const uint SHARE = 8;   // pairs of token and rank that have the same input
 layout(constant_id = 3) const uint NC = 2048;
 layout(constant_id = 4) const uint UNIT = 0;    // the bits of kLutUnit
@@ -31,7 +31,7 @@ layout(push_constant) uniform Push { uint ids, places, base, size, first, end, f
 #include "books.glsl"
 const bool FIVE = KIND == 2 || KIND == 17;  // K4: K5 without the fifth bit
 const uint RANKS = 8, NONE = ~0u;
-shared uint chose[16], pairs[16];  // for each token its pair with this expert, or NONE; then only those that there are
+shared uint chose[64], pairs[16];  // for each token its pair with this expert, or NONE; then only those that this group computes for
 shared uint book[512];             // the four sizes of an entry, a byte each; N4 and M4: the values of two codes
 
 uint splat(uint i) { return bitfieldExtract(i < 4 ? V0 : i < 8 ? V1 : i < 12 ? V2 : V3, int(i & 3) * 8, 8) * 0x01010101u; }
@@ -57,8 +57,9 @@ void main() {
     const uint pair = gl_WorkGroupID.y, id = b[p.ids + pair / RANKS * 2 * RANKS + pair % RANKS], place = b[p.places + id] - 1, me = gl_LocalInvocationID.x, row = gl_GlobalInvocationID.x; if (place < p.first || place >= p.end) return;
     if (me < p.n) { uint c = NONE; for (uint i = 0; i < RANKS; i++) if (b[p.ids + me * 2 * RANKS + i] == id) c = me * RANKS + i; chose[me] = c; }
     barrier();
-    uint count = 0, leader = NONE, mine = NONE; for (uint t = 0; t < p.n; t++) if (chose[t] != NONE) { if (count == 0) leader = chose[t]; if (count == me) mine = chose[t]; count++; }
-    if (leader != pair) return;
+    const uint token = pair / RANKS; uint count = 0, mine = NONE; for (uint t = 0; t < token; t++) if (chose[t] != NONE) count++;
+    if (count % 16 != 0) return;
+    count = 0; for (uint t = token; t < p.n && count < 16; t++) if (chose[t] != NONE) { if (count == me) mine = chose[t]; count++; }
     if (me < 16) pairs[me] = mine == NONE ? pair : mine;
     if (KIND == 11 || KIND == 12) for (uint i = me; i < 512; i += 64) book[i] = KIND == 11 ? small[i & 255] : large[i];
     if (KIND == 1 || KIND == 18) for (uint i = me; i < 256; i += 64) book[i] = (splat(i & 15) & 255) | (splat(i >> 4) & 0xff00u);
