@@ -90,7 +90,7 @@ bool said_before(const std::string& said, const std::string& last) {
     return n >= 4 && same >= 500 && same * 10 >= all * 8;
 }
 std::string leaves_open(const std::string& said, bool missed) {
-    static const std::regex misses("(達成|実現|満た|叶|届|沿|合い|合って|合わ)[^\\n]{0,12}ません(?!でした)|(達成|実現|満た|叶|届|沿|合い|合って|合わ)[^\\n]{0,12}ない(。|$)|(does not|do not|cannot|can't|doesn't) (meet|reach|achieve|fulfil)", std::regex::icase);
+    static const std::regex misses("(満た|達成|実現|叶え|届)[^\\n]{0,9}(には|ためには|ために必要)|(達成|実現|満た|叶|届|沿|合い|合って|合わ)[^\\n]{0,12}ません(?!でした)|(達成|実現|満た|叶|届|沿|合い|合って|合わ)[^\\n]{0,12}ない(。|$)|(does not|do not|cannot|can't|doesn't) (meet|reach|achieve|fulfil)", std::regex::icase);
     static const std::regex goal("目標|目的|要望|要件|希望|依頼|頼まれ|(^|[^a-z])(goal|request|requirements?)([^a-z]|$)", std::regex::icase), lacks("(には|ために(は)?|ためには)(、|,)?.*(追加|更新|変更|修正|作成|用意|書き換え|書き直|書き足|分け)[^\n]{0,24}(必要(が|です|だ)|しなければ|(し)?てください)|(need|have|has|must)( to)?( be)? (add|updat|chang|writ|rewrit|creat|mend|extend)", std::regex::icase),
         own("ファイル|スクリプト|説明|手順|構成|コード|セクション|テスト|\\.(md|sh|yml|yaml|py|js|html|json|toml|conf|txt)|(^|[^a-z])(files?|script|section|code|tests?|instructions)([^a-z]|$)", std::regex::icase), his("契約|購入|加入|支払|料金|同意|登録|申し込|アカウント|(^|[^a-z])(buy|pay|purchase|subscribe|sign up|account)([^a-z]|$)", std::regex::icase);
     for (auto& [at, whole] : sentences(said)) { const std::string s = whole.substr(0, 600); if (std::regex_search(s, goal) && std::regex_search(s, lacks) && std::regex_search(s, own) && !std::regex_search(s, his)) return s;

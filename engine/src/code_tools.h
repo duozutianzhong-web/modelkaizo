@@ -93,6 +93,7 @@ public:
     static bool of_files(const std::string& question);  // it speaks of files or a folder: if one is opened, that is work for the small PC, too
     static bool to_files(const std::string& line);     // a line of an answer that says: now I make the files
     static bool asks_first(const std::string& line);   // one that asks whether to make them
+    static bool asks_which(const std::string& said);   // an answer that ends with asking which way is to be taken
     static bool of_making(const std::string& wish);    // files are to be made
     // A call of edit_file that is not through yet and leads nowhere: `old` does not stand in the file, or gets so long that half of the file is copied. What the model is told then; empty: go on.
     std::string vain(const std::string& asked);

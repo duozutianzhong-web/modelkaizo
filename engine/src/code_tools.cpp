@@ -658,6 +658,11 @@ bool CodeTools::asks_first(const std::string& line) {
     const std::string s = trimmed(line); if (s.empty() || s.size() > 400) return false;
     return (std::regex_search(s, ja) && !std::regex_search(s, which)) || (std::regex_search(s, en) && !std::regex_search(s, what));  // 「どのOSで作りますか？」 has to be known
 }
+bool CodeTools::asks_which(const std::string& said) {
+    static const std::regex ja("((どの|どれ|どちら|どっち|いずれか|以下から|次から)[^\\n]{0,80}(進め|選|使|作|始め|実装|構築|希望|しま)[^\\n]{0,40}(ますか|しょうか|ですか|か、|か(教え|知らせ|選|決め|指定)|(教えて|選んで|選択して|決めて|指定して|知らせて)(ください|下さい)))|(いずれか|以下から|次から)[^\\n]{0,40}(選んで|選択して|決めて|教えて)(ください|下さい)|(どちら|どれ)(が|に|を|で)[^\\n]{0,20}(ですか|ますか|しょうか)"),
+        en("\\b(which|what)\\b.{0,20}\\b(one|option|way|approach|method|route|of these)\\b.{0,120}\\?|\\b(let me know|tell me) which\\b|\\b(please )?(choose|pick) (one|between|which)\\b", std::regex::icase);
+    size_t from = said.size() > 900 ? said.size() - 900 : 0; while (from < said.size() && (said[from] & 0xC0) == 0x80) from++; const std::string s = said.substr(from); return std::regex_search(s, ja) || std::regex_search(s, en);
+}
 bool CodeTools::of_making(const std::string& wish) {
     static const std::regex what("ファイル|フォルダ|サーバー|プロジェクト|一式|アプリ|サイト|[A-Za-z0-9_*]\\.(py|js|ts|html|css|sh|bat|ps1|ya?ml|json|toml|ini|conf|env|md|template)|\\b(files?|folder|project|server|app|site)\\b", std::regex::icase), only("(コード|ファイル|設定)(だけ|のみ)?(を|)(見せて|教えて|説明)");
     return std::regex_search(wish, kOrder) && std::regex_search(wish, what) && !std::regex_search(wish, only);

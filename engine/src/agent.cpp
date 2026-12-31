@@ -153,6 +153,8 @@ std::vector<std::string> AgentWork::gaps(const std::string& files) const {
     for (std::sregex_iterator i(files.begin(), files.end(), first), e; i != e; ++i) { const size_t at = size_t(i->position(0)); size_t end = std::min(files.find("\nfi", at), files.find("\n)", at)); const std::string in = files.substr(at, end == files.npos ? 600 : end - at); if (in.find("exit") != in.npos && in.find("java ") == in.npos && !std::regex_search(in, std::regex("eula=true\"? *>"))) {
         r.push_back(ja ? "起動スクリプトは、eula.txt が無いと java を動かさずに終わる。でも eula.txt は、サーバーを一度動かさないと作られない。このままでは、いつまでも始まらない。無いときも java を動かし、作られた eula.txt の直し方を伝えるように、.sh も .bat も直す" : "The start script ends without running java when there is no eula.txt, but only the server itself makes that file, so it never starts. Run java in that case, too, and then tell what to change in eula.txt, in every start script"); break; } }
     if (has("minecraft|マイクラ|マインクラフト") && has("(java|jdk|jre)[ -]?(se |jdk |)(8|11|16|17|18|19|20)([^0-9.]|$)") && !has("(^|[^0-9.])1\\.(7|8|9|1[0-9]|20)(\\.[0-9]+)?([^0-9.]|$)")) r.push_back(ja ? "書いてある Java は古い。Minecraft のサーバーは、1.20.5からは Java 21、26.1からは Java 25 が要り、古い Java では起動しない。今の server.jar を入れてもらうなら、Java 25 以上と書く" : "The Java that is named is too old. A Minecraft server needs Java 21 since 1.20.5 and Java 25 since 26.1, and does not start with an older one. For the server.jar of today, say Java 25 or newer");
+    // The hint above, taken wrongly: 「1.20.5 以降は Java 21、1.21.5 以降は Java 25 が必須」
+    if (has("1\\.(20|21)(\\.[0-9]+)?[^0-9\\n]{0,24}java[ -]?(se |jdk |)2[2-9][^0-9.\\n].{0,24}(必須|必要|要|need|require)")) r.push_back(ja ? "Minecraft の版と Java の組み合わせが違う。1.20.5 から 1.21.11 までは Java 21、26.1 からが Java 25。その行を直す" : "The versions of Minecraft and Java do not go together. 1.20.5 to 1.21.11 need Java 21, and Java 25 is needed from 26.1 on. Put that line right");
     if (has("online-mode *= *false") && !has("velocity|bungee|waterfall") && !std::regex_search(goal, std::regex("online-mode|オフライン|認証|offline|crack", std::regex::icase))) r.push_back(ja ? "online-mode=false だと、アカウントを確かめないので、だれでもほかの人や管理者の名前で入れる。頼まれてもいない。IPを隠すこととも関係ない。online-mode=true にし、手順もそれに合わせる" : "With online-mode=false accounts are not checked, so anybody can come in under the name of somebody else or of an operator. Nobody asked for it, and it has nothing to do with hiding the IP. Set online-mode=true, and put the instructions right");
     if (has("tcpshield") && !has("ポート(の|を|)(開放|転送|開け)|ポートフォワ|ルーター|ルータ|port[ -]?forward|router")) r.push_back(ja ? "TCPShield は外からこのサーバーへつなぎに来るので、ルーターで25565番のポート開放が要る。さらに、ファイアウォールで TCPShield 以外からの接続を断らないと、IPを知った人は直接つなげる。どちらも手順に無い。手順に書き、「直接つなぐとブロックされる」は、その設定をしたときだけのこととして書く" : "TCPShield connects to this server from outside, so port 25565 has to be forwarded in the router, and unless the firewall turns away everybody but TCPShield, whoever knows the IP can connect directly. Neither stands in the instructions. Put both in");
     return r;
@@ -180,6 +182,7 @@ std::string AgentWork::little_left(int most) const {
 int AgentWork::open() const { for (size_t i = 0; i < plan.size(); i++) if (plan[i].state == "now") return int(i); return -1; }
 static const std::string kWith = " / ";
 static const std::regex& looks_up();
+static bool of_files(std::string text);
 int AgentWork::room(int step) const { int n = 0; if (step >= 0 && step < (int)plan.size()) for (size_t p = 0; (p = plan[step].text.find(kWith, p)) != std::string::npos; p += kWith.size()) n++; return kInStep + std::min(3 * n, 12); }
 bool AgentWork::pass_looking() {
     const int i = open(); if (shut < 6 || i < 0 || plan[i].rounds || plan[i].said || !to_look(i) || to_make(i) || std::none_of(plan.begin(), plan.begin() + i, [&](auto& p) { return p.rounds && std::regex_search(p.text, looks_up()); }) || std::none_of(plan.begin() + i + 1, plan.end(), [](auto& p) { return p.state == "open"; })) return false;
@@ -197,7 +200,7 @@ bool AgentWork::lay(const std::string& text) {
         wanted("確かめて|確認して|確認(を|も)|検証|チェック|テスト|\\b(check|verify|validate|test)", std::regex::icase), makes("作|書|用意|write|make|create", std::regex::icase);
     if (of_servers(goal) && !std::regex_search(goal, wanted)) while (l.size() > 1 && std::regex_search(l.back().text, only) && !std::regex_search(l.back().text, more) && std::any_of(l.begin(), l.end() - 1, [](auto& x) { return std::regex_search(x.text, makes); })) l.pop_back();
     // Files for another PC are written and looked over; nothing is tried in between. With the script in one step, its instructions in the next and the address for the players in a third, the real Qwen4 wrote the same files three times.
-    if (of_servers(goal) && !std::regex_search(goal, wanted) && std::any_of(l.begin(), l.end(), [](auto& x) { return std::regex_search(x.text, makes); })) { size_t from = l.size(); while (from && !std::regex_search(l[from - 1].text, looks_up())) from--; if (l.size() - from > 1) { const bool ja = japanese(goal); std::string s = l[from].text; for (size_t i = from + 1; i < l.size(); i++) s += (i > from + 1 ? kWith : ja ? "。あわせて: " : ". With it: ") + l[i].text; l.resize(from + 1); l[from].text = CodeTools::middle_cut(s, 900); } }
+    if (of_servers(goal) && !std::regex_search(goal, wanted) && std::any_of(l.begin(), l.end(), [](auto& x) { return std::regex_search(x.text, makes); })) { size_t from = l.size(); while (from && (!std::regex_search(l[from - 1].text, looks_up()) || of_files(l[from - 1].text))) from--; if (l.size() - from > 1) { const bool ja = japanese(goal); std::string s = l[from].text; for (size_t i = from + 1; i < l.size(); i++) s += (i > from + 1 ? kWith : ja ? "。あわせて: " : ". With it: ") + l[i].text; l.resize(from + 1); l[from].text = CodeTools::middle_cut(s, 900); } }
     if (l.empty()) return false;
     std::vector<Step> asked; for (auto& p : plan) if (p.said && (p.state == "open" || p.state == "now")) { asked.push_back(p); asked.back().state = "open"; }  // what the person asked for meanwhile stays, whether the new plan names it or not
     std::erase_if(plan, [](auto& p) { return p.state == "open" || p.state == "now"; }); std::erase_if(l, [&](auto& x) { return std::any_of(plan.begin(), plan.end(), [&](auto& p) { return p.text == x.text; }); }); if (l.size() > 12) l.resize(12);
@@ -276,11 +279,13 @@ bool AgentWork::fresh(std::string& goal, std::vector<std::string>& queries) cons
 }
 static const std::regex& looks_up() { static const std::regex r("調べ|調査|検索|探す|web_search|\\b(look(ing)? (up|for)|search|research)\\b", std::regex::icase); return r; }
 bool AgentWork::to_look(int step) const { return step >= 0 && step < (int)plan.size() && std::regex_search(plan[step].text, looks_up()); }
-bool AgentWork::to_make(int step) const {
-    const std::regex& looks = looks_up();
-    if (step < 0 || step >= (int)plan.size()) return false; std::string t = plan[step].text; for (std::smatch m; std::regex_search(t, m, looks);) t = m.suffix();  // 「作り方を調べる」 makes nothing, 「調べたことから設定ファイルを作る」 does
+static bool of_files(std::string t) {
+    for (std::smatch m; std::regex_search(t, m, looks_up());) t = m.suffix();  // 「作り方を調べる」 makes nothing, 「調べたことから設定ファイルを作る」 does
     static const std::regex writes("書く|書き出|書き込|保存する"); if (std::regex_search(t, writes)) t += " write files"; else if (t.find("/work") != t.npos) t += " file";
-    if (!CodeTools::of_making(t)) return false;
+    return CodeTools::of_making(t);
+}
+bool AgentWork::to_make(int step) const {
+    if (step < 0 || step >= (int)plan.size() || !of_files(plan[step].text)) return false;
     return std::none_of(log.a.begin(), log.a.end(), [&](const Json& x) { const Json* r = x.find("run"); const Json* m = r ? r->find("made") : nullptr; return (int)x.num("step") == step + 1 && m && !m->a.empty(); });
 }
 // Fourteen searches in a row for the name of a download and the place of a key, five and a half minutes, before the first file was begun.

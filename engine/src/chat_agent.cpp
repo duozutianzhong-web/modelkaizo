@@ -140,12 +140,14 @@ Json ChatEngine::work_as_agent(Answer& a) {
         }
         if (w.phase == AgentWork::CHECK) {
             if (w.checks > 1) { w.phase = AgentWork::REPORT; continue; }  // what the second one has found is mended, and then it is good: a small model finds something every time
+            const auto holes = [&] { std::string all; std::vector<std::pair<std::string, std::string>> each; for (auto& f : lab.files()) all += f.path + "\n" + f.data + "\n", each.emplace_back(f.path, f.data); auto more = w.gaps(all); if (const std::string x = w.missing(all); !x.empty()) more = {x}; else if (const std::string y = w.unwritten(each); !y.empty()) more.push_back(y); return more; };
+            if (w.checks) if (const auto l = holes(); !l.empty()) { w.checks++; w.mend(l); w.phase = AgentWork::WORK; tell_plan(); anew = true; save(true); continue; }  // what the program itself can see is looked for once more after the mending, and costs nothing
             if (w.checks && w.good && w.rounds > kLong) { w.phase = AgentWork::REPORT; continue; }  // nor a second one after long work that ended well: it took nine minutes for a setting that nobody had asked for
             if (std::string l; pc_too && !w.over && !std::exchange(w.urged, true)) { for (auto& x : w.to_try()) l += (l.empty() ? "" : ", ") + x; if (!l.empty()) { w.add((in_japanese(w.goal) ? "書いただけでまだ一度も実行していないものを実行し、間違いがあれば直す: " : "Run what was written and never run, and mend what is wrong: ") + l); w.phase = AgentWork::WORK; tell_plan(); anew = true; save(true); continue; } }
             phase("check"); ChatWriter x = fresh(w.to_check(contents(8000, 24000)), think, {}); x.add(fmt_.answer(think)); const std::string first = think ? "" : "- "; if (!think) x.text(first), emit(Json::object({{"type", "say"}, {"delta", first}}));  // the first line is begun for it: otherwise the real Qwen4 now and then thinks aloud for minutes instead
             x.flush(); const Spoken s = speak(start(std::move(x.tokens), {}), think, {}, {}, opt, "say", 1000 + w.checks, emit, [&](const std::string& x) { return w.enough(first + x); }); count(s); if (stop_) continue;
             const std::string said = first + s.text; auto l = w.lacks(said); w.log.a.push_back(Json::object({{"step", 0}, {"say", said}})); w.checks++; w.rounds++;
-            if (w.checks == 1) { std::string all; std::vector<std::pair<std::string, std::string>> each; for (auto& f : lab.files()) all += f.path + "\n" + f.data + "\n", each.emplace_back(f.path, f.data); auto more = w.gaps(all); if (const std::string x = w.missing(all); !x.empty()) more = {x}; else if (const std::string y = w.unwritten(each); !y.empty()) more.push_back(y); l.insert(l.begin(), more.begin(), more.end()); }
+            if (w.checks == 1) { const auto more = holes(); l.insert(l.begin(), more.begin(), more.end()); }
             if (l.empty()) { w.phase = AgentWork::REPORT; continue; }
             w.mend(l); w.phase = AgentWork::WORK; tell_plan(); anew = true; save(true); continue;
         }
