@@ -178,6 +178,13 @@ std::string AgentWork::little_left(int most) const {
     return "\n\nOnly " + std::to_string(left) + (left == 1 ? " round is" : " rounds are") + " left for all of the work" + (steps > 1 ? ", with " + std::to_string(steps) + " steps open" : "") + (checks ? "" : ", and the check with what it finds has to fit in as well") + ". Do first what was asked for and is missing or wrong. Do not polish what holds, and end a step as soon as it does.";
 }
 int AgentWork::open() const { for (size_t i = 0; i < plan.size(); i++) if (plan[i].state == "now") return int(i); return -1; }
+static const std::string kWith = " / ";
+static const std::regex& looks_up();
+int AgentWork::room(int step) const { int n = 0; if (step >= 0 && step < (int)plan.size()) for (size_t p = 0; (p = plan[step].text.find(kWith, p)) != std::string::npos; p += kWith.size()) n++; return kInStep + std::min(3 * n, 12); }
+bool AgentWork::pass_looking() {
+    const int i = open(); if (shut < 6 || i < 0 || plan[i].rounds || plan[i].said || !to_look(i) || to_make(i) || std::none_of(plan.begin(), plan.begin() + i, [&](auto& p) { return p.rounds && std::regex_search(p.text, looks_up()); }) || std::none_of(plan.begin() + i + 1, plan.end(), [](auto& p) { return p.state == "open"; })) return false;
+    step_done(japanese(goal) ? "検索サービスがあと約" + std::to_string(shut) + "分使えないので、調べていない。わかっていることで進め、確かめていないことは、そう書く" : "Not looked up: the search service refuses more for about " + std::to_string(shut) + " minutes. Go on with what is known, and mark what was not checked", true); return true;
+}
 bool AgentWork::lay(const std::string& text) {
     std::string s = text; for (size_t i; (i = s.find("\\n")) != s.npos;) s.replace(i, 2, "\n");
     if (std::regex_search(s, std::regex("^\\s*\\[\\s*[\"{]"))) try { std::string l; for (const Json& x : Json::parse(trimmed(s)).a) l += (x.type == Json::String ? x.s : x.str("text", x.str("step"))) + "\n"; s = l; } catch (const std::exception&) {}
@@ -189,6 +196,8 @@ bool AgentWork::lay(const std::string& text) {
     static const std::regex only("(確かめる|確認(する|)|検証(する|)|チェック(する|))(。|\\.|)$|(確かめ|確認し|検証し|チェックし)(て|)(、|).{0,160}(報告|明記|伝え|説明)(する|る|)(。|)$|^(check|verify|validate)\\b", std::regex::icase), more("web_search|write_file|調べ|検索|(を|に|で)(作る|作り|作成|書く|書き、|直す|直し|用意)|まとめ(る|た|を|、|。)|\\b(write|make|create|search|fix)\\b", std::regex::icase),
         wanted("確かめて|確認して|確認(を|も)|検証|チェック|テスト|\\b(check|verify|validate|test)", std::regex::icase), makes("作|書|用意|write|make|create", std::regex::icase);
     if (of_servers(goal) && !std::regex_search(goal, wanted)) while (l.size() > 1 && std::regex_search(l.back().text, only) && !std::regex_search(l.back().text, more) && std::any_of(l.begin(), l.end() - 1, [](auto& x) { return std::regex_search(x.text, makes); })) l.pop_back();
+    // Files for another PC are written and looked over; nothing is tried in between. With the script in one step, its instructions in the next and the address for the players in a third, the real Qwen4 wrote the same files three times.
+    if (of_servers(goal) && !std::regex_search(goal, wanted) && std::any_of(l.begin(), l.end(), [](auto& x) { return std::regex_search(x.text, makes); })) { size_t from = l.size(); while (from && !std::regex_search(l[from - 1].text, looks_up())) from--; if (l.size() - from > 1) { const bool ja = japanese(goal); std::string s = l[from].text; for (size_t i = from + 1; i < l.size(); i++) s += (i > from + 1 ? kWith : ja ? "。あわせて: " : ". With it: ") + l[i].text; l.resize(from + 1); l[from].text = CodeTools::middle_cut(s, 900); } }
     if (l.empty()) return false;
     std::vector<Step> asked; for (auto& p : plan) if (p.said && (p.state == "open" || p.state == "now")) { asked.push_back(p); asked.back().state = "open"; }  // what the person asked for meanwhile stays, whether the new plan names it or not
     std::erase_if(plan, [](auto& p) { return p.state == "open" || p.state == "now"; }); std::erase_if(l, [&](auto& x) { return std::any_of(plan.begin(), plan.end(), [&](auto& p) { return p.text == x.text; }); }); if (l.size() > 12) l.resize(12);

@@ -91,6 +91,10 @@ std::string really(const std::string& language, const std::string& code) {
     static const std::regex python("^(\\s*(#(?!include)[^\\n]*)?\\n)*(import \\w+|from [\\w.]+ import )[^\\n;]*(\\n|$)"), c("^(\\s*(//[^\\n]*)?\\n)*\\s*#include\\s*[<\"]"); const std::string l = lower(trimmed(language)), head = code.substr(0, 2000); const Way w = way(l); if (!w.file) return language;
     const std::string_view f = w.file; if (f != "run.py" && f != "run.js" && std::regex_search(head, python)) return "python"; if (f != "run.c" && f != "run.cpp" && std::regex_search(head, c)) return guessed(code); return language;
 }
+// A passage that is named by its beginning and its end: the real Qwen4 copied 275 lines to change a few of them, and that took ten minutes.
+bool is_gap(const std::string& line) { const std::string s = trimmed(line); return s == "..." || s == "…"; }
+std::vector<std::string> lines_of(const std::string& s) { std::vector<std::string> l; std::istringstream in(s); for (std::string x; std::getline(in, x);) l.push_back(x); return l; }
+size_t gap(const std::vector<std::string>& l) { for (size_t i = 1; i + 1 < l.size(); i++) if (is_gap(l[i])) return i; return std::string::npos; }
 // Where `old` stands in `text`: just so, or but for blanks at the ends of lines, or for a wrong indentation that is the same for all lines; `put` is then moved in the same way.
 struct Place { size_t at = 0, size = 0; std::vector<int> lines; std::string put; };
 Place place(const std::string& text, std::string old, std::string put) {
@@ -107,6 +111,24 @@ Place place(const std::string& text, std::string old, std::string put) {
     }
     return r;
 }
+// The same for `old` with a gap in it (is_gap). If `put` has one, too, what lies between stays as it is.
+Place place_by_ends(const std::string& text, const std::string& old, const std::string& put, std::string& why) {
+    Place r; const auto have = lines_of(text), now = lines_of(put); auto want = lines_of(old); while (!want.empty() && trimmed(want.front()).empty()) want.erase(want.begin()); while (!want.empty() && trimmed(want.back()).empty()) want.pop_back();
+    const size_t g = gap(want); if (g == std::string::npos) return r; const auto end = [](std::string s) { s.resize(s.find_last_not_of(" \t\r") + 1); return s; };
+    const auto at = [&](size_t a, size_t e, size_t from) { std::vector<size_t> l; for (int loose = 0; loose < 2 && l.empty(); loose++) for (size_t i = from; i + (e - a) <= have.size(); i++) { bool same = true; for (size_t k = a; same && k < e; k++) same = loose ? trimmed(have[i + k - a]) == trimmed(want[k]) : end(have[i + k - a]) == end(want[k]); if (same) l.push_back(i); } return l; };
+    const auto say = [&](const char* which, const std::vector<size_t>& l) { why = std::string("the lines ") + which + " the ... "; if (l.empty()) why += "do not stand there like that."; else { why += "stand there " + std::to_string(l.size()) + " times, at the lines "; for (size_t i = 0; i < l.size() && i < 10; i++) why += (i ? ", " : "") + std::to_string(l[i] + 1); why += ". Copy so many of them that they are found only once."; } };
+    const auto first = at(0, g, 0); if (first.size() != 1) { say("before", first); return r; } const size_t from = first[0] + g; const auto last = at(g + 1, want.size(), from); if (last.size() != 1) { say("after", last); return r; }
+    const size_t till = last[0] + want.size() - g - 1; for (size_t i = 0; i < first[0]; i++) r.at += have[i].size() + 1; for (size_t i = first[0]; i < till; i++) r.size += have[i].size() + 1; r.size = std::min(r.size, text.size() - r.at);
+    const size_t n = gap(now); for (size_t i = 0; i < now.size(); i++) if (i != n) r.put += now[i] + "\n"; else for (size_t k = from; k < last[0]; k++) r.put += have[k] + "\n"; r.lines.push_back(int(first[0]) + 1); return r;
+}
+// Why a change could not be made: `p` is what place() has found.
+std::string unplaced(const std::string& text, const std::string& to, const std::string& old, const Place& p, const std::string& why) {
+    std::string s = "Nothing was changed: "; if (!p.lines.empty()) { s += "old stands in " + to + " " + std::to_string(p.lines.size()) + " times, at the lines "; for (size_t i = 0; i < p.lines.size() && i < 10; i++) s += (i ? ", " : "") + std::to_string(p.lines[i]); return s + ". Copy more of the lines around the one that is meant."; }
+    if (!why.empty()) { s += "in " + to + " " + why; if (why.find("only once") != why.npos) return s; } else s += "old does not stand in " + to + " like that.";
+    std::istringstream in(old); const auto all = lines_of(text); std::string first; while (std::getline(in, first) && trimmed(first).size() < 4) {}  // where it was meant, as it is there
+    for (size_t i = 0; i < all.size(); i++) if (trimmed(first).size() > 3 && all[i].find(trimmed(first)) != all[i].npos) { s += " From line " + std::to_string(i + 1) + " on there is:\n"; const size_t n = std::count(old.begin(), old.end(), '\n') + 3; for (size_t k = i; k < all.size() && k < i + std::min<size_t>(n, 40); k++) s += all[k] + "\n"; return s; }
+    return s + " Look at it with read_file, and copy the lines from there.";
+}
 std::string name_for(const Block& b, const std::string& answer) {  // the name the answer gives it, or that of what it defines, without the ending
     const std::string end = std::string(b.file).substr(4); std::smatch m;
     if (std::regex_search(answer, m, std::regex("\\b([A-Za-z][\\w-]{0,60})\\." + end + "\\b(?![\\w(])"))) return m[1];
@@ -120,7 +142,7 @@ const std::vector<Function> CodeTools::kFunctions = {
     {"write_file", "Write a file into /work, in place of one with that name. It stays there for later runs, and the user gets it. The user can open an HTML page here, but without the internet: put nothing from a CDN into it.", {{"path", "Such as main.py or src/util.c"}, {"text", "All of the file"}}},
     {"read_file", "Read a text file in /work.", {{"path", "Its path. Of a long one the next part comes with #2, #3 behind it: report.txt#2"}}},
     {"run_command", "Run a command line with sh in /work, such as python3 main.py or make && ./test.", {{"command", "The command line"}}},
-    {"edit_file", "Change a part of a text file that is in /work. Much quicker than writing all of it anew.", {{"path", "Its path"}, {"old", "The lines as they stand there now, copied exactly, and so many of them that they are found only once"}, {"new", "The lines that take their place. Empty: the old ones are taken out"}}}};
+    {"edit_file", "Change a part of a text file that is in /work. Much quicker than writing all of it anew.", {{"path", "Its path"}, {"old", "The lines as they stand there now, copied exactly, and so many of them that they are found only once. If they are more than ten: only the first two or three, then a line with nothing but ..., then the last two or three. All that lies between is meant, too"}, {"new", "The lines that take their place. Empty: the old ones are taken out"}}}};
 const char* const CodeTools::kUse = R"T(You have a small PC of your own (Linux, folder /work) in which you can run code. %p It has no window and nobody types into it: programs that ask for input get it from the argument input.
 プログラムを書く・直す・試す依頼では、すぐに答えを書かず、まず run_code で実行して確かめる:
 1. 頼まれたコードに、結果を print する小さなテスト(ふつうの場合と、空・0・負の数などの端の場合)を付けて実行する。試すコードは run_code の中にだけ書き、その前の文には書かない(同じものを二度書かない)。
@@ -416,6 +438,20 @@ std::vector<std::string> CodeTools::ordered(const std::string& order) {
     return r;
 }
 void CodeTools::wants(const std::string& order) { ordered_ = ordered(order); }
+std::string CodeTools::vain(const std::string& asked) {
+    const size_t f = asked.rfind("<function=edit_file>"); if (f == asked.npos) return ""; size_t from = 0, till = 0;
+    const auto find = [&](const char* name) { const std::string mark = std::string("<parameter=") + name + ">"; from = asked.find(mark, f); if (from == asked.npos) return false; from += mark.size(); if (from < asked.size() && asked[from] == '\n') from++; till = asked.find("</parameter>", from); return true; };
+    if (!find("path") || till == asked.npos) return ""; std::string to = trimmed(asked.substr(from, till - from)); if (to.starts_with("/folder")) return ""; if (to.starts_with("/work/")) to.erase(0, 6); while (to.starts_with("./")) to.erase(0, 2);
+    if (!find("old")) return "";
+    if (till == asked.npos) {
+        const auto l = lines_of(asked.substr(from)); if ((int)l.size() <= kOldLines || gap(l) != std::string::npos || vains_ > 1) return ""; vains_++; calls_++;
+        return "That call was broken off, and nothing was changed: old has more than " + std::to_string(kOldLines) + " lines already, and copying them takes minutes. Name only the few lines that change, once for each place. If all of a longer passage is to be replaced, old is short all the same: its first two lines, a line with nothing but ..., its last two lines. What is only added needs just the line before it, which then stands in new, too.";
+    }
+    if (asked.find_first_not_of(" \r\n", till + 12) != asked.npos || asked.find('\n', till) == asked.npos) return ""; std::string old = asked.substr(from, till - from); if (old.ends_with('\n')) old.pop_back(); if (trimmed(old).empty()) return "";
+    const auto l = host_.files(); const auto i = std::find_if(l.begin(), l.end(), [&](auto& x) { return x.path == to; }); if (i == l.end()) { calls_++; return "There is no file " + to + ". " + there(); }
+    std::string text = i->data, why; if (for_windows(to)) std::erase(text, '\r'); const Place p = place(text, old, ""); if (p.lines.size() == 1 || (p.lines.empty() && !place_by_ends(text, old, "", why).lines.empty())) return "";
+    calls_++; return unplaced(text, to, old, p, why);
+}
 std::pair<std::string, int> CodeTools::being_written(const std::string& asked) {
     size_t at = asked.rfind("write_file"); if (at == asked.npos) at = asked.rfind("edit_file"); if (at == asked.npos) return {}; at = asked.find("path", at); if (at == asked.npos) return {};
     at = asked.find_first_not_of(" \t\r\n\"':=><|", at + 4); const size_t end = at == asked.npos ? at : asked.find_first_of("\r\n\"'<|,}", at); if (end == asked.npos || end - at > 200) return {};
@@ -425,7 +461,8 @@ static bool stands_for(const std::string& path, const std::string& name) { retur
 // Asked for cloudflared/config.yml.template among seven files, and going on to another way, the real Qwen4 deleted it and said nothing of it.
 std::string CodeTools::absent() {
     std::string r; const auto l = host_.files();
-    for (auto& x : ordered_) if (std::none_of(l.begin(), l.end(), [&](auto& f) { return stands_for(f.path, x); }) && pressed_.insert("absent " + x).second) r += (r.empty() ? "" : ", ") + x;
+    const auto in_folder = [&](const std::string& x) { return std::any_of(done_.begin(), done_.end(), [&](const Json& d) { const std::string s = d.str("path") + "\n" + d.str("text"); return s.find("/folder") != s.npos && s.find(x) != s.npos; }); };  // the user's own folder is not seen from here
+    for (auto& x : ordered_) if (!in_folder(x) && std::none_of(l.begin(), l.end(), [&](auto& f) { return stands_for(f.path, x); }) && pressed_.insert("absent " + x).second) r += (r.empty() ? "" : ", ") + x;
     return r.empty() ? r : "- The user has asked for " + r + " by name, and there is no such file. Write what is missing. If one of them makes no sense any more, say so in the report, with the reason.";
 }
 // Told of a missing line in the instructions, the real Qwen4 wrote it into its report, and left the instructions wrong.
@@ -479,12 +516,9 @@ std::string CodeTools::work(const ChatFormat::Call& c, Json& done) {
                 if (!valid_utf8(f->data) || f->data.find('\0') != f->data.npos) throw std::runtime_error(path + " is no text.");
                 const std::string old = whole(arg("old")); std::string put = whole(arg("new")); if (!put.empty() && old.ends_with('\n') != put.ends_with('\n')) { if (old.ends_with('\n')) put += '\n'; else put.pop_back(); }  // whole lines stay whole lines
                 if (trimmed(old).empty()) throw std::runtime_error("Nothing was changed: old is empty. A whole file is written with write_file."); if (old == put) throw std::runtime_error("Nothing was changed: old and new are the same.");
-                Place p = place(f->data, old, put); if (p.put.empty() && p.size && (!p.at || f->data[p.at - 1] == '\n') && f->data[p.at + p.size - 1] != '\n' && p.at + p.size < f->data.size() && f->data[p.at + p.size] == '\n') p.size++;
-                if (p.lines.size() != 1) {
-                    std::string s = "Nothing was changed: "; if (!p.lines.empty()) { s += "old stands in " + to + " " + std::to_string(p.lines.size()) + " times, at the lines "; for (size_t i = 0; i < p.lines.size() && i < 10; i++) s += (i ? ", " : "") + std::to_string(p.lines[i]); throw std::runtime_error(s + ". Copy more of the lines around the one that is meant."); }
-                    s += "old does not stand in " + to + " like that."; std::istringstream in(old), at(f->data); std::string first; while (std::getline(in, first) && trimmed(first).size() < 4) {} std::vector<std::string> all; for (std::string x; std::getline(at, x);) all.push_back(x);  // where it was meant, as it is there
-                    for (size_t i = 0; i < all.size(); i++) if (trimmed(first).size() > 3 && all[i].find(trimmed(first)) != all[i].npos) { s += " From line " + std::to_string(i + 1) + " on there is:\n"; const size_t n = std::count(old.begin(), old.end(), '\n') + 3; for (size_t k = i; k < all.size() && k < i + std::min<size_t>(n, 40); k++) s += all[k] + "\n"; throw std::runtime_error(s); }
-                    throw std::runtime_error(s + " Look at it with read_file, and copy the lines from there."); }
+                std::string why; Place p = place(f->data, old, put); if (p.lines.empty()) { Place q = place_by_ends(f->data, old, put, why); if (!q.lines.empty()) p = std::move(q); } if (p.put.empty() && p.size && (!p.at || f->data[p.at - 1] == '\n') && f->data[p.at + p.size - 1] != '\n' && p.at + p.size < f->data.size() && f->data[p.at + p.size] == '\n') p.size++;
+                if (p.lines.size() != 1) throw std::runtime_error(unplaced(f->data, to, old, p, why));
+                const auto bare_gap = [](const std::string& x) { for (auto& y : lines_of(x)) if (y == "..." || y == "…") return true; return false; }; if (bare_gap(p.put) && !bare_gap(f->data.substr(p.at, p.size))) throw std::runtime_error("Nothing was changed: new has a line with nothing but ..., which would stand in " + to + " just so. Put such a line into old, too, between the lines around it, if what lies there is to stay. Else write out what is to stand there.");
                 std::string text = f->data; text.replace(p.at, p.size, p.put); done.set("text", text); done.set("tool", "write_file"); done.set("path", to); done.set("old", f->data.substr(p.at, p.size)); done.set("new", p.put); tell("run", done);
                 host_.change({{to, line_ends(to, text)}}, {}); wrote_ = true; Json made = Json::array(); made.a.push_back(to); done.set("code", 0); done.set("made", made); tell("outcome", Json::object({{"code", 0}, {"made", made}})); return "Changed: " + to + ", from line " + std::to_string(p.lines[0]) + " on. It was not run since." + reads_well(to, text) + [&] { const std::string d = doubt(to, text); return d.empty() ? d : "\n" + d; }();
             }

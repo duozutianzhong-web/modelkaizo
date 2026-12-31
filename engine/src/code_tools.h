@@ -94,6 +94,9 @@ public:
     static bool to_files(const std::string& line);     // a line of an answer that says: now I make the files
     static bool asks_first(const std::string& line);   // one that asks whether to make them
     static bool of_making(const std::string& wish);    // files are to be made
+    // A call of edit_file that is not through yet and leads nowhere: `old` does not stand in the file, or gets so long that half of the file is copied. What the model is told then; empty: go on.
+    std::string vain(const std::string& asked);
+    static constexpr int kOldLines = 24;
     static std::pair<std::string, int> being_written(const std::string& asked);  // the file that a call which is not through yet writes, and how many lines of it stand there. Empty: none
     static bool only_looks(const std::string& command);  // a command that only looks at what is there
     static std::string not_run(bool ja);  // what is put behind an answer that claims a run without one
@@ -107,7 +110,7 @@ private:
     std::string work(const ChatFormat::Call& c, Json& done);
     bool shown_above(const Json& done) const;
     std::string reads_well(const std::string& path, const std::string& text) const;  // what sh finds in a script without running it
-    Host host_; std::string said_, known_, found_; std::set<std::string> doubted_, pressed_; std::vector<std::string> ordered_; int guesses_ = 0; std::map<int, std::pair<std::string, std::string>> sources_; bool wrote_ = false; int runs_ = 0, calls_ = 0, looks_ = 0, beyond_ = 0, shown_;  // beyond_: runs that were asked for after the last one
+    Host host_; std::string said_, known_, found_; std::set<std::string> doubted_, pressed_; std::vector<std::string> ordered_; int guesses_ = 0, vains_ = 0; std::map<int, std::pair<std::string, std::string>> sources_; bool wrote_ = false; int runs_ = 0, calls_ = 0, looks_ = 0, beyond_ = 0, shown_;  // beyond_: runs that were asked for after the last one
     bool refused_ = false, last_ = false, ran_ = false, last_good_ = true; int last_code_ = 0; std::string good_; int slips_ = 0; std::vector<Json> done_; std::vector<Workshop::File> built_;  // good_: the code of all runs that ended well, with the files that lay beside it
 };
 

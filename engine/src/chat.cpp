@@ -1789,7 +1789,7 @@ Json ChatEngine::answer(Answer& a) {
     auto step = [&] { return Json::object({{"think", thought.substr(thought_at)}, {"text", said.substr(said_at)}}); };
     auto too_long = [&] { return hurry_ || round_and_round || thoughts >= most; };
     auto some = [&](bool thinking) { return thinking ? thought.size() > thought_at : said.size() > said_at; };
-    std::string unmended; const std::string last_answer = Notes::only_on(text) && at && msgs.a[at - 1].str("role") == "assistant" ? msgs.a[at - 1].str("text") : "";
+    std::string unmended, vain; const std::string last_answer = Notes::only_on(text) && at && msgs.a[at - 1].str("role") == "assistant" ? msgs.a[at - 1].str("text") : "";
     size_t opens = (size_t)old.num("preface"); bool settled = opens, trimmed = false, once_more = false, left_open = false, stale = false, was_stale = false, looked_over = false, endless = false, at_end = false, dreams = false, dreamt = false, unwritten = false, closed = false, promises = false, to_file = false, was_to = false; int pushed = 0, searched_on = 0, broken_off = 0; const bool may_leak = (story || (his_words.empty() && names_story(text))) && search && !think && !talk.anew && !talk.amends && !in_scenes && !a.more && !std::regex_search(text, std::regex("検索|search|サーチ", std::regex::icase)); const auto trim = [&](bool over = false) {  // its plan stands before a story that is written anew: one sentence stays if one was asked for, the rest is taken back as soon as the story has begun. So is a search written as text before a new one
         size_t n = settled || scene || in_lines.size() ? 0 : talk.anew ? plan_before(said.substr(said_at)) : may_leak ? search_before(said.substr(said_at), over) : 0; if (n == said.size() - said_at) n = 0; if (!n) { settled = settled || said.size() - said_at > 12000; return size_t(0); }
         settled = true; std::string first; if (talk.blames) if (const std::string x = said.substr(said_at, n); const size_t e = x.find("。") + 1) if (e <= 360 && x.find('\n') > e) first = x.substr(0, e + 2) + "\n\n";
@@ -1980,6 +1980,7 @@ Json ChatEngine::answer(Answer& a) {
                 if (CodeTools::to_files(last_line(said.substr(said_at) + batch))) { to_file = was_to = true; return false; }
             if (lab && !dreamt && !no_more && !lab->over() && !a.more && !thinking && !asking && !stop_ && !lab->wrote() && said.size() - said_at < 2400 && (m_.tok.bytes(k).find('\n') != std::string::npos || m_.tok.bytes(k).find("。") != std::string::npos) && ((!lab->begun() && CodeTools::claims_run(said.substr(said_at))) || (unwritten = lab->unwritten(said.substr(said_at)) && CodeTools::named(said).empty()))) { dreams = natural = true; return false; }  // it tells what came out, and nothing was run
             if (asking && in_call.push(k, m_.tok.bytes(k), asked.find("edit_file") != asked.npos)) { endless = natural = true; return false; }
+            if (asking && lab && !no_more && m_.tok.bytes(k).find('\n') != std::string::npos && !(vain = lab->vain(asked)).empty()) { endless = natural = true; return false; }
             if (thinking || asking) shown.clear(), until.clear(); else { const int was = shown.empty() ? 0 : shown.back(), as = numbers_line(said, so_far, m_.tok.bytes(k)) ? kNumber : k; if (as != kNumber || was != kNumber) shown.push_back(as), until.push_back(so_far); if (const int n = repeated(shown, wanted_times); n && (n >= kInRows || !in_rows(said))) { repeats = true; good = until[shown.size() - n]; return false; } }
             if (!thinking && !asking && !story && !wanted_times && m_.tok.bytes(k).find('\n') != std::string::npos) {
                 if (lab && tools && !no_more && !lab->over() && !looked_over && lab->wrote() && said.size() - said_at > 300) if (looked_over = true, unmended = lab->unmended(); !unmended.empty()) { natural = true; return false; }  // before it has written all of its report
@@ -2113,7 +2114,7 @@ Json ChatEngine::answer(Answer& a) {
         };
         if (std::exchange(endless, false)) {
             if (no_more) break;
-            begin.clear(); rounds = std::min(rounds + 1, 16); std::string found = kEndless; if (++broken_off > 1) no_more = true, found += std::string("\n\n") + kReportNow[in_japanese(text)]; else if (only_japanese(text)) found += "\n\n(答えは日本語で書く)"; next(found); continue;
+            begin.clear(); rounds = std::min(rounds + 1, 16); std::string found = vain.empty() ? kEndless : std::exchange(vain, ""); if (found == kEndless && ++broken_off > 1) no_more = true, found += std::string("\n\n") + kReportNow[in_japanese(text)]; else if (only_japanese(text)) found += "\n\n(答えは日本語で書く)"; next(found); continue;
         }
         if (lab) {
             std::vector<ChatFormat::Call> l; if (!block.name.empty()) l = {block}; else for (auto& c : fmt_.calls(asked)) if (CodeTools::mine(c.name) && l.size() < 4) l.push_back(CodeTools::fit(c));

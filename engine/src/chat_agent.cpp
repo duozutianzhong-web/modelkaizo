@@ -15,7 +15,7 @@
 namespace mk {
 namespace {
 constexpr int kLong = 20;  // rounds after which a work that was checked once and whose last run was good is not checked again
-constexpr int kInStep = 14, kAhead = 6;             // rounds after which a step is told to come to an end, and how many it has then
+constexpr int kAhead = 6;             // how many rounds a step has once it was told to come to an end
 constexpr int kReply = 12000;                       // tokens in one round
 constexpr double kFull = 0.6, kEnough = 0.3;        // of the memory: when what was read in this step is told anew, shorter; and when a new step begins without what was read before
 constexpr int64_t kMuch = 12000;                    // tokens, for the latter
@@ -23,7 +23,7 @@ std::string text_of(const std::vector<std::pair<bool, std::string>>& l) { std::s
 }  // namespace
 
 // Lets the model write one reply behind t. call: it begins with this one. The end of its layout is left in pending_, with `tail`, plain text that goes in front of what comes next.
-ChatEngine::Spoken ChatEngine::speak(const std::vector<int>& t, bool think, const std::vector<Function>& known, const ChatFormat::Pieces& begin, const Json& opt, const char* as, int number, const Emit& emit, const std::function<bool(const std::string&)>& enough) {
+ChatEngine::Spoken ChatEngine::speak(const std::vector<int>& t, bool think, const std::vector<Function>& known, const ChatFormat::Pieces& begin, const Json& opt, const char* as, int number, const Emit& emit, const std::function<bool(const std::string&)>& enough, const std::function<std::string(const std::string&)>& vain) {
     Spoken r; std::vector<float> lg(m_.vocab_out()); double t0 = now_s(); run(t, lg.data(), emit); r.read = (int)t.size(); r.read_s = now_s() - t0; if (stop_ || !pending_.empty()) return r;
     if (has_read) has_read((int)t.size(), r.read_s - seeing_);
     bool asking = !begin.empty(), thinking = think && !asking; std::string asked, batch, rest; ChatFormat::Pieces call; const auto add_call = [&](bool mark, const std::string& s) { asking = true; asked += s; if (!call.empty() && call.back().first == mark) call.back().second += s; else call.push_back({mark, s}); };
@@ -43,7 +43,7 @@ ChatEngine::Spoken ChatEngine::speak(const std::vector<int>& t, bool think, cons
         r.made++; wrote_.push_back(k); thoughts += thinking; if (asking && fmt_.complete(asked, known, number, rest)) { r.natural = true; return false; }
         for (auto& b : reader.push(std::string(m_.tok.bytes(k)), m_.tok.is_mark(k) ? m_.tok.name(k) : "")) { turn(b.part); if (asking) add_call(b.mark, b.s); else { batch += u8.push(b.s); flush(false); } }
         turn(reader.part()); if (reader.over()) { r.natural = true; return false; }
-        if (asking) { shown.clear(); if (in_call.push(k, m_.tok.bytes(k), asked.find("edit_file") != asked.npos)) { r.natural = over = true; return false; } } else { shown.push_back(k); if (const int n = repeated(shown); n && (n >= kInRows || !in_rows(r.text))) { r.natural = over = true; return false; } }
+        if (asking) { shown.clear(); if (in_call.push(k, m_.tok.bytes(k), asked.find("edit_file") != asked.npos)) { r.natural = over = true; return false; } if (vain && m_.tok.bytes(k).find('\n') != std::string::npos && !(r.vain = vain(asked)).empty()) { r.natural = over = true; return false; } } else { shown.push_back(k); if (const int n = repeated(shown); n && (n >= kInRows || !in_rows(r.text))) { r.natural = over = true; return false; } }
         if (!asking && !thinking && m_.tok.bytes(k).find('\n') != std::string::npos && goes_round(r.text + batch) != std::string::npos) { r.natural = over = true; return false; }
         if (enough && !asking && !thinking && m_.tok.bytes(k).find('\n') != std::string::npos && enough(r.text + batch)) { r.natural = true; return false; }
         if (thinking && circle.push(k)) round = true;
@@ -127,6 +127,7 @@ Json ChatEngine::work_as_agent(Answer& a) {
         w.web = web; w.shut = web ? web_.minutes() : 0;
         { std::lock_guard<std::mutex> l(ask_m_); for (auto& s : steer_[a.id]) { w.wish(s); if (w.open() >= 0 && !w.over) w.phase = AgentWork::WORK; anew = told_more = true; emit(Json::object({{"type", "steered"}, {"text", s}})); } steer_.erase(a.id); if (std::exchange(pause_, false)) w.wait = "paused"; }
         if (std::exchange(told_more, false) && !w.plan.empty()) tell_plan();
+        if (w.phase == AgentWork::WORK && w.pass_looking()) { while (w.pass_looking()) {} w.now.a.clear(); anew = true; tell_plan(); }
         if (stop_) w.wait = "stopped"; if (!w.wait.empty()) break;
         if (w.phase == AgentWork::WORK && (w.rounds >= may.rounds || had + now_s() - begun > may.minutes * 60)) w.over = true, w.phase = AgentWork::REPORT;
         if (w.phase == AgentWork::PLAN && w.away) { w.lay_away(); w.phase = AgentWork::WORK; phase("plan"); tell_plan(); if (may.show) w.wait = "ask"; anew = true; if (!save(true)) return {}; continue; }
@@ -171,7 +172,7 @@ Json ChatEngine::work_as_agent(Answer& a) {
             if (std::exchange(search_now, false)) x.add(fmt_.answered("", "", true, after)), x.add(open, true); else x.add(fmt_.answer(think, after));
             x.flush(); t = start(std::move(x.tokens), known); anew = false;
         } else t = std::exchange(next_, {});
-        Spoken s = speak(t, think, known, open, opt, "say", number + 10 * w.rounds, emit, [](const std::string& x) { return AgentWork::like_call(x) != x.npos; }); count(s); if (stop_) { anew = true; continue; }
+        Spoken s = speak(t, think, known, open, opt, "say", number + 10 * w.rounds, emit, [](const std::string& x) { return AgentWork::like_call(x) != x.npos; }, [&lab](const std::string& x) { return lab.vain(x); }); count(s); if (stop_) { anew = true; continue; }
         bool torn = false; if (const size_t n = AgentWork::like_call(s.text); s.call.empty() && n != s.text.npos) torn = true, emit(Json::object({{"type", "cut"}, {"step", step + 1}, {"text", s.text.substr(n)}})), s.text.resize(n);
         w.rounds++; w.plan[step].rounds++; const std::string asked = text_of(s.call); std::vector<ChatFormat::Call> l; if (!s.call.empty() && s.natural && !s.over) for (auto& c : fmt_.calls(asked)) l.push_back(CodeTools::fit(c)); if (l.size() > 4) l.resize(4);
         Json entry = Json::object({{"step", step + 1}}); if (!s.text.empty()) entry.set("say", s.text); std::string found; const auto put = [&](const std::string& x) { found += (found.empty() ? "" : "\n\n") + x; }; bool moved = false, lab_ran = false; std::vector<Call> looks; const size_t searched = w.searches.a.size(), sourced = w.sources.a.size();
@@ -216,7 +217,7 @@ Json ChatEngine::work_as_agent(Answer& a) {
         if (l.empty()) {  // it only talks
             // Nothing was done in this step yet: what it says is no result. It took the words of a search that never went out for what was found.
             const bool to_do = !think && std::none_of(w.log.a.begin(), w.log.a.end(), [&](const Json& x) { return (int)x.num("step") == step + 1 && (x.find("run") || x.find("search")); }) && (w.to_make(step) || (w.to_look(step) && web && !w.no_web() && !w.shut));
-            if (s.over && !asked.empty()) { if (++endless < 3) found = kEndless; else { endless = 0, found = w.step_done(ja ? "同じ行を書き続けて進まなかった" : "It wrote the same lines over and over", true), moved = true; if (!next_step()) { save(true); continue; } } }
+            if (!s.vain.empty()) found = s.vain; else if (s.over && !asked.empty()) { if (++endless < 3) found = kEndless; else { endless = 0, found = w.step_done(ja ? "同じ行を書き続けて進まなかった" : "It wrote the same lines over and over", true), moved = true; if (!next_step()) { save(true); continue; } } }
             else if (++idle < 5 && !think && (torn || (to_do && !s.over))) call_now = true, found = "That was only text, and nothing was done. Call the function now.";
             else if (idle > 1 && !s.text.empty()) { found = s.over ? w.step_done(ja ? "同じ文の繰り返しになって進まなかった" : "It went round in circles", true) : w.step_done(CodeTools::middle_cut(s.text, 600)); moved = true; if (!next_step()) { save(true); continue; } } else if (idle > 3) { found = w.step_done(ja ? "モデルから何も返ってこなかった" : "Nothing came from the model", true); moved = true; if (!next_step()) { save(true); continue; } } else
             call_now = !think && s.text.empty(), found = !asked.empty() ? "That call was not complete, and nothing was done. Call the function again, with less in it if it was long." : "Step " + std::to_string(step + 1) + " is still open: " + w.plan[step].text + "\nGo on with a function. If the step is finished, call step_done with its result.";
@@ -228,10 +229,10 @@ Json ChatEngine::work_as_agent(Answer& a) {
             else if (times == 2) found += "\n\nThis call has come out just the same before. If nothing was changed since, you know it already: go on with what comes next, or call step_done. If something was changed, it has made no difference here.";
             const int good = lab_ran && lab.good() ? w.went_well(step) : 0; if (good > 3) found += "\n\n" + std::to_string(good) + " runs in a row have ended well, and no file was changed in between: that is checked. Call step_done now, or mend what these runs have shown to be wrong.";
             if (const int n = lab_ran && lab.good() ? w.nothing_new(step) : 0; (n > 1 || good > 5) && !think) finish_now = true; else if (n && times < 2 && good < 4) found += "\n\nAn earlier run has shown just the same, and no file was changed since: this is known. Go on with what comes next, or call step_done.";
-            found += w.strewn(); const int had = w.plan[step].rounds; if (had >= kInStep + kAhead) { w.step_done(ja ? "手数がかかりすぎたので打ち切った" : "It took too many rounds and was ended", true); w.now.a.clear(); anew = true; tell_plan(); if (w.open() < 0) w.phase = AgentWork::CHECK; save(true); continue; }
-            found += w.little_left(may.rounds); if (had >= kInStep) found += "\n\nThis step has taken " + std::to_string(had) + " rounds. Bring it to an end within " + std::to_string(kInStep + kAhead - had) + ": call step_done with what there is.";
+            found += w.strewn(); const int had = w.plan[step].rounds; if (had >= w.room(step) + kAhead) { w.step_done(ja ? "手数がかかりすぎたので打ち切った" : "It took too many rounds and was ended", true); w.now.a.clear(); anew = true; tell_plan(); if (w.open() < 0) w.phase = AgentWork::CHECK; save(true); continue; }
+            found += w.little_left(may.rounds); if (had >= w.room(step)) found += "\n\nThis step has taken " + std::to_string(had) + " rounds. Bring it to an end within " + std::to_string(w.room(step) + kAhead - had) + ": call step_done with what there is.";
         }
-        w.now.a.push_back(Json::object({{"say", s.over ? CodeTools::middle_cut(s.text, 200) : s.text}, {"result", found}})); if (!s.call.empty() && !s.over) w.now.a.back().set("call", call); else if (!s.call.empty() && s.text.empty()) w.now.a.back().set("say", "(A call that wrote the same lines over and over.)"); if (s.over) anew = true;  // what goes round in the memory is written again
+        w.now.a.push_back(Json::object({{"say", s.over ? CodeTools::middle_cut(s.text, 200) : s.text}, {"result", found}})); if (!s.call.empty() && !s.over) w.now.a.back().set("call", call); else if (!s.call.empty() && s.text.empty()) w.now.a.back().set("say", s.vain.empty() ? "(A call that wrote the same lines over and over.)" : "(A call of edit_file, broken off.)"); if (s.over && s.vain.empty()) anew = true;  // what goes round in the memory is written again
         ChatWriter x(m_.tok, fmt_.cut); x.tokens = std::exchange(pending_, {}); x.text(s.tail); if (s.call.empty()) x.add(fmt_.question(found, think, false)), x.add(fmt_.answer(think)); else x.add(fmt_.result(found, l.empty() ? ChatFormat::Call{known[0].name, "", {}, 0} : l[0], number++)), x.add(fmt_.answer(think, true)); x.flush(); next_ = std::move(x.tokens);
         if (!save(true)) return {};
     }
