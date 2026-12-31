@@ -407,10 +407,10 @@ void Qwen4::forward(State& base, const int* tokens, int n, float* logits, int n_
     for (auto& p : s.pictures) if (!p.v && p.first < s.len() + n && p.first + int64_t(p.cols) * p.rows > s.len()) throw std::runtime_error("a picture is missing");
     const bool there = card_pass_ && s.pictures.empty(); if (!there || n <= kUndo) return pass(s, tokens, n, logits, n_logits, there);
     if (wanted(s, n) > (int)s.free_slots.size()) { leave(s); spans_.clear(); make_room(s, wanted(s, n)); }  // for all of them, so that the same blocks go wherever they are read. Without the pictures of another conversation
-    const int from = n - n_logits; int a = 0;  // on the card in slices, the last one with all that can be rejected
+    const int from = n - n_logits, most = std::max(kUndo, reads_on_card()); int a = 0;  // on the card as much as it takes layer by layer, or in slices of all that can be rejected
     for (int k; a < n; a += k) {
         if (!s.fresh.empty()) accept(s, (int)s.fresh.size());
-        const bool here = reading.here(n - a); k = here ? n - a : (n - a) % kUndo ? (n - a) % kUndo : kUndo; if (on_layer && !here) on_layer(double(a) / n);
+        const bool here = reading.here(n - a); k = here ? n - a : (n - a) % most ? (n - a) % most : most; if (on_layer && !here) on_layer(double(a) / n);
         const double t = now_s(); pass(s, tokens + a, k, logits + size_t(std::max(0, a - from)) * head_.nr, std::clamp(a + k - from, 0, k), !here); reading.add(here, k, now_s() - t);
     }
     s.early = n - (int)s.fresh.size(); s.fresh.insert(s.fresh.begin(), tokens, tokens + s.early);
@@ -436,7 +436,7 @@ void Qwen4::pass(Qwen4State& s, const int* tokens, int n, float* logits, int n_l
     const int after = asides.empty() ? 0 : pieces.back().n;  // to be taken back at the end of a layer
     Work work(*this, N); add_blocks(s, n + longest); s.batch = n; if (!s.pictures.empty()) { locate(s); if (s.evicted.size() != gone) rebuild_index(s); }  // counts have moved
     const int64_t P = s.mem_len; const int D = c.dim, W = D * c.streams; ngram_start(s, tokens, n);
-    if (there) { forward_on_card(s, tokens, n, logits, n_logits); s.fresh.assign(tokens, tokens + n); for (int t = 0; t < n; t++) ws->tick(); return; }
+    if (there) { forward_on_card(s, tokens, n, logits, n_logits); s.fresh.assign(tokens + n - std::min(n, kUndo), tokens + n); for (int t = 0; t < n; t++) ws->tick(); return; }
     double t0 = now_s(); auto lap = [&](double& a) { double t = now_s(); a += t - t0; t0 = t; };
     float *all = scratch(S_RES, size_t(N) * W), *mid = scratch(S_X, size_t(N) * D), *inj = scratch(S_INJ, size_t(N) * c.streams), *y = scratch(S_Y, size_t(N) * D);
     float *cur = scratch(S_CUR, size_t(kChunk) * D), *cinj = scratch(S_BINJ, size_t(kChunk) * c.streams);

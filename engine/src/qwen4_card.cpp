@@ -54,14 +54,21 @@ struct Qwen4::OnCard : GpuExperts {
     std::unique_ptr<GpuExperts> experts; GpuPass pass; Qwen4State* at = nullptr; std::weak_ptr<char> alive;
     static GpuPass::Size size(const Qwen4& m) { return {kUndo, GpuMoe::words(m.c, (int)m.ws->dir.experts.size()), int((m.opt.context + 3) / 4), m.c.ix_budget / 4 * kUndo + 12}; }
     OnCard(Qwen4& m, const GpuPass::Size& s) : pass(*m.card, m.c, *m.ws, s, *this) {
+        // For long texts what waits between two layers takes a thirty-second of what experts could have, if that leaves them more than enough.
+        uint64_t largest = 0; for (int l = 0; l < int(m.ws->dir.experts.size()); l++) largest = std::max<uint64_t>(largest, m.ws->dir.expert_size(l));
+        const uint64_t left = m.card->left() - std::min(m.card->left(), m.opt.card_besides); const int most = int(std::min<uint64_t>(m.opt.max_batch, left / 32 / pass.waiting())) / kUndo * kUndo;
+        if (most > kUndo && left > 4 * GpuAttention::kTokens * uint64_t(m.c.top_k) * largest) try { pass.widen(most); } catch (const GpuError&) {}  // then they are read in slices
         try { auto e = std::make_unique<GpuMoe>(*m.card, *m.ws, m.c, m.card->left() - std::min(m.card->left(), m.opt.card_besides), &m.pool); for (int p : e->store.pools()) m.card_experts += p; experts = std::move(e); } catch (const GpuError&) { experts = std::make_unique<HostExperts>(*m.card, m.c, *m.ws, m.pool, m.K); }
     }
     void look(int layer, uint32_t stage, uint32_t picks, int n, uint32_t x, uint32_t record) override { experts->look(layer, stage, picks, n, x, record); }
     void supply(int layer, const GpuRun::Report& r) override { experts->supply(layer, r); }
     void compute(int layer, uint32_t picks, uint32_t record, int n, uint32_t outs) override { experts->compute(layer, picks, record, n, outs); }
+    int bring(int layer, const uint32_t* picks, int n) override { return experts->bring(layer, picks, n); }
+    void expect(int layer) override { experts->expect(layer); }
     void done(int tokens, bool whole) override { experts->done(tokens, whole); }
+    int reads() const { return dynamic_cast<GpuMoe*>(experts.get()) ? pass.wide() : 0; }  // tokens at a time, layer by layer
     Qwen4State* owner() const { return alive.expired() ? nullptr : at; }
-    static constexpr size_t kDone = GpuAttention::kBlock + 33 * 4; std::vector<uint8_t> done_blocks;  // of the latest pass: [attention][block it completed]: as GpuPass::block(), then record()
+    static constexpr size_t kDone = GpuAttention::kBlock + 33 * 4; std::vector<uint8_t> done_blocks;  // of the latest pass, or the latest slice: [attention][block it completed]: as GpuPass::block(), then record()
     void forget() { at = nullptr; alive.reset(); }
 };
 void Qwen4::Drop::operator()(OnCard* p) const { delete p; }
@@ -94,9 +101,10 @@ void Qwen4::forward_on_card(Qwen4State& s, const int* tokens, int n, float* logi
     if (halt) throw std::runtime_error("halted");
     auto& o = *card_pass_; const int64_t M = s.mem_len;
     if (auto* other = o.owner(); other != &s) { if (other) step_aside(*other); try { o.pass.open(s); } catch (const GpuError& e) { lose_card(e.what()); throw; } o.at = &s; o.alive = s.alive; }
-    std::vector<float> embed(size_t(n) * c.dim); const std::vector<uint64_t> r(tokens, tokens + n); ws->read_rows(ws->dir.embed, ws->file(), r.data(), n, embed.data(), c.dim);
-    const float* hashed = ngram_embed(s, tokens, 0, n);
-    try { o.pass.run({s.len(), M, n, n_logits, embed.data(), hashed, s.slots.data() + M / 4}, blocks(s)); }
+    float* embed = scratch(S_X, size_t(n) * c.dim); const std::vector<uint64_t> r(tokens, tokens + n); ws->read_rows(ws->dir.embed, ws->file(), r.data(), n, embed, c.dim);
+    const float* hashed = ngram_embed(s, tokens, 0, n); const GpuPass::Tokens all{s.len(), M, n, n_logits, embed, hashed, s.slots.data() + M / 4};
+    if (n > kUndo) return read_on_card(s, tokens, n, embed, hashed, logits, n_logits);
+    try { o.pass.run(all, blocks(s)); }
     catch (const GpuError& e) { lose(s, e.what()); throw; }
     catch (...) { lose(s, nullptr); throw; }
     card->did.passes++; const int done = int((M + n) / 4 - M / 4); o.done_blocks.resize(s.attn.size() * done * OnCard::kDone);  // now, as others may use the card before accept()
@@ -107,16 +115,34 @@ void Qwen4::forward_on_card(Qwen4State& s, const int* tokens, int n, float* logi
     }
 }
 
+// Many tokens. All but the last slice are accepted at once.
+int Qwen4::reads_on_card() const { return card_pass_ ? card_pass_->reads() : 0; }
+void Qwen4::read_on_card(Qwen4State& s, const int* tokens, int n, const float* embed, const float* hashed, float* logits, int n_logits) {
+    auto& o = *card_pass_; const int64_t M = s.mem_len; const int early = n - kUndo, first = int((M + early) / 4), each = int((M + n) / 4) - first; o.done_blocks.resize(s.attn.size() * each * OnCard::kDone); std::vector<std::pair<int64_t, int>> looked;
+    try {
+        o.pass.read({{s.len(), M, n, n_logits, embed, hashed, s.slots.data() + M / 4}, logits, [&](int l, int i, const uint8_t* block, const uint8_t* record) {
+            const int b = int(M / 4) + i; if (b < first) return take_block(s, l, b, block, record);
+            uint8_t* to = &o.done_blocks[(size_t(l) * each + b - first) * OnCard::kDone]; std::memcpy(to, block, GpuAttention::kBlock); std::memcpy(to + GpuAttention::kBlock, record, c.ix_dim + 2);
+        }, [&](int, int token, const std::vector<int>& slots) { for (int v : slots) if (token < early) s.use[v] += 1; else looked.push_back({M + token, v}); },
+        [&](double part) { card_sound(); if (halt) throw std::runtime_error("halted"); if (on_layer) on_layer(part); }}, blocks(s));
+    } catch (const GpuError& e) { lose(s, e.what()); throw; } catch (...) { lose(s, nullptr); throw; }
+    card->did.passes++; s.fresh.assign(tokens, tokens + early); accept_blocks(s, early); add_blocks(s, kUndo); s.looked = std::move(looked);
+}
+
 // The blocks that the first n of the latest tokens complete go to where the processor keeps them.
 void Qwen4::take_blocks(Qwen4State& s, int n) {
     if (!holds(s)) return;
     spans_.clear();  // those of another conversation; this one has no pictures
     auto& o = *card_pass_; const int first = int(s.mem_len / 4), done = int((s.mem_len + n) / 4) - first; const size_t each = o.done_blocks.size() / OnCard::kDone / std::max<size_t>(1, s.attn.size());
     for (int l = 0; l < (int)s.attn.size(); l++) for (int i = 0; i < done; i++) {
-        const int slot = s.slots[size_t(first) + i]; const uint8_t *b = &o.done_blocks[(l * each + i) * OnCard::kDone], *key = b + GpuAttention::kBlock; BlockRecord r{}; uint16_t* scale = s.attn[l].scale.as<uint16_t>() + size_t(slot) * 16;
-        std::memcpy(s.kv->create(l, slot), b, KvStore::kBlock); std::memcpy(scale, b + KvStore::kBlock, 32); std::memcpy(r.scale, scale, 32); std::memcpy(r.key, key, c.ix_dim); std::memcpy(&r.key_scale, key + c.ix_dim, 2);
-        r.sum = s.kv->sum(l, slot); index_put(s.attn[l], slot, r, first + i); s.kv->put_records(l, slot, &r, 1);
+        const uint8_t* b = &o.done_blocks[(l * each + i) * OnCard::kDone]; take_block(s, l, first + i, b, b + GpuAttention::kBlock);
     }
+}
+
+void Qwen4::take_block(Qwen4State& s, int l, int rank, const uint8_t* b, const uint8_t* key) {
+    const int slot = s.slots[size_t(rank)]; BlockRecord r{}; uint16_t* scale = s.attn[l].scale.as<uint16_t>() + size_t(slot) * 16;
+    std::memcpy(s.kv->create(l, slot), b, KvStore::kBlock); std::memcpy(scale, b + KvStore::kBlock, 32); std::memcpy(r.scale, scale, 32); std::memcpy(r.key, key, c.ix_dim); std::memcpy(&r.key_scale, key + c.ix_dim, 2);
+    r.sum = s.kv->sum(l, slot); index_put(s.attn[l], slot, r, rank); s.kv->put_records(l, slot, &r, 1);
 }
 
 bool Qwen4::guess_on_card(Qwen4State& s, int i, int token, Guess& g) {

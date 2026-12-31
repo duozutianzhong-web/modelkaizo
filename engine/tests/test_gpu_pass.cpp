@@ -46,6 +46,16 @@ std::vector<uint64_t> hashes(const Qwen4& m, const std::vector<int>& ids, int P,
     return rows;
 }
 
+struct Few : GpuExperts {  // as if the card had room for the experts of so many tokens at a time
+    GpuExperts& all; const int most; Few(GpuExperts& all, int most) : all(all), most(most) {}
+    void look(int l, uint32_t stage, uint32_t picks, int n, uint32_t x, uint32_t record) override { all.look(l, stage, picks, n, x, record); }
+    void supply(int l, const GpuRun::Report& r) override { all.supply(l, r); }
+    void compute(int l, uint32_t picks, uint32_t record, int n, uint32_t outs) override { all.compute(l, picks, record, n, outs); }
+    int bring(int l, const uint32_t* picks, int n) override { return all.bring(l, picks, std::min(n, most)); }
+    void expect(int l) override { all.expect(l); }
+    void done(int n, bool whole) override { all.done(n, whole); }
+};
+
 int main(int argc, char** argv) {
     if (argc < 3) { std::printf("needs a model and a number of tokens\n"); return 77; }
     std::string why; auto g = Gpu::open(0, 0, why); if (!g) { std::printf("%s\n", why.c_str()); return 77; }
@@ -95,6 +105,25 @@ int main(int argc, char** argv) {
             for (auto& l : s.lin) { for (Buffer* b : {&l.S, &l.k, &l.delta, &l.conv}) std::memset(b->p, 0, b->n); std::fill(l.decay.begin(), l.decay.end(), 0.0f); }
             std::memset(s.ple.p, 0, s.ple.n); if (s.ahead) std::memset(s.ahead->h.p, 0, s.ahead->h.n);
             pass.close(s); const int more = std::min<int>(1 + turn % 6, int(ids.size()) - P); if (more) { m.forward(s, &ids[P], more, nullptr, 0); m.accept(s, more); P += more; } pass.open(s);
+        }
+    }
+    if (argc > 4) {  // many tokens layer by layer, after some others; then a pass that takes some of them back. With so few places for blocks that those of its own beginning go
+        const int before = 901, L = 230, back = 5, more = 7, N = before + L + more; std::vector<int> all(N); for (int& i : all) i = int(rng() % m.ws->dir.embed.rows); const int64_t P = before; const size_t D = size_t(c.dim), E = size_t(c.ple_dim);
+        const auto first = m.new_state("", {}), whole = m.new_state("", {}); auto &a = static_cast<Qwen4State&>(*first), &b = static_cast<Qwen4State&>(*whole); std::vector<float> want(size_t(L) * V), then(size_t(more) * V), got(want), in(N * D), rows(N * E);
+        for (auto* x : {&a, &b}) for (int at = 0, k; at < before; at += k) { k = std::min(200, before - at); m.forward(*x, &all[at], k, nullptr, 0); m.accept(*x, k); } m.forward(b, &all[before], L, want.data(), L); std::vector<uint64_t> r(all.begin(), all.end()); m.ws->read_rows(m.ws->dir.embed, m.ws->file(), r.data(), N, in.data(), c.dim);
+        const auto theirs = [&](int l, int slot, uint8_t* to) { std::vector<const int8_t*> at(1024); b.kv->pin(l, &slot, 1, at.data()); std::memcpy(to, at[slot], KvStore::kBlock); b.kv->unpin(l, &slot, 1); std::memcpy(to + KvStore::kBlock, b.attn[l].scale.as<uint16_t>() + size_t(slot) * 16, 32); };
+        r = hashes(m, all, 0, N); m.ws->read_rows(m.ws->dir.ngram, m.ws->ngram_file(), r.data(), int(r.size()), rows.data(), m.ws->dir.ngram.dim);
+        std::vector<uint8_t> blocks_then(size_t(layers) * (N / 4) * GpuAttention::kBlock); const auto at_first = [&](int l, int block) { return &blocks_then[(size_t(l) * (N / 4) + block) * GpuAttention::kBlock]; };
+        for (int l = 0; l < layers; l++) for (int64_t i = 0; i < (P + L) / 4; i++) theirs(l, int(i), at_first(l, int(i)));  // the last ones change below
+        for (const int most : {1000, 40}) for (const bool cut : {false, true}) {
+            Few few(*experts, most); GpuPass pass(*g, c, *m.ws, {16, words, 1024, c.ix_budget / 4 * 16 + 12}, few); pass.widen(L); pass.open(a); int blocks = 0, wrong = 0, chose = 0; if (cut) pass.share(true) = {1, 0};
+            pass.read({{P, P, L, L, &in[before * D], &rows[before * E], slots.data() + P / 4}, got.data(), [&](int l, int i, const uint8_t* x, const uint8_t*) { blocks++; wrong += std::memcmp(x, at_first(l, int(P / 4) + i), GpuAttention::kBlock) != 0; },
+                [&](int, int, const std::vector<int>& s) { chose += int(s.size()) == c.ix_budget / 4; }, {}}, theirs);
+            const int done = int((P + L) / 4 - P / 4) * layers; const bool same = !std::memcmp(want.data(), got.data(), want.size() * 4); std::printf("%d tokens at once, experts for %d at a time: %s, %d of %d blocks, %d of them wrong, %d choices\n", L, most, same ? "same bits" : "OTHER logits", blocks, done, wrong, chose); bad += !same || blocks != done || wrong || !chose;
+            if (int(b.fresh.size()) == L) { m.accept(b, L - back); for (int i = 0; i < more; i++) all[before + L - back + i] = all[before + L + i]; r = hashes(m, all, before + L - back, more); }
+            std::vector<float> e(more * D), h(more * E); m.ws->read_rows(m.ws->dir.ngram, m.ws->ngram_file(), r.data(), int(r.size()), h.data(), m.ws->dir.ngram.dim); std::copy_n(&in[(before + L) * D], more * D, e.begin());
+            if (b.len() == P + L - back && b.fresh.empty()) m.forward(b, &all[before + L - back], more, then.data(), more);
+            pass.run({P + L - back, P + L - back, more, more, e.data(), h.data(), slots.data() + (P + L - back) / 4}, theirs); if (std::memcmp(then.data(), pass.logits(), then.size() * 4)) { std::printf("OTHER logits after %d were taken back\n", back); bad++; }
         }
     }
     std::printf("%d passes in %.1f lists each, %.1f ms, and in %.1f lists, %.1f ms; %d guesses, the same up to %.1g but for %d that looked at other blocks: %s\n", passes, double(lists[0]) / passes, time[0] * 1000 / passes, double(lists[1]) / passes, time[1] * 1000 / passes, guesses, apart, other, bad ? "NOT the same" : "same bits"); return bad != 0;

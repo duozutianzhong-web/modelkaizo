@@ -367,6 +367,23 @@ Measured with the pack of 2 bits, `--ram 5`, 4 cores with AVX-512, a server with
 | if the right ones were known | 0.65 / 1.65 / 65.0 | 1.32 / 2.32 / 80.5 | 3.22 / 4.22 / 68.3 |
 
   PCIe 4, today / 0.3 / 0.4: story 60.4 / 61.6 / 60.9, talk 76.1 / 76.3 / 75.4, code 65.8 / 69.8 / 70.2. With other costs (0.2 to 0.8 ms a guess, 0.05 to 0.5 a token) 0.3 changes stories and talk by -1 to +2%, code by +2 to +13%: only for code does today's choice go too far, as the line through the timed passes makes a further token look cheaper than the experts it brings. Not built: the gain is in one kind of three.
+- Reading a long text on the card, layer by layer instead of slice by slice (31 December). Every layer takes the whole piece, up to 2,048 tokens, in slices of 16; between two layers the streams of all tokens wait on the card (a thirty-second of what experts could have), and an expert comes once for the piece. Different experts of a layer, of 256, mean of four texts (Japanese, English, code, output of tools) [M]:
+
+| tokens | 16 | 64 | 100 | 200 | 300 | 500 | 1,000 | 2,048 |
+|---|---|---|---|---|---|---|---|---|
+| experts | 44 | 90 | 108 | 139 | 156 | 174 | 198 | 218 |
+
+  Seconds, SSD of 2.6 GB/s, PCIe 3, a card that reaches half of 448 GB/s, what RAM and card hold already taken off; from "all at the same time" to "one after the other" [C, no card measured]. 4 cores with AVX-512: measured in 2 bits [M], guessed in 8. 8 cores with AVX2: a third of the 4 here [C]:
+
+| tokens | 2 bits: 4 cores / 8 cores / card | 8 bits: 4 cores / 8 cores / card |
+|---|---|---|
+| 100 | 1.3 / 1.2 / 0.4-0.6 | 4.4 / 4.4 / 3.0-3.4 |
+| 300 | 3.1 / 2.1 / 0.7-1.3 | 6.7 / 6.7 / 5.1-6.1 |
+| 1,000 | 9.5 / 5.6 / 2.2-3.3 | 10.6 / 9.0 / 7.3-10.6 |
+| 2,048 | 18.9 / 11.3 / 4.5-6.2 | 20.8 / 12.5 / 8.8-15.6 |
+
+  At a sixth of the 448 GB/s instead, 2,048 tokens take 12 to 14 s in 2 bits and 20 to 28 s in 8: then 8 cores are faster, and `reading` goes on choosing by the clock. Slices one after the other would send 88,000 experts over the bus in 2 bits and 234,000 in 8 [R]. Most of the time on the card goes into reading weights: the fixed ones twice for each slice, as a product takes 8 inputs at a time.
+  Built, software card, the real model in 2 bits, 250 tokens: all logits have the bits of the scalar kernels, the 6,501 experts came once each [M]. While a layer computes, those of the next are read that were used most: replay, 73% of these are right with 100 tokens, 84% with 300, 88% with 2,048 [R].
 - An expert that lies in RAM and is rarely needed is not worth computing on the processor instead of sending it. AVX2, 4 threads: 0.07 ms each (1.32 MB, one input, 19 GB/s) [M] against 0.11 ms over PCIe [C]; but it is missing again the next time. Replay of the two texts, those less useful than what they would push off the card (or than 0.7 to 4 times that) computed, 0.05 ms for each layer with one [R, C]: 2,670 places 37.7 -> 37.8-38.6 ms a pass, 4,400 places 26.0 -> 26.6-27.3, 1,622 places 56.0 -> 52.8-54.0. The kernel with the card's bits would be slower than the one measured.
 
 ## 11. How many bits the experts of the main model need (29 December)

@@ -36,6 +36,12 @@ public:
 
     // In a list. The next n tokens after P: slots: those of the blocks they go to, from P / 4 on. Blocks after these are free again.
     void start(int64_t P, int n, const int32_t* slots, const Where* where = nullptr);
+    // Or many tokens, layer by layer: begin() for all of them, not in a list; then for each layer start() for up to kTokens after the other, from P on, before the same steps as else.
+    // from: a place in there() of its own, kNews bytes. back_to(): the list has stopped in this layer at the tokens from P on, and what was added for later ones is forgotten.
+    static constexpr size_t kNews = 1024;
+    void begin(int64_t P, int n, const int32_t* slots);
+    void start(int layer, int64_t P, int n, size_t from);
+    void back_to(int layer, int64_t P, int n);
     // Places are in words of the room for vectors, the vectors as product() leaves them, without gaps. remember() and query() can overlap.
     void remember(int layer, uint32_t k, uint32_t v, uint32_t ix_k);  // [n][2][256] twice, [n][128]
     void follow(int layer);  // instead of remember(), for a layer that these tokens are not for: it learns which blocks there are
@@ -43,8 +49,9 @@ public:
     void choose(int layer, uint32_t stage);
     void attend(int layer, uint32_t to, uint32_t step, bool floats = false);  // [n][heads * 256] as put_input() makes them, `step` apart
     // What the PC wants to know, with their places in back(): after run()
-    void down_choices(); std::vector<int> choice(int layer, int token);  // slots by rank. Also tells which blocks to keep on the card: call it for each token
-    void down_records(int layer); const uint8_t* record(int layer, int i) const;  // of the i-th block that these tokens complete
+    void down_choices(); std::vector<int> choice(int layer, int token) { return choice(layer, P_ + token, g_.back() + (lists_ + (size_t(layer) * kTokens + token) * s_.top) * 4); }  // slots by rank. Also tells which blocks to keep on the card: call it for each token
+    void down_choices(int layer, size_t to) { g_.down((lists_ + size_t(layer) * kTokens * s_.top) * 4, size_t(n_) * s_.top * 4, to); } std::vector<int> choice(int layer, int64_t P, const uint8_t* at);  // of the token after P, whose row lies there
+    void down_records(int layer) { down_records(layer, (records_ + size_t(layer) * 4 * 33) * 4); } void down_records(int layer, size_t to); const uint8_t* record(int layer, int i) const;  // of the i-th block that these tokens complete
     void down_block(int layer, int slot, size_t to) { g_.down_from({at_[layer].arena, block_at(layer, where_[layer][slot])}, to, kBlock); }  // one that is on the card, such as those just completed
 
 private:
@@ -52,6 +59,7 @@ private:
     void step(int shader, uint32_t mode, int layer, uint32_t x, uint32_t y = 1, uint32_t a = 0, uint32_t b = 0, uint32_t c = 0, uint32_t stage = 0);
     void write(int layer, uint32_t at, const void* from, size_t words) { g_.write({at_[layer].arena, at_[layer].at + at}, from, words * 4); }
     uint32_t block_at(int layer, int place) const { return at_[layer].at + blocks_ + uint32_t(place) * uint32_t(kBlock / 4); }
+    struct Pairs; void table(Pairs& all, int first, int last) const; void places(int layer, uint32_t* at, int first, int last);  // what start() sends for all layers, and for one
     int take(int layer, int slot, int& gone);  // a place for the block; gone: the one it takes it from, or -1
     void leave(int layer, int slot);
 
@@ -62,6 +70,8 @@ private:
     std::vector<Gpu::Block> at_; std::vector<int32_t> slots_, ranks_; int high_ = 0;     // by age; by slot
     std::vector<std::vector<int32_t>> where_, holds_; std::vector<std::vector<char>> kept_; std::vector<int> hand_;  // by layer: place of a slot, slot in a place, 1: looked at lately, 2: needed now; where to look for a free place next
     uint32_t common_ = 0; std::vector<uint32_t> alone_; int64_t P_ = 0; int n_ = 0;     // changes of the tables for all layers and for each
+    std::vector<int32_t> popped_; int had_ = 0, now_ = 0; int64_t from_ = 0;             // by the latest begin(): blocks taken back, and how many were left; how many there are at the tokens at hand; its P
+    struct Took { int64_t P; int slot, place, gone; }; std::vector<Took> took_;          // by the layer at hand since then
 };
 
 }  // namespace mk
