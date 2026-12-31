@@ -87,15 +87,18 @@ std::unique_ptr<Gpu> Gpu::open(int which, uint64_t limit, std::string& why, bool
 void Gpu::check(int32_t r, const char* what) const { if (r != SUCCESS) throw GpuError(std::string("the graphics card failed: ") + what + " (" + std::to_string(r) + ")"); }
 
 void Gpu::start(uint64_t limit, bool direct) {
-    f_.GetPhysicalDeviceProperties(card_, &properties_); Memory2 m; f_.GetPhysicalDeviceMemoryProperties2(card_, &m); memory_ = m.memory;
-    limit_ = limit ? limit : info_.free / 10 * 8; range_ = std::min<uint64_t>(properties_.max_range, uint64_t(1) << 32) / 4096 * 4096;
+    AllocationLimits most; Properties2 p; p.next = &most; f_.GetPhysicalDeviceProperties2(card_, &p); properties_ = p.properties; Memory2 m; f_.GetPhysicalDeviceMemoryProperties2(card_, &m); memory_ = m.memory;
+    limit_ = limit ? limit : info_.free / 10 * 8; range_ = std::min({uint64_t(properties_.max_range), most.max_bytes, uint64_t(1) << 32}) / 4096 * 4096;
     uint32_t n = 0; f_.GetPhysicalDeviceQueueFamilyProperties(card_, &n, nullptr); std::vector<QueueFamily> q(n); f_.GetPhysicalDeviceQueueFamilyProperties(card_, &n, q.data());
     int best = -1; for (uint32_t i = 0; i < n; i++) if ((q[i].flags & 2) && q[i].count && (best < 0 || ((q[best].flags & 1) && !(q[i].flags & 1)))) best = int(i);  // rather one that does not draw the screen
     if (best < 0) throw GpuError("it cannot compute");
     family_ = uint32_t(best); clock_bits_ = q[best].tick_bits > 63 ? ~uint64_t(0) : (uint64_t(1) << q[best].tick_bits) - 1;
     int other = -1; for (uint32_t i = 0; i < n; i++) if ((q[i].flags & 4) && !(q[i].flags & 3) && q[i].count) other = int(i);  // one that only copies, else a second one like the first
     const bool twin = other < 0 && q[best].count > 1; families_[0] = family_; families_[1] = other < 0 ? family_ : uint32_t(other);
-    const float priority[2] = {1, 1}; const QueueCreate qc[2] = {{.family = family_, .count = twin ? 2u : 1u, .priority = priority}, {.family = families_[1], .count = 1, .priority = priority}}; std::vector<const char*> ext; if (info_.dot) ext.push_back("VK_KHR_shader_integer_dot_product"); const bool foreign = direct && has(f_, card_, "VK_EXT_external_memory_host"); if (foreign) ext.push_back("VK_EXT_external_memory_host"); DotFeatures dot; dot.dot = 1;
+    const float priority[2] = {1, 1}; const QueueCreate qc[2] = {{.family = family_, .count = twin ? 2u : 1u, .priority = priority}, {.family = families_[1], .count = 1, .priority = priority}}; std::vector<const char*> ext; if (info_.dot) ext.push_back("VK_KHR_shader_integer_dot_product"); const ForeignAsk ask{.usage = kSource | kTarget}; ForeignAnswer answer;
+    bool foreign = direct && has(f_, card_, "VK_EXT_external_memory_host"); if (foreign) f_.GetPhysicalDeviceExternalBufferProperties(card_, &ask, &answer), foreign = answer.can & 4 || info_.kind == 4;  // a program that acts as a card may leave out that it can: try_direct() finds out
+    if (foreign) ext.push_back("VK_EXT_external_memory_host");
+    DotFeatures dot; dot.dot = 1;
     DeviceCreate dc{.next = info_.dot ? &dot : nullptr, .queues = other < 0 ? 1u : 2u, .queue = qc, .extensions = uint32_t(ext.size()), .extension = ext.data()}; check(f_.CreateDevice(card_, &dc, nullptr, &device_), "start");
     bool all = true;
 #define MK_X(name, result, args) f_.name = reinterpret_cast<decltype(f_.name)>(f_.GetDeviceProcAddr(device_, "vk" #name)); all = all && f_.name;
@@ -141,7 +144,7 @@ Gpu::Room Gpu::take(uint64_t bytes, Flags usage, Flags must, Flags should) {
     if (plan_) return r;
     BufferCreate c{.size = bytes, .usage = usage}; if (own && families_[0] != families_[1]) c.sharing = 1, c.families = 2, c.family = families_; if (const int32_t e = f_.CreateBuffer(device_, &c, nullptr, &r.buffer); e != SUCCESS) { r.buffer = 0; drop(r); check(e, "buffer"); }
     Needs n; f_.GetBufferMemoryRequirements(device_, r.buffer, &n);
-    int kind = -1; for (const Flags want : {must | should, must}) for (uint32_t i = 0; kind < 0 && i < memory_.types; i++) if ((n.types >> i & 1) && (memory_.type[i].flags & want) == want) kind = int(i);
+    int kind = -1; for (const Flags want : {must | should, must}) for (uint32_t i = 0; kind < 0 && i < memory_.types; i++) if ((n.types >> i & 1) && usual(i, want)) kind = int(i);
     Allocate a{.size = n.size, .kind = uint32_t(kind)}; int32_t e = kind < 0 ? -1 : f_.AllocateMemory(device_, &a, nullptr, &r.memory);
     if (e == SUCCESS) e = f_.BindBufferMemory(device_, r.buffer, r.memory, 0), r.cached = memory_.type[kind].flags & kCached;
     if (e == SUCCESS && (must & kSeen)) e = f_.MapMemory(device_, r.memory, 0, ~uint64_t(0), 0, &r.host);
@@ -197,7 +200,7 @@ bool Gpu::look_at(size_t i) {
     const uintptr_t first = (seen_from_ / kPiece + i) * kPiece, from = std::max(first, seen_from_), end = std::min(first + kPiece, seen_end_); ForeignNeeds can; ForeignBuffer as;
     if (foreign_(device_, 0x80, reinterpret_cast<void*>(from), &can) != SUCCESS) return refuse("the driver does not take it");
     BufferCreate c{.next = &as, .size = end - from, .usage = kSource | (returns_ ? kTarget : 0)}; if (families_[0] != families_[1]) c.sharing = 1, c.families = 2, c.family = families_; if (f_.CreateBuffer(device_, &c, nullptr, &r.buffer) != SUCCESS) { r.buffer = 0; return refuse("no buffer"); }
-    Needs n; f_.GetBufferMemoryRequirements(device_, r.buffer, &n); int kind = -1; for (uint32_t k = memory_.types; k-- > 0;) if ((n.types & can.types) >> k & 1 && (memory_.type[k].flags & (kSeen | kInStep)) == (kSeen | kInStep)) kind = int(k);
+    Needs n; f_.GetBufferMemoryRequirements(device_, r.buffer, &n); int kind = -1; for (uint32_t k = memory_.types; k-- > 0;) if ((n.types & can.types) >> k & 1 && usual(k, kSeen | kInStep)) kind = int(k);
     Foreign in{.at = reinterpret_cast<void*>(from)}; Allocate a{.next = &in, .size = end - from, .kind = uint32_t(kind)};
     if (kind >= 0 && n.size <= end - from && f_.AllocateMemory(device_, &a, nullptr, &r.memory) != SUCCESS) r.memory = 0;
     if (!r.memory || f_.BindBufferMemory(device_, r.buffer, r.memory, 0) != SUCCESS) { drop(r); return refuse("the driver takes no more"); }
