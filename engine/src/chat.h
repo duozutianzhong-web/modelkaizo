@@ -38,6 +38,7 @@
 
 namespace mk {
 
+extern double kFar;  // 25, in the program for tests less
 class ChatEngine {
 public:
     static const std::vector<Function> kFunctions; static const char* const kUse;  // what the model can do to search the web, and when it is to
@@ -191,6 +192,8 @@ private:
     void convert(const Room& r, const Json& messages);
     void open(const Room& r, const Json& messages);
     void store(bool whole = false);  // whole: even if little would have to be read again
+    void hold();  // in the middle of an answer: what is known now, if it took long to read
+    std::vector<int> rest_of(const Room& r, Json& messages, size_t step, const std::vector<int>& before) const;
     bool reopen(bool in_thought);  // takes back the end of the last reply; false: nothing would be left to run
     void render(ChatWriter& w, const Room& r, const Json& messages, size_t from, bool think, const std::string& told = "", const std::vector<Function>& known = {}) const;  // told, known: what goes with the first question
     std::string recall(const std::string& text, Json& shown);

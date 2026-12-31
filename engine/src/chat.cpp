@@ -46,6 +46,7 @@ constexpr int kMostSaid = 400, kLongNote = 2000; constexpr size_t kKnown = 20000
 constexpr const char* kKeeping = "/.keep";  // in the folder of a conversation: its memory files while that goes on
 constexpr int kCode = 1 << 27;          // in the notes of a turn: the model was told of the small PC
 constexpr double kWait = 3;              // seconds of reading again that are not worth a saved state
+double kFar = 25;                        // nor in the middle of an answer
 constexpr uint64_t kRoom = 1000000000;   // bytes for the states of conversations that are not open; those that take over a minute to read again stay regardless
 
 const std::vector<Function> ChatEngine::kFunctions = {
@@ -907,6 +908,22 @@ void ChatEngine::store(bool whole) {
     }
     std::sort(old.begin(), old.end(), [](auto& a, auto& b) { return a.used < b.used; });
     for (auto& o : old) { if (sum <= kRoom) break; forget(o.path); sum -= o.bytes; }
+}
+
+void ChatEngine::hold() {
+    if (!st_->pictures.empty() || st_->len() - kept_ <= reading_ * kFar) return;
+    try { const int64_t n = st_->len(); m_.save(*st_, open_.dir + "/state-" + std::to_string(n), open_.vault); kept_ = n; chosen_ = st_->choices(); std::error_code ec; for (int64_t x : saved(open_.dir)) if (x > before_ && x < n) fs::remove(fs_path(open_.dir + "/state-" + std::to_string(x)), ec); }
+    catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); }
+}
+// The last message as the next question finds it, from its step `step` on; `before`: what the model has read and written up to there. Empty if the two do not fit together.
+std::vector<int> ChatEngine::rest_of(const Room& r, Json& msgs, size_t step, const std::vector<int>& before) const {
+    const auto tokens = [&](Json m) { std::swap(msgs.a.back(), m); ChatWriter w(m_.tok, fmt_.cut); render(w, r, msgs, msgs.a.size() - 1, false); std::swap(msgs.a.back(), m); w.take_tail(); return std::move(w.tokens); };
+    const Json last = msgs.a.back(); const std::vector<int> all = tokens(last); std::vector<int> from; const Json* l = last.find("steps"); if (step && (!l || step >= l->a.size())) return {};
+    if (step) { Json cut = last, some = Json::array(); some.a.assign(l->a.begin(), l->a.begin() + step); cut.set("steps", some); from = tokens(cut); }
+    if (from.size() >= all.size() || !std::equal(from.begin(), from.end(), all.begin())) return {};
+    for (size_t n = std::min(all.size() - 1, from.size() + 16); n && n >= from.size(); n--)  // the beginning of the reply was read already
+        if (const size_t k = std::min<size_t>(n, 24); k <= before.size() && std::equal(all.begin() + n - k, all.begin() + n, before.end() - k)) return {all.begin() + n, all.end()};
+    return {};
 }
 
 bool ChatEngine::see(const std::vector<int>& t, int from, int n, const Emit& emit) {
@@ -1892,6 +1909,7 @@ Json ChatEngine::answer(Answer& a) {
         ChatWriter x(m_.tok, fmt_.cut); x.tokens = std::move(l); x.text(e.take_tail()); x.add(fmt_.question(what, false, false)); x.add(fmt_.answer(false)); x.flush(); return std::move(x.tokens);
     };
     brought_.clear(); given_ = 0; nobody_ = false; eat_ = {}; opening_.clear();
+    std::pair<int64_t, size_t> sound{-1, 0};  // up to where nothing of this answer was cut away again: so many tokens, and so many steps
     for (int round = begun;; round++) {  // the model may ask for searches before it answers
         size_t had = sources.a.size(); in_vault.clear(); spared.reset();
         // One address in the question is to be opened, but the model writes it: what the user typed is never sent by the program. With several the model chooses the function.
@@ -1921,7 +1939,8 @@ Json ChatEngine::answer(Answer& a) {
             x.flush(); if (!pending_.empty() || asked_notes == 2) pending_.insert(pending_.end(), x.tokens.begin(), x.tokens.end()); else if (!x.tokens.empty()) run(x.tokens, lg.data(), emit);  // stopped: the reply begins all the same
         }
         read_s += took; read_n += (int)t.size(); if (has_read && !stop_) has_read((int)t.size(), took - seeing_); if (t.size() >= 200 && !stop_) reading_ += 0.5 * (double(t.size()) / (took - seeing_) - reading_);
-        const bool goes = a.more && round == begun; if (!goes) { said_at = said.size(); thought_at = thought.size(); }
+        const bool goes = a.more && round == begun; if (!goes && !trimmed && !remade && !stop_ && !asking && pending_.empty()) { sound = {st_->len(), steps.a.size()}; if (!story) hold(); }
+        if (!goes) { said_at = said.size(); thought_at = thought.size(); }
         std::string batch = round == begun && !asking ? std::exchange(plan, "") : "", rest, held; const auto part_now = asking ? ReplyReader::CALL : (goes ? in_thought : ponder && !(round && fmt_.goes_on)) ? ReplyReader::THOUGHT : ReplyReader::TEXT;
         ReplyReader reader(fmt_, part_now, functions(tools ? may : 0), goes || !batch.empty()); bool thinking = reader.part() == ReplyReader::THOUGHT; int cut = -1, late = 0; natural = false; Utf8Stream u8; const double t1 = now_s(); double told = t1;
         const auto show_lines = [&](bool all) { Respoken r = respoken(in_lines, said.substr(said_at), all); const std::string s = renewed(r) ? r.text : "";
@@ -2253,8 +2272,17 @@ Json ChatEngine::answer(Answer& a) {
     }
     const auto done = [&] { return Json::object({{"type", "done"}, {"stopped", !natural}, {"more", more}, {"hurried", hurried}, {"repeats", repeats}, {"thoughts", thoughts}, {"thought_seconds", thought_s}, {"tokens", made}, {"seconds", gen_s}, {"read_tokens", read_n}, {"read_seconds", read_s}, {"used", st_->mem_len}, {"total", st_->len()}, {"ram", (double)rss_bytes()}}); };
     Json last = reply(false); if (natural && (talk.anew || talk.amends) && !unchanged && !repeats) { if (talk.amends) last.set("amended", true); notes_follow(msgs.a.size(), last, Copies::story(last)); }
-    if (repeats || remade || trimmed) { if (!put(last)) return {}; const Json r = done(); close(); return r; }  // what the model has read holds what was cut away: the next question reads the conversation as it is
-    msgs.a.push_back(std::move(last)); covered_ = msgs.a.size(); Turn turn; turn.from = before_; turn.notes = {(int)covered_, mark(msgs, covered_), effort_ | told_ << 4 | (able_ & 15) << 28 | (able_ & CODE ? kCode : 0), rules_, rules_at_, (int)pending_.size()}; for (auto& r : reminders_) for (int x : {r.from, r.to, r.at}) turn.notes.push_back(x);
+    Turn turn; turn.from = before_; const auto sign = [&](size_t unread) { covered_ = msgs.a.size(); turn.notes = {(int)covered_, mark(msgs, covered_), effort_ | told_ << 4 | (able_ & 15) << 28 | (able_ & CODE ? kCode : 0), rules_, rules_at_, (int)unread}; for (auto& r : reminders_) for (int x : {r.from, r.to, r.at}) turn.notes.push_back(x); };
+    if (repeats || remade || trimmed) {  // what the model has read holds what was cut away: the next question reads the conversation as it is
+        if (!put(last)) return {}; const Json r = done();
+        // But only from there on. After an order that took 20,000 tokens, all of them were read again before anything was done for 「進めろ」: four minutes.
+        if (sound.first >= before_ && !story && !talk.anew && !talk.amends && st_->pictures.empty()) {
+            msgs.a.push_back(std::move(last)); turn.tokens.assign(st_->tokens.begin() + before_, st_->tokens.begin() + sound.first);
+            if (const std::vector<int> rest = rest_of(here, msgs, sound.second, turn.tokens); !rest.empty()) { turn.tokens.insert(turn.tokens.end(), rest.begin(), rest.end()); sign(rest.size()); log_.add(turn); }
+        }
+        close(); return r;
+    }
+    msgs.a.push_back(std::move(last)); sign(pending_.size());
     const int64_t len = st_->len(); if (before_ < len) turn.tokens.assign(st_->tokens.begin() + before_, st_->tokens.end());
     turn.tokens.insert(turn.tokens.end(), pending_.begin() + std::max<int64_t>(0, before_ - len), pending_.end());
     log_.add(turn); logged_ = before_ + (int64_t)turn.tokens.size(); if (!keep(a, chat)) return {};

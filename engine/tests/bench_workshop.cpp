@@ -13,13 +13,14 @@
 #include <sstream>
 #include <thread>
 
+#include "chat.h"
 #include "workshop.h"
 
 namespace fs = std::filesystem;
 namespace mk {
 struct Workshop::Inside { std::string folder; std::function<void(uint64_t)> lend; std::mutex one; WorkshopRules rules; std::string is = "ready"; };
 Workshop::Workshop(std::string folder, std::function<void(uint64_t)> lend) : in_(new Inside) {
-    in_->folder = std::move(folder); in_->lend = std::move(lend); const char* e = std::getenv("MK_BENCH"); const std::string how = e ? e : ""; if (how == "none") in_->is = "none"; if (how == "ask") in_->rules.use = WorkshopRules::Ask; if (how == "never") in_->rules.use = WorkshopRules::Never;
+    in_->folder = std::move(folder); in_->lend = std::move(lend); if (const char* f = std::getenv("MK_FAR")) kFar = std::atof(f); const char* e = std::getenv("MK_BENCH"); const std::string how = e ? e : ""; if (how == "none") in_->is = "none"; if (how == "ask") in_->rules.use = WorkshopRules::Ask; if (how == "never") in_->rules.use = WorkshopRules::Never;
 }
 Workshop::~Workshop() = default;
 Workshop::State Workshop::state() const { State s; s.is = in_->is; s.rules = in_->rules; return s; }
