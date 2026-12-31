@@ -233,14 +233,18 @@ int main(int argc, char** argv) try {
             while (yes - no > 4096) { q.cache = (no + yes) / 2; try { open_model(q); yes = q.cache; } catch (const std::exception&) { no = q.cache; } }
             q.cache = yes; small = open_model(q); auto run = [&](State& r, int from, int to) { for (int i = from; i < to; i += 24) small->forward(r, &ids[i], std::min(24, to - i), lg.data(), 1); };
             auto go_on = [&](State& r) { std::vector<int> y; for (int i = 0; i < 12; i++) { y.push_back(argmax(lg.data(), m.vocab)); small->forward(r, &y.back(), 1, lg.data(), 1); } return y; };
-            auto x = small->new_state(dir + "/x", Vault()), y = small->new_state(dir + "/y", Vault()); const int most = small->ws->guests(), half = n / 2; run(*x, 0, half); run(*y, 0, n / 3); const int left = small->ws->guests(); y.reset(); run(*x, half, n);
+            const auto guests = [&](State& r) { small->save(r, dir + "/x.state", Vault()); return small->ws->guests(); };  // not those in the place of what is on a card
+            auto x = small->new_state(dir + "/x", Vault()), y = small->new_state(dir + "/y", Vault()); const int most = small->ws->guests(), half = n / 2; run(*x, 0, half); run(*y, 0, n / 3); const int left = guests(*y); y.reset(); run(*x, half, n);
             std::printf("  %d experts in the memory of two conversations, then %d\n", most, left); check("lending attention memory leaves no trace", most > left && go_on(*x) == want);
             // The same with a long conversation, which needs the memory of the index too. Here nothing is lent, as all experts fit into the cache.
             q.context = 16384; q.kv_ram = o.kv_ram; small = open_model(q); q.cache = o.cache; auto large = open_model(q); auto z = large->new_state(dir + "/z", Vault()); const int part = n / 3 / 4 * 4; auto far = [&](Model& w, State& r) { w.stretch(r, 15000, 1); for (int i = part; i < n; i += 24) w.forward(r, &ids[i], std::min(24, n - i), lg.data(), 1); std::vector<int> y; for (int i = 0; i < 12; i++) { y.push_back(argmax(lg.data(), m.vocab)); w.forward(r, &y.back(), 1, lg.data(), 1); } return y; };
             large->forward(*z, ids.data(), part, lg.data(), 1); const auto wanted = far(*large, *z);
-            x = small->new_state(dir + "/x", Vault()); const int before = small->ws->guests(); run(*x, 0, part); const int some = small->ws->guests(); const auto got = far(*small, *x); const int after = small->ws->guests();
+            x = small->new_state(dir + "/x", Vault()); const int before = small->ws->guests(); run(*x, 0, part); const int some = guests(*x); const auto got = far(*small, *x); const int after = guests(*x);
             std::printf("  %d experts in the memory of a long conversation, %d after the first tokens, then %d\n", before, some, after); check("lending the memory of the index leaves no trace", some > after && got == wanted);
             small.reset(); x.reset();  // in this order too
+            q.context = 1024; q.cache = yes; q.besides = 1 << 20; small = open_model(q); small->look(false); x = small->new_state(dir + "/x", Vault()); int held[3];  // so does the RAM for pictures, and with a card what it has of the conversation itself, until that is saved
+            run(*x, 0, half); held[0] = small->ws->guests(); small->look(true); held[1] = small->ws->guests(); held[2] = guests(*x); run(*x, half, n - 24); small->look(false); run(*x, n - 24, n);
+            std::printf("  %d experts in the RAM for pictures, %d in that of what the card has\n", held[0] - held[1], held[1] - held[2]); check("lending the RAM for pictures leaves no trace", held[0] > held[1] && go_on(*x) == want);
         }
         if (m.ws->slots()) {  // with as few places of our own as it opens with, experts are pushed out, asked for again and then computed where the system keeps the file
             Options q = o; q.spare = true; q.context = 256; q.kv_ram = 1; uint64_t no = 0, yes = m.ws->cache_bytes(); while (yes - no > 4096) { q.cache = (no + yes) / 2; try { open_model(q); yes = q.cache; } catch (const std::exception&) { no = q.cache; } }

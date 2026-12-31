@@ -288,6 +288,7 @@ private:
     uint64_t eyes_mark_ = 0;                        // which file it is
     std::deque<ChatWriter::Picture> unseen_;        // pictures among the tokens that have not been run yet
     std::vector<ChatWriter::Picture> read_;         // those of the pictures in st_, in the same order
+    void seen() { if (sights_.empty()) m_.look(false); }
     std::deque<Sight> sights_;                      // what the model is about to read of them: of the pictures in st_ that still have a `v`, in this order
     bool see(const std::vector<int>& t, int from, int n, const Emit& emit);  // prepares the pictures that begin among these tokens; false: stopped
     size_t covered_ = 0;        // messages contained in st_ + pending_

@@ -185,7 +185,7 @@ static std::vector<std::string> names(const std::string& dir, bool needed = true
 static bool exists(const std::string& path) { return fs::exists(fs_path(path)); }
 static bool missing(const std::string& path) { return places::missing(fs_path(path)); }
 ChatEngine::ChatEngine(Model& m, const std::string& dir, WebSearch web, const std::string& sight) : m_(m), dir_(dir), bin_(dir), web_(std::move(web)) {
-    if (!sight.empty()) { eyes_ = open_vision(sight, m.pool); eyes_->use(m.card.get()); eyes_mark_ = mark_of(sight); }
+    if (!sight.empty()) { eyes_ = open_vision(sight, m.pool); eyes_->use(m.card.get()); eyes_mark_ = mark_of(sight); } seen();
     if (eyes_ && (eyes_->dim() != m.sees() || m.tok.special("<|image_pad|>") < 0)) throw std::runtime_error("画像を読むファイルがこのモデルに合いません");
     auto& t = m.tok; const auto& d = m.ws->dir;
     fmt_ = ChatFormat::of(d, t);
@@ -315,6 +315,7 @@ void ChatEngine::save_seen(const Room& r, const std::string& id, uint64_t key, c
 }
 // The picture `id` as the model sees it, from what is kept or by looking at it now. Empty: stopped by `watch`.
 Sight ChatEngine::look(const Room& r, const std::string& id, const Vision::Watch& watch) const {
+    m_.look(true);
     std::string s; const Json head = file_head(file_path(r, id), r.vault, &s); const int w = (int)head.num("width"), h = (int)head.num("height"); const size_t at = s.find('\n') + 1;
     if (!at || w < 1 || h < 1 || s.size() - at != size_t(w) * h * 3) throw std::runtime_error("画像を読めません");
     const uint64_t parts[] = {digest(s.data() + at, s.size() - at), uint64_t(w), uint64_t(h), eyes_mark_}, key = digest(parts, sizeof parts); Sight v; if (load_seen(r, id, key, v)) return v;
@@ -383,7 +384,7 @@ void ChatEngine::look_ahead(std::unique_lock<std::mutex>& l) {
         for (auto& a : waiting_) if (home(a->owner) + "/" + a->id == looking_in_.dir && now_s() - told > 0.5) { told = now_s(); a->tell(Json::object({{"type", "seeing"}, {"done", part}, {"total", std::max(1, a->pictures)}})); }
         return false;
     };
-    try { Working working; if (exists(w.file)) look(w.front, w.id, watch); } catch (const std::exception& e) { failed = true; std::fprintf(stderr, "%s\n", e.what()); }
+    try { Working working; if (exists(w.file)) look(w.front, w.id, watch); seen(); } catch (const std::exception& e) { failed = true; std::fprintf(stderr, "%s\n", e.what()); }
     l.lock(); storing_ = false; stored_.notify_all();
     if (missing(w.file) && !missing(seen_file(w.file))) {  // a question has taken the picture along meanwhile, or it was removed
         if (!looking_in_.dir.empty() && !missing(file_path(looking_in_, w.id))) move_seen(w.front, looking_in_, w.id);
@@ -771,7 +772,7 @@ void ChatEngine::work() {
 // Of a saved state that cannot be used; most messages begin with the name of the file.
 static void tell(const std::string& file, const std::exception& e) { const std::string s = e.what(); std::fprintf(stderr, "%s\n", s.find(file) == std::string::npos ? (file + ": " + s).c_str() : s.c_str()); }
 void ChatEngine::close() {
-    const std::string p = unasked_ ? open_.dir : ""; unasked_ = false; st_.reset(); open_ = {}; unseen_.clear(); sights_.clear(); begun_.clear();
+    const std::string p = unasked_ ? open_.dir : ""; unasked_ = false; st_.reset(); open_ = {}; unseen_.clear(); sights_.clear(); seen(); begun_.clear();
     if (!p.empty() && missing(p + "/chat.json")) discard(p);  // nothing has been asked there
 }
 // Only needed when the saved state is missing: rebuilds the conversation's tokens from its text.
@@ -939,7 +940,7 @@ bool ChatEngine::see(const std::vector<int>& t, int from, int n, const Emit& emi
             if (now_s() - told > 0.5) { told = now_s(); emit(Json::object({{"type", "seeing"}, {"done", double(seen_) + part}, {"total", seen_ + int64_t(unseen_.size())}})); }
             return stop_.load();
         }));
-        if (sights_.back().v.empty()) { sights_.pop_back(); return false; }
+        if (sights_.back().v.empty()) { sights_.pop_back(); seen(); return false; }
         seeing_ += now_s() - t0; const Sight& v = sights_.back(); if (v.tokens() != unseen_.front().tokens) throw std::runtime_error("画像を読めません");
         read_.resize(st_->pictures.size()); read_.push_back(unseen_.front()); st_->pictures.push_back({start + i, v.cols, v.rows, v.v.data()}); unseen_.pop_front(); seen_++; i += v.tokens();
     }
@@ -967,7 +968,7 @@ void ChatEngine::read_tokens(const std::vector<int>& t, float* logits, const Emi
         if (i + k == n && !along_.asides.empty()) { along_.answers.resize(along_.asides.size() * m_.vocab_out()); if (!m_.forward_asking(*st_, &t[i], k, logits, along_.asides, along_.answers.data())) along_.answers.clear(), m_.forward(*st_, &t[i], k, logits, 1); }
         else m_.forward(*st_, &t[i], k, logits, i + k == n);
         i += k; doing_.done = i;
-        for (auto& p : st_->pictures) if (p.v && p.first + int64_t(p.cols) * p.rows <= st_->len() + (int64_t)st_->fresh.size()) { p.v = nullptr; sights_.pop_front(); }  // read to the end: not all of a question's pictures at once
+        for (auto& p : st_->pictures) if (p.v && p.first + int64_t(p.cols) * p.rows <= st_->len() + (int64_t)st_->fresh.size()) { p.v = nullptr; sights_.pop_front(); seen(); }  // read to the end: not all of a question's pictures at once
         if (i < n && now_s() - told > 0.2) { told = now_s(); emit(Json::object({{"type", "reading"}, {"done", i}, {"total", n}})); }
         if (i < n && stop_) { m_.accept(*st_, (int)st_->fresh.size()); pending_.assign(t.begin() + i, t.end()); return; }
     }

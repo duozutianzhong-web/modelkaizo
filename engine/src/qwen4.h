@@ -34,7 +34,7 @@ struct Qwen4State : BlockState {
         Buffer k, delta; std::vector<float> decay;     // the updates of the latest two groups: [head][group & 1][token]
         Buffer conv; int held = 0;                     // recent inputs of the short convolution
     };
-    std::vector<Linear> lin;
+    std::vector<Linear> lin; Idle rest;  // rest: in place of the buffers of `lin`, which are not there while the card has the conversation
     Buffer ple; int ple_held = 0;  // recent inputs of the n-gram convolution
     std::unique_ptr<Ahead> ahead;
     bool lost = false;  // it was on the graphics card when a pass there broke off: what is here is older than its tokens
@@ -97,6 +97,7 @@ private:
     void ngram_start(const Qwen4State& s, const int* tokens, int n);
     const float* ngram_embed(const Qwen4State& s, const int* tokens, int at, int n);  // [n][ple_dim]
     void ple(Qwen4State& s, const int* tokens, int at, int n, float* res);
+    void make(Qwen4State::Linear& l) const;  // its buffers
     void settle(Qwen4State::Linear& l, int drop) const;
     void fold(Qwen4State::Linear& l, int h, int64_t len) const;  // takes the groups that are complete within `len` tokens into the matrix of head h; then base is len / kGroup
     void settle_ple(Qwen4State& s, int drop) const;
