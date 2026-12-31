@@ -56,9 +56,10 @@ struct Qwen4::OnCard : GpuExperts {
     OnCard(Qwen4& m, const GpuPass::Size& s) : pass(*m.card, m.c, *m.ws, s, *this) {
         // For long texts what waits between two layers takes a thirty-second of what experts could have, if that leaves them more than enough.
         uint64_t largest = 0; for (int l = 0; l < int(m.ws->dir.experts.size()); l++) largest = std::max<uint64_t>(largest, m.ws->dir.expert_size(l));
-        const uint64_t left = m.card->left() - std::min(m.card->left(), m.opt.card_besides); const int most = int(std::min<uint64_t>(m.opt.max_batch, left / 32 / pass.waiting())) / kUndo * kUndo;
+        const uint64_t ground = align_up(GpuPass::remembers(*m.card, m.c, s), kPage), taken = m.opt.card_besides + ground; std::optional<Gpu::Block> at; const auto free = [&] { return m.card->left() - std::min(m.card->left(), taken); }; const uint64_t left = free(); const int most = int(std::min<uint64_t>(m.opt.max_batch, left / 32 / pass.waiting())) / kUndo * kUndo;
         if (most > kUndo && left > 4 * GpuAttention::kTokens * uint64_t(m.c.top_k) * largest) try { pass.widen(most); } catch (const GpuError&) {}  // then they are read in slices
-        try { auto e = std::make_unique<GpuMoe>(*m.card, *m.ws, m.c, m.card->left() - std::min(m.card->left(), m.opt.card_besides), &m.pool); for (int p : e->store.pools()) m.card_experts += p; experts = std::move(e); } catch (const GpuError&) { experts = std::make_unique<HostExperts>(*m.card, m.c, *m.ws, m.pool, m.K); }
+        try { auto e = std::make_unique<GpuMoe>(*m.card, *m.ws, m.c, free(), &m.pool, ground); for (int p : e->store.pools()) m.card_experts += p; m.card_experts -= m.card_lent = e->store.lent(); at = e->store.ground(); experts = std::move(e); } catch (const GpuError&) { experts = std::make_unique<HostExperts>(*m.card, m.c, *m.ws, m.pool, m.K); }
+        pass.settle(at);
     }
     void look(int layer, uint32_t stage, uint32_t picks, int n, uint32_t x, uint32_t record) override { experts->look(layer, stage, picks, n, x, record); }
     void supply(int layer, const GpuRun::Report& r) override { experts->supply(layer, r); }
@@ -67,6 +68,7 @@ struct Qwen4::OnCard : GpuExperts {
     void count(int layer, const uint32_t* picks, int n) override { experts->count(layer, picks, n); }
     void expect(int layer) override { experts->expect(layer); }
     void done(int tokens, bool whole) override { experts->done(tokens, whole); }
+    void lend(const GpuAttention::Used& used) override { experts->lend(used); }
     int reads() const { return dynamic_cast<GpuMoe*>(experts.get()) ? pass.wide() : 0; }  // tokens at a time, layer by layer
     Qwen4State* owner() const { return alive.expired() ? nullptr : at; }
     static constexpr size_t kDone = GpuAttention::kBlock + 33 * 4; std::vector<uint8_t> done_blocks;  // of the latest pass, or the latest slice: [attention][block it completed]: as GpuPass::block(), then record()

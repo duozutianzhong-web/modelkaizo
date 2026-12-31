@@ -19,8 +19,8 @@ void main() {
     if (stopped()) return;
     const uint slot = gl_GlobalInvocationID.x, all = gl_NumWorkGroups.x * 64; for (uint i = slot; i < p.n * CHOICES; i += all) b[CHOICE + i] = 0;
     if (slot >= p.high) return;
-    const uint rank = w[p.at + RANK + slot]; const float scale = on_card(SCALE + slot);  // rank: of a free slot the largest number
-    uint k[32]; if (rank < (p.P + p.n) / 4) for (uint i = 0; i < 32; i++) k[i] = w[p.at + slot / 16 * 512 + i * 16 + slot % 16] ^ 0x80808080u;
+    const uint rank = w[in_table(RANK, slot)], keys = table_of(slot) + slot % 1024 / 16 * 512 + slot % 16; const float scale = uintBitsToFloat(w[in_table(SCALE, slot)]);  // rank: of a free slot the largest number
+    uint k[32]; if (rank < (p.P + p.n) / 4) for (uint i = 0; i < 32; i++) k[i] = w[keys + i * 16] ^ 0x80808080u;
     for (uint t = 0; t < p.n; t++) {
         uint key = 0;
         if (rank < (p.P + t + 1) / 4) {
