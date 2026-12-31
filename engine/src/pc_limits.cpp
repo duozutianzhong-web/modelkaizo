@@ -23,7 +23,7 @@ struct {
     std::vector<Limit> all{{.name = "ram", .called = "メモリ", .unit = "GB", .again = true}, {.name = "threads", .called = "CPU", .unit = "コア", .whole = true}, {.name = "gpu", .called = "GPU", .unit = "GB", .least = graphics::kLeast, .again = true}, {.name = "spare", .called = "空いているメモリの利用", .unit = "", .again = true}};  // named as in the settings
     bool spare = false; double file = 0;  // whether the model was opened so, and how large its file is
     bool left = false;  // the next start is without the card
-    bool on = false, ready = false, looked = false; double used = 0; std::string no_card, was, say, view; graphics::Card card; int number = -1;  // on: the model is there; no_card: why there is none; was: gpu= before what is tried now; view: how far the model sees if that is not far. say: what there is to say while it is being left
+    bool on = false, ready = false, looked = false, offered = false; double used = 0; std::string no_card, was, say, view; graphics::Card card; int number = -1;  // on: the model is there; no_card: why there is none; was: gpu= before what is tried now; view: how far the model sees if that is not far. say: what there is to say while it is being left
     bool judged = false, first = false;  // judged: this card, as it is used now, is not slower. first: it is wanted, but the speed without it has to be known before
     double before = 0, seconds = 0; int warm = 0, tokens = 0;  // speed without the card, and what has been written since the start
     Speeds without, now; double would = 0, took = 0; int read = 0;  // the same with reading; with the card: seconds that all of it would have taken without, that it took, and tokens read of these
@@ -93,6 +93,7 @@ void works() {
 }
 
 Json state(bool look) {
+    if (!look) { std::lock_guard<std::mutex> g(s.m); if (!s.offered && !s.looked && !s.on && !s.fixed && !gpu().given && s.tokens >= kCompared / 2) look = s.offered = true; }  // once, for the page to offer a card that is there
     if (bool on; look) { { std::lock_guard<std::mutex> g(s.m); on = s.on; } if (!on) { graphics::Card c; std::string why; const bool ready = graphics::look(s.number, c, why); std::lock_guard<std::mutex> g(s.m); s.card = c; s.ready = ready; s.no_card = why; s.looked = true; } }
     std::lock_guard<std::mutex> g(s.m); Json j = Json::object({{"free", free_ram()}}); if (s.fixed) j.set("fixed", true); if (!s.step.empty()) j.set("step", s.step); if (!s.why.empty()) j.set("why", s.why); if (!s.view.empty()) j.set("view", s.view);
     for (auto& l : s.all) if (counts(l)) { Json x = Json::object({{"now", l.now}, {"least", l.least}, {"most", l.most}, {"usual", l.usual}}); if (l.given) x.set("given", true); j.set(l.name.c_str(), x); }
@@ -104,7 +105,7 @@ Json state(bool look) {
     { Json x = Json::object({{"on", s.spare}, {"file", s.file}, {"system", system}}); if (s.all[3].given) x.set("given", true); j.set("spare", x); }
     Limit& l = gpu(); l.usual = std::max(l.least, std::floor(s.card.free * 8) / 10); l.most = std::max(l.usual, std::floor(s.card.memory * 10) / 10); Json x = Json::object({{"on", s.on}, {"ready", s.ready}, {"compared", s.on ? s.before > 0 : s.tokens >= kCompared / 2}});
     if (s.ready) for (auto& [k, v] : {std::pair<const char*, double>{"memory", s.card.memory}, {"free", s.card.free}, {"least", l.least}, {"most", l.most}, {"usual", l.usual}, {"now", s.on ? tenths(l.now) : l.usual}, {"used", s.used}}) x.set(k, v);
-    if (s.ready) x.set("name", s.card.name); else if (s.looked) x.set("why", s.no_card); if (l.given) x.set("given", true); j.set("gpu", x); return j;
+    if (s.ready) x.set("name", s.card.name); else if (s.looked) x.set("why", s.no_card); if (l.given) x.set("given", true); else if (s.ready && !s.on && !s.fixed && !s.first && s.step.empty() && s.tokens >= kCompared / 2) x.set("offer", true); j.set("gpu", x); return j;
 }
 void change(const Json& wish) {
     if (wish.find("gpu")) { std::unique_lock<std::mutex> g(s.m); const bool looked = s.looked; g.unlock(); if (!looked) state(true); }

@@ -28,7 +28,7 @@ void opened(Model& m, const std::function<void(int)>& threads);  // threads: has
 void works();                                                    // the chat answers
 // Of this moment: {ram, threads: {now, least, most, usual, given: true if by the command line}, free: GB that this program could have,
 // spare: {on, file: GB of the model's file, system: its name, given}, gpu: {on, ready: there is a card that can be used, name, memory, free, now, least, most, usual, used: GB of the model there, compared: it is known
-// how fast it is without, why: there is none, given}, fixed: true if nothing can be changed here}, step: waiting (starts again after the answer)
+// how fast it is without, offer: so it is, and nobody has switched it on, why: there is none, given}, fixed: true if nothing can be changed here}, step: waiting (starts again after the answer)
 // or later (at the next start), why: what went wrong. look: asks the system for the card anew, which takes a moment.
 Json state(bool look = false);
 void change(const Json& wish);  // {ram: GB, threads: N, spare: true or false, gpu: false, true or GB}, only what is to change; null: as recommended. An error says what is wrong with it
