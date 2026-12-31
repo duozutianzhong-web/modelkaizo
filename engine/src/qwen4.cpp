@@ -436,7 +436,7 @@ void Qwen4::pass(Qwen4State& s, const int* tokens, int n, float* logits, int n_l
     const int after = asides.empty() ? 0 : pieces.back().n;  // to be taken back at the end of a layer
     Work work(*this, N); add_blocks(s, n + longest); s.batch = n; if (!s.pictures.empty()) { locate(s); if (s.evicted.size() != gone) rebuild_index(s); }  // counts have moved
     const int64_t P = s.mem_len; const int D = c.dim, W = D * c.streams; ngram_start(s, tokens, n);
-    if (there) { forward_on_card(s, tokens, n, logits, n_logits); s.fresh.assign(tokens + n - std::min(n, kUndo), tokens + n); for (int t = 0; t < n; t++) ws->tick(); return; }
+    if (there) { forward_on_card(s, tokens, n, logits, n_logits); s.fresh.assign(tokens + n - std::min(n, kUndo), tokens + n); for (int t = 0; t < n && n <= kUndo; t++) ws->tick(); return; }  // longer ones: GpuMoe::done()
     double t0 = now_s(); auto lap = [&](double& a) { double t = now_s(); a += t - t0; t0 = t; };
     float *all = scratch(S_RES, size_t(N) * W), *mid = scratch(S_X, size_t(N) * D), *inj = scratch(S_INJ, size_t(N) * c.streams), *y = scratch(S_Y, size_t(N) * D);
     float *cur = scratch(S_CUR, size_t(kChunk) * D), *cinj = scratch(S_BINJ, size_t(kChunk) * c.streams);

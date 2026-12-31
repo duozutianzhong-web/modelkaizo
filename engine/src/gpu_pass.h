@@ -20,8 +20,9 @@ struct GpuExperts {
     virtual void supply(int layer, const GpuRun::Report& r) = 0;
     virtual void compute(int layer, uint32_t picks, uint32_t record, int n, uint32_t outs) = 0;  // outs: [n][top_k][dim], ranks as in picks
     // For GpuPass::read(), between lists. bring(): the experts that the first of these n tokens chose, picks as above, will all be there for compute() without look(); returns how many
-    // tokens that are, 0: it cannot. The choice counts as used. expect(): this layer is next, so what it is likely to need can be read while the card computes.
+    // tokens that are, 0: it cannot. count(): that is what all tokens chose; done() makes use of it. expect(): this layer is next, so what it is likely to need can be read while the card computes.
     virtual int bring(int /*layer*/, const uint32_t* /*picks*/, int /*n*/) { return 0; }
+    virtual void count(int /*layer*/, const uint32_t* /*picks*/, int /*n*/) {}
     virtual void expect(int /*layer*/) {}
     virtual void done(int /*tokens*/, bool /*whole*/) {}  // after each pass and each guess; whole: it was not broken off
 };

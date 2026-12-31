@@ -15,8 +15,9 @@ public:
     void supply(int layer, const GpuRun::Report& r) override { store.supply(layer, r); }
     void compute(int layer, uint32_t picks, uint32_t record, int n, uint32_t outs) override;
     int bring(int layer, const uint32_t* picks, int n) override;
+    void count(int layer, const uint32_t* picks, int n) override;
     void expect(int layer) override;
-    void done(int, bool whole) override { if (whole) store.used(); store.done(); }
+    void done(int tokens, bool whole) override;
     CardExperts store;
 
 private:
@@ -24,6 +25,7 @@ private:
     static uint32_t room(const Config& c) { return uint32_t(kPairs * (2 * align_up(c.ff, kRows) + Gpu::input_bytes(Fmt::K5, int(align_up(c.ff, kSuper))) / 4)); }
     Gpu& g_; WeightStore& ws_; const int ff_; ExpertProducts products_; GpuMix mix_;  // of mix_ only act()
     size_t needed_ = 0;  // experts of the latest layer in bring()
+    struct Uses { int layer; std::vector<int> ids; }; std::vector<Uses> uses_;  // of a long text, by 16 tokens
 };
 
 }  // namespace mk

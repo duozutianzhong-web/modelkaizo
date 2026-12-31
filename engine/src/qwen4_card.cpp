@@ -64,6 +64,7 @@ struct Qwen4::OnCard : GpuExperts {
     void supply(int layer, const GpuRun::Report& r) override { experts->supply(layer, r); }
     void compute(int layer, uint32_t picks, uint32_t record, int n, uint32_t outs) override { experts->compute(layer, picks, record, n, outs); }
     int bring(int layer, const uint32_t* picks, int n) override { return experts->bring(layer, picks, n); }
+    void count(int layer, const uint32_t* picks, int n) override { experts->count(layer, picks, n); }
     void expect(int layer) override { experts->expect(layer); }
     void done(int tokens, bool whole) override { experts->done(tokens, whole); }
     int reads() const { return dynamic_cast<GpuMoe*>(experts.get()) ? pass.wide() : 0; }  // tokens at a time, layer by layer

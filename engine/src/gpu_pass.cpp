@@ -195,7 +195,7 @@ void GpuPass::read(const Long& r, const Read& block) {
                 long_.run(); linear_.ran(state_, 0, linear_.layers()); if (over && slices[from].logits) { const Slice& s = slices[from]; std::memcpy(r.logits + size_t(s.at + s.n - s.logits - (t.n - t.logits)) * V, logits(), size_t(s.logits) * V * 4); }
                 tell(end);
             }
-            picks.swap(made); if (r.between) r.between(double(l + 1) / (layers + 1));
+            picks.swap(made); if (!over) experts_.count(l, picks.data(), t.n); if (r.between) r.between(double(l + 1) / (layers + 1));
         }
         experts_.done(t.n, false);
     } catch (...) { experts_.done(t.n, false); throw; }

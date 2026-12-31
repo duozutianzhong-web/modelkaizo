@@ -52,6 +52,7 @@ struct Few : GpuExperts {  // as if the card had room for the experts of so many
     void supply(int l, const GpuRun::Report& r) override { all.supply(l, r); }
     void compute(int l, uint32_t picks, uint32_t record, int n, uint32_t outs) override { all.compute(l, picks, record, n, outs); }
     int bring(int l, const uint32_t* picks, int n) override { return all.bring(l, picks, std::min(n, most)); }
+    void count(int l, const uint32_t* picks, int n) override { all.count(l, picks, n); }
     void expect(int l) override { all.expect(l); }
     void done(int n, bool whole) override { all.done(n, whole); }
 };

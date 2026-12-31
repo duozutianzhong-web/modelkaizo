@@ -30,7 +30,23 @@ int GpuMoe::bring(int layer, const uint32_t* picks, int n) {
     const auto report = std::make_unique<GpuRun::Report>(); auto* words = &report->stage; const uint32_t bits = CardExperts::kTable - uint32_t(int(ws_.dir.experts.size()) - layer) * CardExperts::kEach / 32;
     for (int id = 0; id < all; id++) if (in[id]) { words[bits + id / 32] |= 1u << id % 32; if (!store.holds(layer, id)) report->missing[report->count++] = uint32_t(id); }
     if (report->count) store.supply(layer, *report);
-    store.used(layer, picks, t); needed_ = have; return t;
+    needed_ = have; return t;
+}
+// In a long text nearly every expert is used, and what the answer needs are those that are used often. While the text is read the uses before it decide what stays, which are the same
+// for all layers; afterwards its own count, slice by slice. Replay of three texts of 1,000 tokens: RESEARCH.md, section 10.
+void GpuMoe::count(int layer, const uint32_t* picks, int n) {
+    constexpr int R = ExpertProducts::kRanks, S = ExpertProducts::kTokens;
+    for (int a = 0; a < n; a += S) {
+        auto& ids = uses_.emplace_back(Uses{layer, {}}).ids; for (int i = a * R; i < std::min(n, a + S) * R; i++) ids.push_back(int(picks[i / R * 2 * R + i % R]));
+        std::sort(ids.begin(), ids.end()); ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
+    }
+}
+void GpuMoe::done(int tokens, bool whole) {
+    if (whole) store.used();
+    store.done(); if (uses_.empty()) return;
+    for (int t = 0; t < tokens; t++) ws_.tick();
+    for (auto& u : uses_) ws_.used(u.layer, u.ids.data(), int(u.ids.size()));
+    uses_.clear();
 }
 void GpuMoe::expect(int layer) {  // as many as the layer before needed, those that were used most
     std::vector<int> ids(ws_.experts()); std::iota(ids.begin(), ids.end(), 0); std::vector<double> w(ids.size()); for (int id : ids) w[id] = ws_.worth(layer, id, layer);
