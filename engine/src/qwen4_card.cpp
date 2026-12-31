@@ -83,7 +83,8 @@ bool Qwen4::holds(const State& s) const { return card_pass_ && card_pass_->owner
 void Qwen4::lose(Qwen4State& s, const char* why) { card_pass_->forget(); s.lost = true; if (why) lose_card(why); }
 void Qwen4::leave(State& base) {
     if (!holds(base)) return;
-    auto& s = static_cast<Qwen4State&>(base); try { card_pass_->pass.close(s); } catch (const GpuError& e) { lose(s, e.what()); throw; }
+    auto& s = static_cast<Qwen4State&>(base); if (s.rest.bytes()) { s.rest.claim(); for (auto& l : s.lin) make(l); }
+    try { card_pass_->pass.close(s); } catch (const GpuError& e) { lose(s, e.what()); throw; }
     card_pass_->forget();
 }
 void Qwen4::step_aside(Qwen4State& s) {
@@ -101,7 +102,10 @@ GpuPass::Read Qwen4::blocks(Qwen4State& s) {
 void Qwen4::forward_on_card(Qwen4State& s, const int* tokens, int n, float* logits, int n_logits) {
     if (halt) throw std::runtime_error("halted");
     auto& o = *card_pass_; const int64_t M = s.mem_len;
-    if (auto* other = o.owner(); other != &s) { if (other) step_aside(*other); try { o.pass.open(s); } catch (const GpuError& e) { lose_card(e.what()); throw; } o.at = &s; o.alive = s.alive; }
+    if (auto* other = o.owner(); other != &s) { if (other) step_aside(*other); try { o.pass.open(s); } catch (const GpuError& e) { lose_card(e.what()); throw; }
+        o.at = &s; o.alive = s.alive; uint64_t n = 0; for (auto& l : s.lin) for (Buffer* b : {&l.S, &l.k, &l.delta, &l.conv}) n += b->n, b->reset(0);
+        s.rest.lend(ws, n);
+    }
     float* embed = scratch(S_X, size_t(n) * c.dim); const std::vector<uint64_t> r(tokens, tokens + n); ws->read_rows(ws->dir.embed, ws->file(), r.data(), n, embed, c.dim);
     const float* hashed = ngram_embed(s, tokens, 0, n); const GpuPass::Tokens all{s.len(), M, n, n_logits, embed, hashed, s.slots.data() + M / 4};
     if (n > kUndo) return read_on_card(s, tokens, n, embed, hashed, logits, n_logits);

@@ -547,3 +547,5 @@ Replay with 8-bit experts, card and RAM as two shelves with the way back, SSD 2.
 | and the tables by block | 1,062 + 1,383 | +21 +18 +20 +20% |
 | all of it without a file for pictures, against 854 + 1,288 | 1,062 + 1,383 | +13 +11 +13 +13% |
 | all of it at 32,000 tokens, against 749 + 1,150 | 854 + 1,278 | +8 +8 +10 +10% |
+
+**Built, the RAM side:** the linear attention while the card has the conversation (107 MB), and the room for pictures until one is looked at (32 MB, 112 with a card), hold experts. The whole program with the 6.0-bit file at `--ram 5`, two conversations, pictures of 2 megapixels before and in the middle, a text of more than 2,048 tokens, the same answers as before [M]: without a card at most 4,937 MB as the system counts it (4,908 before); with the software card, own memory without what that one gives to buffers, 4,887 (4,790 before).

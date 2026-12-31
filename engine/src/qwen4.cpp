@@ -93,12 +93,15 @@ uint64_t Qwen4::state_bytes() const {
     const int na = (int)std::count(c.linear.begin(), c.linear.end(), 0), nl = (int)c.linear.size() - na;
     return block_bytes(na) + uint64_t(nl) * (uint64_t(c.lin_v_heads) * c.lin_dim * c.lin_dim * 4 + (uint64_t(3) << 19));
 }
+void Qwen4::make(Qwen4State::Linear& x) const {
+    const size_t d = c.lin_dim, k = size_t(c.lin_k_heads) * d, v = size_t(c.lin_v_heads) * d;
+    x.S.reset(v * d * 4); touch(x.S); x.conv.reset((3 + kUndo) * (2 * k + v) * 4); x.k.reset(k * 2 * kGroup * 4); x.delta.reset(v * 2 * kGroup * 4);
+}
 std::unique_ptr<State> Qwen4::new_state(const std::string& kv_path, const Vault& v) {
-    auto s = std::make_unique<Qwen4State>(); const size_t conv = size_t(2 * c.lin_k_heads + c.lin_v_heads) * c.lin_dim; const int na = (int)std::count(c.linear.begin(), c.linear.end(), 0);
+    auto s = std::make_unique<Qwen4State>(); const int na = (int)std::count(c.linear.begin(), c.linear.end(), 0);
     init_blocks(*s, na, kv_path, v);
     for (size_t l = 0; l < c.linear.size() - na; l++) {
-        Qwen4State::Linear x; x.S.reset(size_t(c.lin_v_heads) * c.lin_dim * c.lin_dim * 4); touch(x.S); x.conv.reset((3 + kUndo) * conv * 4);
-        x.k.reset(size_t(c.lin_k_heads) * 2 * kGroup * c.lin_dim * 4); x.delta.reset(size_t(c.lin_v_heads) * 2 * kGroup * c.lin_dim * 4);
+        Qwen4State::Linear x; make(x);
         x.decay.assign(size_t(c.lin_v_heads) * 2 * kGroup, 1); s->lin.push_back(std::move(x));
     }
     s->ple.reset((9 + kUndo) * size_t(c.dim) * c.streams * 4);

@@ -84,7 +84,7 @@ void Model::open_weights(uint64_t work, uint64_t batch, int layers) {
     layers_in_all = layers;
     const bool given = opt.ram > 0; if (!given) opt.ram = usual_ram_bytes();
     open_card();
-    const std::vector<uint64_t> beside = card ? card_beside() : std::vector<uint64_t>();     const auto others = [&] { return work + state_bytes() + opt.besides + (card ? 2 * (kCardWork + card_work()) + kCardRam + (opt.card_besides ? kSightRam : 0) : 0); };
+    const std::vector<uint64_t> beside = card ? card_beside() : std::vector<uint64_t>();     const auto others = [&] { return work + state_bytes() + for_pictures() + (card ? 2 * (kCardWork + card_work()) + kCardRam : 0); };
     if (card) {
         WeightStore::Carry carry{opt.hollow || !card_carries() ? 0 : opt.card_carries, {}, [&](uint64_t weights) { const int all = opt.max_batch; opt.max_batch = std::min(all, kShortBatch); uint64_t o = others(); opt.max_batch = all; if (o + weights > opt.ram) o = others(); return opt.ram - std::min(opt.ram, o) + ws->spare_room(opt.ram); }};
         if (ws->maps()) { const uint64_t o = others() + (uint64_t(64) << 20); carry.own = opt.ram - std::min(opt.ram, o); }
@@ -114,7 +114,9 @@ float* Model::scratch(int id, size_t floats) {
     if (uint8_t* p = borrow_ && n > size_t(1) << 20 ? ws->borrow(n) : nullptr) b.p = p; else { b.own.reset(n); b.p = b.own.p; }
     b.n = n; return reinterpret_cast<float*>(b.p);
 }
-void Model::lend_ram(uint64_t bytes) { const uint64_t all = bytes ? rss_bytes() + bytes : 0; ws->make_room(all > opt.ram ? all - opt.ram : 0); }
+uint64_t Model::for_pictures() const { return opt.besides + (card && opt.card_besides ? kSightRam : 0); }
+void Model::look(bool on) { if (!for_pictures()) return; const auto l = ws->busy(); if (on) eyes_.claim(); else eyes_.lend(ws, for_pictures()); }
+void Model::lend_ram(uint64_t bytes) { const uint64_t all = bytes ? rss_bytes() + for_pictures() - eyes_.bytes() + bytes : 0; ws->make_room(all > opt.ram ? all - opt.ram : 0); }
 Model::Work::Work(Model& model, int n) : m(model), n_(n) {
     m.borrow_ = n > kFew; if (m.fewer_) m.pool.use(n <= Crew::kTokens ? m.crew_.next() : m.pool.most());
     t0_ = now_s(); wait_ = m.time.io_wait; cpu_ = cpu_seconds();

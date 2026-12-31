@@ -206,5 +206,16 @@ struct Lent {
     void lend(const std::shared_ptr<WeightStore>& ws, uint8_t* p, uint64_t bytes) { store = ws; in = ws->move_in(p, bytes); }
     void claim(const uint8_t* end, bool over) { if (next < in.size()) if (auto w = store.lock()) for (; next < in.size() && w->slot_memory(in[next]) < end; next++) w->move_out(in[next], over); }
 };
+// RAM that is counted for something that does not need it now, and holds experts until claim(). Only between the uses of the cache.
+class Idle {
+public:
+    ~Idle() { back(true); }
+    void lend(const std::shared_ptr<WeightStore>& ws, uint64_t bytes) { if (room_.n || !bytes) return; room_.reset(bytes); in_ = {}; in_.lend(ws, room_.p, bytes); }
+    void claim() { back(false); }
+    uint64_t bytes() const { return room_.n; }
+private:
+    void back(bool over) { if (room_.n) in_.claim(room_.p + room_.n, over), room_.reset(0); }
+    Buffer room_; Lent in_;
+};
 
 }  // namespace mk
