@@ -417,6 +417,25 @@ Measured with the pack of 2 bits, `--ram 5`, 4 cores with AVX-512, a server with
   - The main model in 2 bits on the software card, 1,056 places and 1,095 in RAM, 53 tokens read and 60 written, without the limit, a pass while writing (23 passes, 2.57 tokens each) [M]: from the SSD 271.6 -> 166.4, from RAM 56.4 -> 161.6, 279.1 brought back, waiting for the SSD 198 -> 56 ms, same ids. No real card was measured.
   - It makes more lists: 142.4 instead of 118.9 a pass for the same 40.7 stops. Left so, as they run while the SSD reads. Calculated for each stop of two drawn series (39 and 38 stops with reads a pass; 23 ms a pass for computing; one brought back saves 0.4 of what a read costs more than the bus) with 0.1 / 0.2 / 0.5 ms a list [C]: a list of its own pays from one expert on up to 1.4 ms a list with 8 bits, 0.5 with 2 bits (12 GB/s, SSD of 2.6). No way back unless two or more go up: 2 to 4% slower, 19 to 29% where the bus is slow for the SSD. The cost of a list within the limit: -1.6 to +0.8%. The best choice at every stop, known beforehand, riding in the next list included: 0 to 0.2% faster with 12 GB/s and 2.6 or 24 and 5, 1.1 to 3.9% with 12 and 5 or 6 and 2.6.
 
+### The attention memory on the card holds experts until a conversation needs it (31 December)
+
+789 MB for 1,048,576 tokens: 415 for the index, 373 for 8,208 blocks in each of 11 layers. All layers lie in one room now, so that what a conversation uses begins at two places and grows from there: the table of angles once (8 MB less than before) and the raw keys, then the index, 1,024 blocks of every layer after the other, then the room for blocks, 16 of every layer after the other. Index comes into use by 4,096 tokens (1.6 MB), blocks by 64 (2.9 MB), before the pass that needs them; at most two places with 8 bits close at a time. Another conversation that is shorter gives them back. If the card does not give so much at once, every layer has a room of its own as before, and nothing is lent.
+
+If experts have several sizes, as in the 2-bit file (24 layers with 1.25 MB, 16 with 1.36, the look-ahead layer with 1.77), the two largest pools get a part each, on both sides of the border between them, so that a pool still lies in one piece.
+
+Places on a card of 6.4 GB [C], own ones and those in the attention memory:
+
+| tokens | 8 bits, before 749 | 2 bits, before 2,145 |
+|---|---|---|
+| 3,000 | 945 | 2,722 |
+| 32,000 | 856 | 2,452 |
+| 200,000 | 835 | 2,395 |
+| 1,048,576 | 748 | 2,144 |
+
+The 8 MB of the angles come on top, two places with 8 bits, so that it is never fewer than before.
+
+A tiny model on the software card, 79 places before and 97 now besides those lent, 300 tokens [M]: 13.8 -> 4.7 experts a pass come from RAM, 4.9 -> 3.1 stops, the same logits. The new order costs the programs nothing that could be measured there (24.3 and 26.9 ms a pass, before 26.9 and 26.5). How many fewer the SSD has to read with the main model is only calculated so far.
+
 ## 11. How many bits the experts of the main model need (29 December)
 
 One pass over 8,192 tokens the publisher has not tuned with (32 documents of 256: Japanese, code, English, talk), layer by layer, the experts of the publisher's files fetched for their turn, all fixed weights always those of the 8-bit file, the n-gram table in 4 bits for all. Against the 8-bit experts at 7,648 places [M]; tok/s calculated for an RTX 5060 Laptop, `--ram 5`, SSD of 2.6 GB/s, text / code, without and with `--spare on` and 19 GB free [C]:

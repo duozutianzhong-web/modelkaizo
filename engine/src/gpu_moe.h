@@ -8,8 +8,8 @@ namespace mk {
 
 class GpuMoe final : public GpuExperts {
 public:
-    // With at most `bytes` of the card's memory; ff: the inner size of an expert
-    GpuMoe(Gpu& g, WeightStore& ws, const Config& c, uint64_t bytes, ThreadPool* pool = nullptr);
+    // With at most `bytes` of the card's memory, and `ground` more, see CardExperts
+    GpuMoe(Gpu& g, WeightStore& ws, const Config& c, uint64_t bytes, ThreadPool* pool = nullptr, uint64_t ground = 0);
     static uint32_t words(const Config& c, int layers) { return CardExperts::kTable + uint32_t(layers) * CardExperts::kEach + room(c); }  // GpuPass::Size::words
     void look(int layer, uint32_t stage, uint32_t picks, int n, uint32_t x, uint32_t record) override { store.look(layer, stage, picks, n, x, record); }
     void supply(int layer, const GpuRun::Report& r) override { store.supply(layer, r); }
@@ -18,6 +18,7 @@ public:
     void count(int layer, const uint32_t* picks, int n) override { many_.count(layer, picks, n); }
     void expect(int layer) override { many_.expect(layer); }
     void done(int tokens, bool whole) override { if (whole) store.used(); store.done(); many_.done(tokens); }
+    void lend(const GpuAttention::Used& used) override { store.need(used); }
     CardExperts store;
 
 private:
