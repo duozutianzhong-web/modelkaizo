@@ -588,3 +588,16 @@ Replay with 8-bit experts, card and RAM as two shelves with the way back, SSD 2.
 What is left for the driver at `--ram 5`: 1,323 MB are booked besides the experts, 1,132 of them used by the program itself, so 191 MB, or 124 with the second way [C from the blocks measured above]. The room for vectors is booked with 42 MB and the attention now, 21 MB more than before for both copies.
 
 **The limit is looked at after every answer** (`Model::keep_limit()`). What more than 1% is over comes from the experts' places, down to 1% under it. With a block of 300 MB that nobody booked, `--ram 5` without a card: 5.20 GB after the first answer, 4.95 after the look, 4.99 seven answers later, the same text; without a block nothing happens in 20 answers, 4.93 GB [M, Linux]. It comes too late for the first answer itself, which reached 5.23 GB: much of the RAM is only taken when a conversation begins. A driver's memory that the system does not count for the program is not seen either.
+
+## 14. An agent without a card: fewer useless tokens (31 December)
+
+65 to 85 % of the time of a long order is writing, 15 to 35 % reading, so what counts is what is written for nothing. The same two orders in a row, a long one for seven files and one to go on, with the 2-bit main model, 4 cores and no card [M]:
+
+| | long order | go on | together |
+|---|---|---|---|
+| before, 4 runs | 475 / 599 / 1,356 / 622 s | 700 / 971 / 1,298 / 1,124 s | 1,786 s on average |
+| calls are judged while they are written, 3 runs | 516 / 717 / 634 s | 568 / 392 / 590 s | 1,139 s on average |
+
+- What is broken off after the first lines: a document nobody asked for, a file written once more as it is, a change whose old text is not in the file or copies more than 24 lines.
+- The search service was out of its quota in the second of the three runs and for part of the third; builds ran beside the second.
+- A run between them is not in the table, as its long order did not reach its goal: fourteen changes put the same eight lines in and took them out, no call was left, and six of seven files were missing. Since then the second such change is refused, the missing files are named, and edit_file cannot be the next call. The third run is with that; nothing went to and fro in it, so on the real model the refusal itself has not been seen at work, only in the tests.
