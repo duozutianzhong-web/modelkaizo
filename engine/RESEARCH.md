@@ -605,3 +605,12 @@ What is left for the driver at `--ram 5`: 1,323 MB are booked besides the expert
 - What is broken off after the first lines: a document nobody asked for, a file written once more as it is, a change whose old text is not in the file or copies more than 24 lines.
 - The search service was out of its quota in the second of the three runs and for part of the third; builds ran beside the second.
 - A run between them is not in the table, as its long order did not reach its goal: fourteen changes put the same eight lines in and took them out, no call was left, and six of seven files were missing. Since then the second such change is refused, the missing files are named, and edit_file cannot be the next call. The third run is with that; nothing went to and fro in it, so on the real model the refusal itself has not been seen at work, only in the tests.
+
+## 15. The card programs under the validation layers (31 December)
+
+No real card was there: llvmpipe and SwiftShader with the Khronos layers 1.3.275, core, synchronization and (llvmpipe) GPU-assisted validation. The programs for the card and whole tiny models ran with core and synchronization, the programs alone also GPU-assisted (no access outside a buffer; the one for products was not through after 250 s). The layers do not report a barrier that is missing between two compute steps (tried with one taken out), so an own aid ran the steps between two barriers backwards or shuffled, and each step in pieces from the last to the first [M].
+
+- Mended: with pictures a table was read in the step that wrote it; a list read what the list before had written with only a fence between them; the delta programs read a stage number as a float, so small that a card may take it for 0. The bits are the same as before.
+- Now asked for: the largest single piece of memory (an RTX 4070 SUPER on Windows says 2 MB less than 4 GB), and whether RAM can be taken over for a buffer.
+- Left as harmless: "write after read" at the first copy of experts in a list. The step beside it reads other parts of the same buffers; the layer looks at whole buffers.
+- Left as SwiftShader's own: it does not say that it can take over RAM, but does, as our test at the start proves.
