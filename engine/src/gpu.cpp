@@ -164,14 +164,14 @@ void Gpu::work(size_t bytes) {
     free_sets(); works_++;
 }
 void Gpu::free_sets() { if (sets_) { f_.DeviceWaitIdle(device_); f_.DestroyDescriptorPool(device_, sets_, nullptr); sets_ = 0; } }
-struct Gpu::Aside::Kept { Room up, down, work; };
+struct Gpu::Aside::Kept { Room up, down, work; bool lent = false; };
 Gpu::Aside::Aside(Gpu& g, size_t bytes, size_t there, size_t back, const std::vector<size_t>& more) : g_(g), kept_(new Kept) {
     for (size_t x : more) if (x > g.range_) throw GpuError("too much at once");
     if (bytes > g.range_) throw GpuError("too much at once");
     if (g.arenas_.empty()) g.room(4);  // the programs want one
     first_ = int(g.arenas_.size()); *kept_ = {g.up_, g.down_, g.work_}; g.up_ = g.down_ = g.work_ = {};
     uint64_t all = align_up(bytes, 4096) + 4096, from = 0; for (size_t x : more) all += align_up(x, 4096);  // 4096: programs see a part from such a place on
-    std::optional<Block> at; if (g.lends) at = g.lends(all); if (at) from = align_up(g.at(*at), 4096);
+    std::optional<Block> at; if (g.lends) at = g.lends(all); if (at) from = align_up(g.at(*at), 4096), kept_->lent = true;
     const auto take = [&](size_t x) { if (!at) return g.take(x, kStorage | kSource | kTarget, kOnCard, 0); Room r; r.buffer = g.arenas_[at->arena].room.buffer; r.from = from; r.bytes = align_up(x, 4096); r.part = true; from += r.bytes; return r; };
     try {
         g.work_ = take(bytes); g.up_ = g.take(there, kSource, kSeen | kInStep, 0); g.down_ = g.take(back, kTarget, kSeen | kInStep, kCached);
@@ -183,7 +183,7 @@ void Gpu::Aside::end() {
     if (g_.open_) { g_.f_.EndCommandBuffer(g_.commands_); g_.open_ = false; }
     g_.free_sets(); g_.f_.DeviceWaitIdle(g_.device_); g_.f_.ResetFences(g_.device_, 1, &g_.fence_); for (Room* r : {&g_.up_, &g_.down_, &g_.work_}) g_.drop(*r);
     while (int(g_.arenas_.size()) > first_) { g_.drop(g_.arenas_.back().room); g_.arenas_.pop_back(); }
-    g_.up_ = kept_->up; g_.down_ = kept_->down; g_.work_ = kept_->work; if (g_.lends) g_.lends(0);
+    g_.up_ = kept_->up; g_.down_ = kept_->down; g_.work_ = kept_->work; if (kept_->lent) g_.lends(0);
 }
 Gpu::Aside::~Aside() { end(); }
 uint8_t* Gpu::stage(size_t bytes) { if (!plan_) f_.DeviceWaitIdle(device_); drop(stage_); stage_ = take(bytes, kSource | kTarget, kSeen | kInStep, kCached); return static_cast<uint8_t*>(stage_.host); }

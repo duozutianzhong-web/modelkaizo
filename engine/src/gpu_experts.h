@@ -37,8 +37,8 @@ public:
     // For the experts of the first `layers` layers, with at most `bytes` of the card's memory. Throws GpuError if a pass of 16 tokens with 8 experts
     // each would not fit in every layer. pool: helps to copy what comes from RAM, if the card cannot fetch it there. ground: so many bytes more are
     // for something else, which gets them bit by bit, and until then they hold experts too. besides: the same for
-    // whoever needs an aside, see Gpu::Aside.
-    CardExperts(Gpu& g, WeightStore& ws, int layers, uint64_t bytes, ThreadPool* pool = nullptr, uint64_t ground = 0, uint64_t besides = 0);
+    // whoever asks Gpu::lends(), one at a time; if that cannot be, so much of `bytes` stays free `instead`.
+    CardExperts(Gpu& g, WeightStore& ws, int layers, uint64_t bytes, ThreadPool* pool = nullptr, uint64_t ground = 0, uint64_t besides = 0, uint64_t instead = 0);
     ~CardExperts();
     CardExperts(const CardExperts&) = delete;
     uint32_t end() const { return kTable + uint32_t(layers_) * kEach; }  // the first word behind the table; Gpu::work() must give more than that
@@ -79,7 +79,7 @@ private:
     std::vector<int> needs(const uint32_t* report, int layer) const;
     int key(int layer, int id) const { return layer * int(kEach) + id; }
     std::optional<Gpu::Block> aside(uint64_t bytes);  // so many of `besides` are needed until the next call
-    void make_places(uint64_t bytes, uint64_t ground);
+    void make_places(uint64_t bytes, uint64_t ground, uint64_t instead);
     bool over(int place, uint64_t from, uint64_t to) const;  // whether it has some of these bytes of the ground
     void drop(uint32_t place);
     std::vector<uint32_t> make_room(int layer, uint32_t n, std::vector<int>& gone);  // gone: the expert that lay in each, or -1
