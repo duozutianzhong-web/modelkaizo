@@ -76,7 +76,35 @@ void CardExperts::head() {
     for (auto& s : sent_) if (s.ram) g_.up_from(s.to, s.ram, s.bytes); else g_.up_stage(s.to, s.from, s.bytes);
     sent_.clear(); if (any) g_.then();
 }
-void CardExperts::flush() { g_.begin(); head(); g_.run(); landed(); }
+void CardExperts::flush() {
+    g_.begin(); for (auto& b : back_) if (b.at < 0) g_.down_into(b.from, b.r.to, b.bytes); else g_.down_stage(b.from, stage_at_ + b.at * b.bytes, b.bytes);
+    if (!back_.empty()) g_.then();  // before anything comes into their places
+    head(); g_.run(); landed(); came_back();
+}
+// What is dropped and not in RAM goes there if it is worth more than something that is, while the SSD reads: later it would have to read this again.
+void CardExperts::call_back(int layer, const int* gone, const uint32_t* places, int n, size_t most, std::vector<int> spots) {
+    const bool straight = !way_ && ws_.whole() && g_.returns(); if (way_ > 1 || !g_.reads_stage()) spots.clear();
+    std::vector<WeightStore::Return> some; for (int i = 0; i < n; i++) if (gone[i] >= 0) some.push_back({gone[i] / int(kEach), gone[i] % int(kEach)});
+    ws_.expect(some, layer, straight ? most : std::min(most, spots.size()));
+    for (auto& r : some) {
+        const size_t bytes = sizes_[size_of_[layer]].bytes; Back b{r, block(layer, places[std::find(gone, gone + n, key(r.layer, r.id)) - gone]), bytes, -1};
+        if (!straight || !g_.sees(r.to, bytes)) { if (spots.empty()) { ws_.arrived(r, false); continue; } b.at = spots.back(); spots.pop_back(); }
+        back_.push_back(b);
+    }
+}
+void CardExperts::came_back() {
+    if (back_.empty()) return;
+    std::vector<std::pair<uint8_t*, const uint8_t*>> round; for (auto& b : back_) if (b.at >= 0) round.push_back({b.r.to, stage_ + b.at * b.bytes});
+    copy(round, back_[0].bytes); bool sound = true; std::vector<uint8_t> file;
+    for (auto& b : back_) if (sound && proven_back_ < kProven) { proven_back_++; file.resize(b.bytes); ws_.file().read_at(file.data(), b.bytes, ws_.dir.expert_off(b.r.layer, b.r.id)); sound = !std::memcmp(file.data(), b.r.to, b.bytes); }
+    if (sound) stats.back += back_.size(), stats.back_copied += round.size(), g_.did.back += double(back_.size()); else way_ = round.size() < back_.size() ? 1 : 2, proven_back_ = 0;
+    for (auto& b : back_) ws_.arrived(b.r, sound);
+    back_.clear();
+}
+Gpu::Block CardExperts::block(int layer, uint32_t place) const {
+    const auto& s = sizes_[size_of_[layer]]; const uint32_t own = place - s.from; const Shelf* at = nullptr; for (auto& x : s.shelves) if (own >= x.first && own < x.end) at = &x;
+    return {at->at.arena, at->at.at + uint32_t((own - at->first) * s.bytes / 4)};
+}
 void CardExperts::landed() { for (int k : flying_) { const int id = k % int(kEach); ws_.release(k / int(kEach), &id, 1); } flying_.clear(); }
 void CardExperts::look(int layer, uint32_t stage, uint32_t picks, int n, uint32_t, uint32_t) {
     head(); const uint32_t push[6] = {stage, kTable + uint32_t(layer) * kEach, picks, uint32_t(n), bits_at(layer), kTable}; g_.step(shader_, {}, shelves(layer)[0].at.arena, push, sizeof push, 1); g_.then();
@@ -87,7 +115,7 @@ std::vector<int> CardExperts::needs(const uint32_t* report, int layer) const {
 }
 
 // n places for experts of `layer`, empty ones first.
-std::vector<uint32_t> CardExperts::make_room(int layer, uint32_t n) {
+std::vector<uint32_t> CardExperts::make_room(int layer, uint32_t n, std::vector<int>& gone) {
     std::vector<std::tuple<int, double, uint32_t>> can; const auto& S = sizes_[size_of_[layer]];
     for (uint32_t p = S.from; p < S.from + S.places; p++) {
         const int k = lies_[p]; if (needed_[p] < 2 && !closed_[p]) can.push_back({k < 0 ? 0 : 1 + needed_[p], k < 0 ? 0 : ws_.worth(k / int(kEach), k % int(kEach), layer), p});
@@ -95,7 +123,7 @@ std::vector<uint32_t> CardExperts::make_room(int layer, uint32_t n) {
     if (can.size() < n) throw GpuError("the graphics card has room for " + std::to_string(S.places) + " experts of layer " + std::to_string(layer) + ", but a pass needs " + std::to_string(S.places - can.size() + n));
     std::partial_sort(can.begin(), can.begin() + n, can.end()); std::vector<uint32_t> r;
     for (uint32_t i = 0; i < n; i++) {
-        const uint32_t p = std::get<2>(can[i]); r.push_back(p); needed_[p] = 0; drop(p);
+        const uint32_t p = std::get<2>(can[i]); r.push_back(p); gone.push_back(lies_[p]); needed_[p] = 0; drop(p);
     }
     return r;
 }
@@ -104,7 +132,7 @@ void CardExperts::copy(const std::vector<std::pair<uint8_t*, const uint8_t*>>& w
     const auto some = [&](int a, int e) { for (int i = a; i < e; i++) { const size_t at = i % each * kPiece; std::memcpy(what[i / each].first + at, what[i / each].second + at, std::min(kPiece, bytes - at)); } };
     if (pool_ && what.size() * bytes >= 4 * kPiece) pool_->spread(n, 1, some); else some(0, n);
 }
-void CardExperts::bring(int layer, const uint32_t* ids, const uint32_t* places, int n) {
+void CardExperts::bring(int layer, const uint32_t* ids, const uint32_t* places, const int* gone, int n) {
     const size_t bytes = sizes_[size_of_[layer]].bytes; std::vector<std::atomic<int>> got(n); std::vector<int> held;
     struct End { CardExperts& c; int layer; std::vector<std::atomic<int>>& got; std::vector<int>& held; int asked = 0; ~End() { c.ws_.send(); for (int i = 0; i < asked; i++) c.ws_.io().wait(got[i], 0); for (int id : held) c.ws_.settle(layer, id); c.ws_.release(layer, held.data(), (int)held.size()); } } end{*this, layer, got, held};  // nobody may write into the stage later, and no read that fails now be found by the next one
     std::vector<int> here, rest, later; std::vector<char> cached(n, 0);
@@ -118,24 +146,30 @@ void CardExperts::bring(int layer, const uint32_t* ids, const uint32_t* places, 
         stats.disk++; g_.did.disk++; later.push_back(i); if (std::find(taken.begin(), taken.end(), int(ids[i])) != taken.end()) { cached[i] = 1; held.push_back(ids[i]); continue; }
         got[i] = 0; ws_.fetch(layer, ids[i], detour_.p ? detour_.p + i * bytes : stage_ + i * bytes, &got[i]);
     }
-    ws_.send();
-    const auto place = [&](int i) { const uint32_t own = places[i] - sizes_[size_of_[layer]].from; const Shelf* at = nullptr; for (auto& x : shelves(layer)) if (own >= x.first && own < x.end) at = &x; return Gpu::Block{at->at.arena, at->at.at + uint32_t((own - at->first) * bytes / 4)}; };
+    ws_.send(); const double sent = now_s(); double through = sent; const size_t reads = later.size(), most = pace_.most(reads, here.size());
+    const auto place = [&](int i) { return block(layer, places[i]); };
+    if (reads) { std::vector<int> spots; for (int i : later) if (cached[i]) spots.push_back(i); for (int i = n; i < int(stage_bytes_ / bytes); i++) spots.push_back(i); call_back(layer, gone, places, n, most, std::move(spots)); }
     const auto send = [&](const std::vector<int>& some) {
         std::vector<const uint8_t*> from(n, nullptr), direct(n, nullptr); double t = now_s(); for (int i : some) if (cached[i]) from[i] = ws_.stored(layer, ids[i]);
-        g_.did.ssd_s += now_s() - t; bool sound = true;
-        for (int i : some) if (from[i] && sound && ws_.whole() && g_.sees(from[i], bytes)) { direct[i] = from[i]; if (proven_ < kProven) proven_++, sound = g_.proves(place(i), from[i], bytes); }
+        through = now_s(); g_.did.ssd_s += through - t; bool sound = true;
+        for (int i : some) if (from[i] && sound && ws_.whole() && g_.sees(from[i], bytes)) { direct[i] = from[i]; if (proven_ < kProven) { if (!back_.empty()) flush(); proven_++; sound = g_.proves(place(i), from[i], bytes); } }  // flush(): what is compared is written to the place already
         if (!sound) std::fill(direct.begin(), direct.end(), nullptr);
         std::vector<std::pair<uint8_t*, const uint8_t*>> ram, round; for (int i : some) if (direct[i]) flying_.push_back(key(layer, ids[i])), std::erase(held, int(ids[i])); else { stats.copied++; if (from[i]) ram.push_back({stage_ + i * bytes, from[i]}); else if (detour_.p) round.push_back({stage_ + i * bytes, detour_.p + i * bytes}); }
-        copy(ram, bytes); t = now_s(); for (int i : some) { ws_.io().wait(got[i], 0); if (got[i] != 1) throw std::runtime_error("reading an expert from disk failed"); }
+        copy(ram, bytes); t = now_s(); for (int i : some) { ws_.io().wait(got[i], 0); if (got[i] != 1) throw std::runtime_error("reading an expert from disk failed"); if (!cached[i]) through = now_s(); }
         g_.did.ssd_s += now_s() - t; copy(round, bytes);
         for (int i : some) {  // only now, so that the table never names what did not come
             const uint32_t p = places[i], own = p - sizes_[size_of_[layer]].from; const int k = key(layer, ids[i]); sent_.push_back({place(i), stage_at_ + i * bytes, bytes, direct[i], k});
             lies_[p] = k; needed_[p] = 2; table_[k] = own + 1; changed_[layer] = 1; ws_.elsewhere(layer, ids[i], true);
         }
     };
-    // What is there goes up while the SSD reads the others. For a single one a list of its own costs more than it saves.
-    if (here.size() > 1 && !later.empty()) { send(here); flush(); } else later.insert(later.begin(), here.begin(), here.end());
-    send(later);
+    // What is there goes up while the SSD reads the others, and what is to come back goes down. For a single one that goes up a list of its own costs more than it saves.
+    bool late = false, full = false;
+    if (!back_.empty() || (here.size() > 1 && reads)) {
+        send(here); const size_t back = back_.size(), all = back + here.size(); full = back > 1 && back == most; const double clock = g_.did.card_s; flush(); ws_.io().poll();
+        const double ran = g_.did.card_s - clock; pace_.moved(ran > 0 ? ran : g_.took(), all);  // by the card's own clock, if it has one: what a list costs besides is not the bus
+        late = std::all_of(later.begin(), later.end(), [&](int i) { return cached[i] ? ws_.resident(layer, ids[i]) : got[i] != 0; }); if (late) g_.did.back_s += g_.took() * double(back) / double(all);
+    } else later.insert(later.begin(), here.begin(), here.end());
+    send(later); if (reads) pace_.read(through - sent, reads, late, full);
 }
 void CardExperts::supply(int layer, const GpuRun::Report& r) {
     bool sound = r.count && r.count <= kEach;
@@ -145,8 +179,8 @@ void CardExperts::supply(int layer, const GpuRun::Report& r) {
     std::fill(needed_.begin(), needed_.end(), 0); for (int l = 0; l <= layer; l++) for (int i : needs(&r.stage, l)) if (const uint32_t p = table_[key(l, i)]) needed_[sizes_[size_of_[l]].from + p - 1] = l == layer ? 2 : 1;
     if (!sent_.empty()) flush();  // no list has come since the last time, and the stage is needed
     landed();
-    const auto places = make_room(layer, r.count); const int most = int(stage_bytes_ / sizes_[size_of_[layer]].bytes);
-    for (int i = 0; i < int(r.count); i += most) { if (i) flush(); bring(layer, r.missing + i, &places[i], std::min(most, int(r.count) - i)); }
+    std::vector<int> gone; const auto places = make_room(layer, r.count, gone); const int most = int(stage_bytes_ / sizes_[size_of_[layer]].bytes);
+    for (int i = 0; i < int(r.count); i += most) { if (i) flush(); bring(layer, r.missing + i, &places[i], &gone[i], std::min(most, int(r.count) - i)); }
 }
 
 void CardExperts::used(int layer, const uint32_t* picks, int n) {
@@ -158,7 +192,8 @@ void CardExperts::used() {
 }
 void CardExperts::done() {
     for (auto& s : sent_) { auto& p = table_[s.key]; lies_[sizes_[size_of_[s.key / kEach]].from + p - 1] = -1; p = 0; changed_[s.key / kEach] = 1; ws_.elsewhere(s.key / kEach, s.key % kEach, false); }  // broken off: they never came
-    sent_.clear(); landed();
+    for (auto& b : back_) ws_.arrived(b.r, false);
+    back_.clear(); sent_.clear(); landed();
     std::fill(needed_.begin(), needed_.end(), 0);
 }
 

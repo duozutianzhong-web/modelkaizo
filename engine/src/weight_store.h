@@ -61,6 +61,11 @@ public:
     void fetch(int layer, int id, uint8_t* to, std::atomic<int>* state);  // reads it past the cache, once send() lets it go: state becomes 1, or 2 if that fails. to: aligned to kPage
     bool reads_to(uint8_t* page) const;  // whether fetch() can write there: the system may refuse memory that belongs to a driver
     void elsewhere(int layer, int id, bool yes);
+    // What leaves the other place and has no copy here can come back instead of being read again. expect() keeps those of `some` that are worth more than what lies here,
+    // at most `most` of them, and gives each a slot, pinned and on its way until arrived(). Bytes that are not whole are never seen: the slot is empty then.
+    struct Return { int layer, id; uint8_t* to = nullptr; };  // to: as in the file
+    void expect(std::vector<Return>& some, int now, size_t most);
+    void arrived(const Return& r, bool whole);
     void used(int layer, const int* ids, int n);  // counts as acquire() does
     // Lends memory of the expert cache as work space until give_back(): neighbouring slots with the least useful experts are emptied.
     // Null if there are none to spare; `bytes` becomes what was given.
@@ -146,6 +151,7 @@ private:
     std::vector<std::pair<int, int>> find_room(int layer, std::vector<int>& ids, int part);  // expert, slot
     void lend(size_t slot);
     const File& by_use(int k); bool kept(int layer, int id), again(int layer, int id); int lie(int layer, int id);  // the place that stands for it, or -1
+    uint8_t* assign(int k, int s);  // from now on the slot is on its way to hold it; returns where the bytes of the file go
     void start_load(int k, int s, bool urgent);
     void bind(Slot& s, int key, uint8_t* p) const;
     uint64_t loaded_bytes(int layer, int id) const;

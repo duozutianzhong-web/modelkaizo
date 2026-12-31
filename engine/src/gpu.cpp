@@ -143,7 +143,7 @@ Gpu::Room Gpu::take(uint64_t bytes, Flags usage, Flags must, Flags should) {
     Needs n; f_.GetBufferMemoryRequirements(device_, r.buffer, &n);
     int kind = -1; for (const Flags want : {must | should, must}) for (uint32_t i = 0; kind < 0 && i < memory_.types; i++) if ((n.types >> i & 1) && (memory_.type[i].flags & want) == want) kind = int(i);
     Allocate a{.size = n.size, .kind = uint32_t(kind)}; int32_t e = kind < 0 ? -1 : f_.AllocateMemory(device_, &a, nullptr, &r.memory);
-    if (e == SUCCESS) e = f_.BindBufferMemory(device_, r.buffer, r.memory, 0);
+    if (e == SUCCESS) e = f_.BindBufferMemory(device_, r.buffer, r.memory, 0), r.cached = memory_.type[kind].flags & kCached;
     if (e == SUCCESS && (must & kSeen)) e = f_.MapMemory(device_, r.memory, 0, ~uint64_t(0), 0, &r.host);
     if (e != SUCCESS) { drop(r); check(e, "memory"); }
     return r;
@@ -182,7 +182,7 @@ void Gpu::Aside::end() {
     g_.up_ = kept_->up; g_.down_ = kept_->down; g_.work_ = kept_->work;
 }
 Gpu::Aside::~Aside() { end(); }
-uint8_t* Gpu::stage(size_t bytes) { if (!plan_) f_.DeviceWaitIdle(device_); drop(stage_); stage_ = take(bytes, kSource, kSeen | kInStep, 0); return static_cast<uint8_t*>(stage_.host); }
+uint8_t* Gpu::stage(size_t bytes) { if (!plan_) f_.DeviceWaitIdle(device_); drop(stage_); stage_ = take(bytes, kSource | kTarget, kSeen | kInStep, kCached); return static_cast<uint8_t*>(stage_.host); }
 void Gpu::see(uint8_t* p, uint64_t bytes) {
     constexpr uintptr_t kStep = 65536;  // no driver asks for more than that
     if (!seen_.empty()) f_.DeviceWaitIdle(device_);  // it may still be fetching
@@ -196,7 +196,7 @@ bool Gpu::look_at(size_t i) {
     if (refused_ || !foreign_) return false;
     const uintptr_t first = (seen_from_ / kPiece + i) * kPiece, from = std::max(first, seen_from_), end = std::min(first + kPiece, seen_end_); ForeignNeeds can; ForeignBuffer as;
     if (foreign_(device_, 0x80, reinterpret_cast<void*>(from), &can) != SUCCESS) return refuse("the driver does not take it");
-    BufferCreate c{.next = &as, .size = end - from, .usage = kSource}; if (families_[0] != families_[1]) c.sharing = 1, c.families = 2, c.family = families_; if (f_.CreateBuffer(device_, &c, nullptr, &r.buffer) != SUCCESS) { r.buffer = 0; return refuse("no buffer"); }
+    BufferCreate c{.next = &as, .size = end - from, .usage = kSource | (returns_ ? kTarget : 0)}; if (families_[0] != families_[1]) c.sharing = 1, c.families = 2, c.family = families_; if (f_.CreateBuffer(device_, &c, nullptr, &r.buffer) != SUCCESS) { r.buffer = 0; return refuse("no buffer"); }
     Needs n; f_.GetBufferMemoryRequirements(device_, r.buffer, &n); int kind = -1; for (uint32_t k = memory_.types; k-- > 0;) if ((n.types & can.types) >> k & 1 && (memory_.type[k].flags & (kSeen | kInStep)) == (kSeen | kInStep)) kind = int(k);
     Foreign in{.at = reinterpret_cast<void*>(from)}; Allocate a{.next = &in, .size = end - from, .kind = uint32_t(kind)};
     if (kind >= 0 && n.size <= end - from && f_.AllocateMemory(device_, &a, nullptr, &r.memory) != SUCCESS) r.memory = 0;
@@ -219,12 +219,16 @@ bool Gpu::proves(Block b, const uint8_t* p, size_t bytes) {
 }
 // Before anything depends on it: what is written later has to come, too.
 void Gpu::try_direct() {
-    if (!foreign_) return;
-    constexpr size_t kBytes = 65536; Buffer b(3 * kBytes); struct End { Gpu& g; ~End() { g.see(nullptr, 0); for (auto& a : g.arenas_) g.drop(a.room); g.arenas_.clear(); } } end{*this};
+    if (const auto f = foreign_; f && !tries(true)) { foreign_ = f; if (!tries(false)) foreign_ = nullptr; }
+}
+bool Gpu::tries(bool back) {
+    constexpr size_t kBytes = 65536; returns_ = back; Buffer b(3 * kBytes); struct End { Gpu& g; ~End() { g.see(nullptr, 0); for (auto& a : g.arenas_) g.drop(a.room); g.arenas_.clear(); } } end{*this};
     arenas_.push_back({take(kBytes, kSource | kTarget, kOnCard, 0)}); see(b.p, b.n); uint8_t* p = reinterpret_cast<uint8_t*>(align_up(reinterpret_cast<uintptr_t>(b.p), kBytes));
-    for (uint32_t k = 1; k < 4; k++) { for (size_t i = 0; i < kBytes; i++) p[i] = uint8_t((i * 2654435761u + k * 97) >> 16); if (!sees(p, kBytes) || !proves({0, 0}, p, kBytes)) { foreign_ = nullptr; return; } }
+    for (uint32_t k = 1; k < 4; k++) { for (size_t i = 0; i < kBytes; i++) p[i] = uint8_t((i * 2654435761u + k * 97) >> 16); if (!sees(p, kBytes) || !proves({0, 0}, p, kBytes)) return false; if (!back) continue; const std::vector<uint8_t> was(p, p + kBytes); std::memset(p, 0, kBytes); begin(); then(); down_into({0, 0}, p, kBytes); run(); if (std::memcmp(p, was.data(), kBytes)) return false; }
+    return true;
 }
 void Gpu::up_from(Block b, const uint8_t* p, size_t bytes) { copy(commands_, b, p, bytes); }
+void Gpu::down_into(Block b, uint8_t* p, size_t bytes) { copy(commands_, b, p, bytes, true); }
 void Gpu::alone(const std::string& why) { if (!alone_.exchange(true)) std::fprintf(stderr, "the graphics card does not copy and compute at once: %s\n", why.c_str()); }
 void Gpu::fetch(int way, const std::vector<Piece>& pieces) {
     Way& w = ways_[way]; if (lost_) throw GpuError("it has failed before");
@@ -233,10 +237,10 @@ void Gpu::fetch(int way, const std::vector<Piece>& pieces) {
     CommandsBegin b; check(f_.BeginCommandBuffer(w.list, &b), "begin"); for (auto& p : pieces) copy(w.list, p.to, p.from, p.bytes);
     check(f_.EndCommandBuffer(w.list), "end"); const Submit s{.commands = &w.list, .signals = 1, .signal = &w.done}; check(f_.QueueSubmit(aside_, 1, &s, 0), "send"); w.sent = true;
 }
-void Gpu::copy(Commands list, Block b, const uint8_t* p, size_t bytes) {
+void Gpu::copy(Commands list, Block b, const uint8_t* p, size_t bytes, bool back) {
     for (uintptr_t at = reinterpret_cast<uintptr_t>(p), to = uintptr_t(b.at) * 4; bytes;) {
-        const uintptr_t first = at / kPiece * kPiece; const size_t n = std::min<size_t>(bytes, first + kPiece - at); const Copy c{at - std::max(first, seen_from_), to, n};
-        f_.CmdCopyBuffer(list, seen_[at / kPiece - seen_from_ / kPiece].buffer, arenas_[b.arena].room.buffer, 1, &c); at += n; to += n; bytes -= n;
+        const uintptr_t first = at / kPiece * kPiece; const size_t n = std::min<size_t>(bytes, first + kPiece - at); const uint64_t here = at - std::max(first, seen_from_); const Copy c = back ? Copy{to, here, n} : Copy{here, to, n};
+        const Handle ram = seen_[at / kPiece - seen_from_ / kPiece].buffer, card = arenas_[b.arena].room.buffer; f_.CmdCopyBuffer(list, back ? card : ram, back ? ram : card, 1, &c); at += n; to += n; bytes -= n;
     }
 }
 // One set for each arena: its weights and the working memory.
@@ -310,6 +314,7 @@ void Gpu::up(size_t at, size_t bytes, size_t from) { const Copy c{from, at, byte
 void Gpu::down(size_t at, size_t bytes, size_t to) { const Copy c{at, to, bytes}; f_.CmdCopyBuffer(commands_, work_.buffer, down_.buffer, 1, &c); }
 void Gpu::up_to(Block b, size_t from, size_t bytes) { const Copy c{from, uint64_t(b.at) * 4, bytes}; f_.CmdCopyBuffer(commands_, up_.buffer, arenas_[b.arena].room.buffer, 1, &c); }
 void Gpu::up_stage(Block b, size_t from, size_t bytes) { const Copy c{from, uint64_t(b.at) * 4, bytes}; f_.CmdCopyBuffer(commands_, stage_.buffer, arenas_[b.arena].room.buffer, 1, &c); }
+void Gpu::down_stage(Block b, size_t to, size_t bytes) { const Copy c{uint64_t(b.at) * 4, to, bytes}; f_.CmdCopyBuffer(commands_, arenas_[b.arena].room.buffer, stage_.buffer, 1, &c); }
 void Gpu::down_from(Block b, size_t to, size_t bytes) { const Copy c{uint64_t(b.at) * 4, to, bytes}; f_.CmdCopyBuffer(commands_, arenas_[b.arena].room.buffer, down_.buffer, 1, &c); }
 void Gpu::move(Block b, size_t at, size_t bytes, bool out) {
     const Handle own = arenas_[b.arena].room.buffer; const uint64_t o = uint64_t(b.at) * 4; const Copy c = out ? Copy{at, o, bytes} : Copy{o, at, bytes}; f_.CmdCopyBuffer(commands_, out ? work_.buffer : own, out ? own : work_.buffer, 1, &c);
@@ -348,9 +353,9 @@ void Gpu::run() {
 }
 std::string Gpu::Work::line(double seconds) const {
     if (passes < 1) return "";
-    const double ms = 1000 / passes; char c[80], b[320];
+    const double ms = 1000 / passes; char c[80], b[400];
     if (card_s > 0) std::snprintf(c, sizeof c, "%.1f ms it computed, %.1f around its lists", card_s * ms, (lists_s - card_s) * ms); else std::snprintf(c, sizeof c, "%.1f ms in its lists", lists_s * ms);
-    std::snprintf(b, sizeof b, "graphics card, each of %.0f passes: %.1f ms, %.1f lists, %.1f stops; %s, %.1f waiting for the SSD, %.1f the rest; %.1f experts from RAM, %.1f from the SSD", passes, seconds * ms, lists / passes, stops / passes, c, ssd_s * ms, (seconds - lists_s - ssd_s) * ms, ram / passes, disk / passes); return b;
+    std::snprintf(b, sizeof b, "graphics card, each of %.0f passes: %.1f ms, %.1f lists, %.1f stops; %s, %.1f waiting for the SSD, %.1f the rest; %.1f experts from RAM, %.1f from the SSD, %.1f back to RAM, for which at most %.1f ms were waited", passes, seconds * ms, lists / passes, stops / passes, c, ssd_s * ms, (seconds - lists_s - ssd_s) * ms, ram / passes, disk / passes, back / passes, back_s * ms); return b;
 }
 
 }  // namespace mk
