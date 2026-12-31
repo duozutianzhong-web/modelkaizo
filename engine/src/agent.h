@@ -96,6 +96,7 @@ public:
     bool to_look(int step) const;                 // something is to be looked up in this step
     static constexpr int kInStep = 14;           // rounds after which a step is told to come to an end
     int room(int step) const;                     // the rounds that a step may take: more if several were made one
+    static std::string way(const std::string& goal);  // an address is to stay hidden from others: how that can be done at all, "" if nothing of the kind is asked for
     bool pass_looking();                          // the open step only looks something up, and the search service refuses more: on with the next one
     bool to_make(int step) const;                 // files are to be made in this step, and none was so far
     static std::string shorter(const Json& now, size_t i);          // the result of round i, cut if it is an older one
