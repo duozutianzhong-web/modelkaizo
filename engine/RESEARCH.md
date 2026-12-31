@@ -139,6 +139,7 @@ Do not repeat these unless the last column has come true.
 | Bits by the router's weight of this use: an expert lies in a base (4.3 bits) and a refinement, read only where the weight counts | Quality holds, speed does not. The 8 weights are flat: .226 .160 .131 .114 .102 .094 .089 .084, so the small ones that make 20% of the squares are only 38% of the uses, and every use still needs the base. Calculated at its best +14 / +18% over the file with 6.0 bits (gate: +25%), section 11 | Weights that fall off steeply (two of eight carrying nearly all), or a base of 2 to 3 bits as good as one of 4.3 |
 | Bits by the direction of the input: more for the columns or directions in which the inputs of a layer's experts are strong | At the very best .04 to .16 bits a weight by columns, .02 more beside feedback, .17 to .48 with a rotation of the layer, on texts not used for it; 1.0 was the gate, section 11 | A model whose expert inputs lie in few directions |
 | 8-bit file: fixed weights in 6 bits instead of 8, or 4.3 bits for the experts of the layers that bear it | All fixed weights: KL .031 (gate .025). Head and shared experts alone pass with .024, but give 3 to 10% without a card (gate 15%). No layers carry the error: every five add .001 to .003, section 11 | Rounding with the publisher's weighting that halves the error of mixing and linear layers |
+| Bits by the token: sure tokens from a pass with few bits, unsure ones again with 6.0 | What the earlier tokens leave behind spoils the later ones: KL .053 with 3.2 bits, .097 with 2.4, although the token itself is computed in 6.0 bits (.023 without; stop at .030), section 11 | States that do not carry the error on, or a model whose few-bit version is as near as .03 by itself |
 
 What simple packing consists of, all lossless, MB per pass: bf16 in 12 bits (sign, 4 bits of exponent below the largest of 16 rows, 7 bits, and a list of the 0.01-0.04% that do not fit) 27.4; scales and minima of the 5-bit blocks in 6 bits 13.8; a last group of 4 instead of 16 rows in the mixing matrices 8.4; scales of the 8-bit blocks in 13 or 14 bits 7.4. Only the first was timed.
 
@@ -438,6 +439,15 @@ One pass over 8,192 tokens the publisher has not tuned with (32 documents of 256
 
   Speed without a card, 4 cores, `--ram 5`, 120 tokens, no guesses, middle of three runs that scatter by 5 to 15%, text / code [M]: AVX-512 everything 6.8 / 6.1 -> 8.0 / 6.9, head and shared experts 7.4 / 6.1 -> 8.0 / 6.8; AVX2 6.9 / 6.0 -> 8.0 / 7.7 and 7.7 / 6.6 -> 7.9 / 6.8. Head and shared experts save 154 MB, 65 places.
 - **Where the error of the experts comes from:** 4.3 bits instead of 6.0 for five layers at a time, more KL [M]: layers 0-4 .0029, 5-9 .0015, 10-14 .0009, 15-19 .0022, 20-24 .0020, 25-29 .0017, 30-34 .0019, 35-39 .0028 (each +-.0004 to .0012); together .0161, all layers at once .0159: it adds up and lies everywhere. By part, in all layers: gate .0042, up .0048, down .0074. Up to the gate .0022 are left: layers 5-14 alone use that up, for 7% fewer bytes.
+- **Bits by the token: the context carries the error on.** Every 16th place computed with 6.0-bit experts, the 15 between them, and so nearly all that is in the attention memories and the linear attention, with fewer; four runs, 1,888 places, against the 8-bit file, fixed weights in 8 bits for all [M]:
+
+| bits of the others | KL of the places in 6.0 bits | loss | the same places if they are in few bits too |
+|---|---|---|---|
+| 6.0 | .0228 +- .0032 | +.011 +- .007 | |
+| 3.2 | .0532 +- .0061 | -.006 +- .012 | .0950 |
+| 2.4 | .0969 +- .0115 | +.014 +- .010 | .1748 |
+
+  More than 40% of what the few bits add comes through the context. Stopped there; the real mix, in which unsure tokens leave states of 6.0 bits, was not run and would lie lower. Of the sure tokens themselves (probability .97 or more in 3.2 bits) KL is .022 and .3% have another best word (.002 and .07% in 6.0). Unsure at .97: Japanese 81%, English 89%, chat 67%, code 23% of the places; these are texts of others, in its own answers a model is surer. So plain text would hardly get faster anyway.
 
 ## 12. The constants of the engine with experts of 2.4 MB, without a card (31 December)
 
