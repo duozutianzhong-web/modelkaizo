@@ -44,11 +44,11 @@ void main() {
         if (I == 0) set(IXS + id, half_float(half_scale));
     } else {
         const uint rank = p.P / 4 + id, slot = b[own + id * 2], record = RECORDS + (p.layer * 4 + id) * 33;
-        for (uint i = I; i < 128; i += 64) { float m = 0; for (uint at = rank * 4; at < rank * 4 + 4; at++) m = mul_add(at < p.P ? on_card(RAWS + at % RAW * 128 + i) : get(p.x + (at - p.P) * 128 + i), 0.25, m); f[i] = m; }
+        for (uint i = I; i < 128; i += 64) { float m = 0; for (uint at = rank * 4; at < rank * 4 + 4; at++) m = mul_add(at < p.P ? on_card(RAW_KEYS + at % RAW * 128 + i) : get(p.x + (at - p.P) * 128 + i), 0.25, m); f[i] = m; }
         barrier(); norm(128, IXKN); quantize(128); if (I < 32) b[record + I] = four(I);
         if (I == 0) b[record + 32] = half_scale;
         barrier(); const float s = half_float(half_scale); for (uint i = I; i < 128; i += 64) f[i] = product_of(f[i], s);
-        barrier(); turn(rank * 4); quantize(128); if (I < 32) w[p.at + slot / 16 * 512 + I * 16 + slot % 16] = four(I) ^ 0x80808080u;
-        if (I == 0) w[p.at + SCALE + slot] = floatBitsToUint(half_float(half_scale));
+        barrier(); turn(rank * 4); quantize(128); if (I < 32) w[table_of(slot) + slot % 1024 / 16 * 512 + I * 16 + slot % 16] = four(I) ^ 0x80808080u;
+        if (I == 0) w[in_table(SCALE, slot)] = floatBitsToUint(half_float(half_scale));
     }
 }

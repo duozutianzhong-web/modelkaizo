@@ -85,7 +85,8 @@ private:
 
 class Test {
 public:
-    Test(Gpu& g, const Shape& s) : g_(g), s_(s), layers_(s.layers), plain_(s, a_) {
+    // lent: what the memory does not need yet belongs to others, who write there whenever they may
+    Test(Gpu& g, const Shape& s, bool lent = false) : g_(g), s_(s), layers_(s.layers), plain_(s, a_) {
         const size_t one = size_t(kN) * (4 * kDim + kIx + 2 * s.heads * kDim + s.ix_heads * kIx); in_ = GpuRun::kReport + uint32_t(GpuAttention::work(s) / 4); out_ = in_ + uint32_t(one * s.layers); step_ = uint32_t(Gpu::input_bytes(Fmt::K6, s.heads * kDim) / 4); open_ = out_ + kN * step_ * s.layers;
         g.work((open_ + s.layers * 4 * sizeof(Block) / 4) * 4); card_ = std::make_unique<GpuAttention>(g, s, GpuRun::kReport, a_.low.data(), a_.high.data()); c_.ranks.assign((s.slots + 15) / 16 * 16, -1);
         for (int v = 0; v < s.slots; v++) c_.free.push_back(v);
@@ -94,17 +95,25 @@ public:
             Layer& L = layers_[l]; for (auto [x, n] : {std::pair{&L.kn, kDim}, {&L.qn, kDim}, {&L.ixqn, kIx}, {&L.ixkn, kIx}}) { *x = some(n, 0.2f); for (float& f : *x) f += 1; }
             card_->norms(l, L.kn.data(), L.qn.data(), L.ixqn.data(), L.ixkn.data()); L.scale.resize(c_.ranks.size()); L.index.resize(c_.ranks.size() * kIx);
         }
+        if (!lent) { card_->settle(); return; }
+        const size_t all = GpuAttention::bytes(s); const auto at = g.room(all, false);
+        card_->settle(at, [this, at, all](const GpuAttention::Used& used) {
+            const std::vector<uint8_t> theirs(1 << 20, 0x5a); size_t from = 0; steps.push_back(0);
+            for (size_t i = 0; i <= used.size(); i++) { const size_t to = i < used.size() ? used[i].first : all; expect(from <= to && to <= all, "what is in use"); for (; from < to; from += std::min(theirs.size(), to - from)) g_.write({at.arena, at.at + uint32_t(from / 4)}, theirs.data(), std::min(theirs.size(), to - from)); if (i < used.size()) steps.back() += used[i].second - used[i].first, from = used[i].second; }
+        });
     }
     Floats some(size_t n, float size) { Floats r(n); for (float& f : r) { f = std::ldexp(float(int(rng_() % 2000001) - 1000000), -20) * size; } return r; }
     // A conversation of P tokens that comes from elsewhere. kinds: so many different index keys, so that many scores are the same
     void open(int64_t P, int kinds) {
         const int blocks = int((P + 3) / 4), S = int(c_.ranks.size()); c_.P = P; for (int b = 0; b < blocks; b++) { const int v = c_.free.back(); c_.free.pop_back(); c_.slots.push_back(v); c_.ranks[v] = b; }
-        card_->open(c_.slots, false, a_.where.empty() ? nullptr : a_.where.data());
         for (int l = 0; l < s_.layers; l++) {
             Layer& L = layers_[l]; std::vector<uint8_t> key(size_t(kinds) * kIx); for (auto& x : key) x = uint8_t(1 + rng_() % 255);
             for (int v = 0; v < S; v++) { const int k = int(rng_() % kinds); L.scale[v] = c_.ranks[v] < 0 ? 0 : 0.01f + 0.001f * float(k % 7); for (int i = 0; i < kIx; i++) L.index[size_t(v / 16) * 16 * kIx + i / 4 * 64 + v % 16 * 4 + (i & 3)] = key[size_t(k) * kIx + i]; }
             L.made = [l](int slot) { Block b; std::mt19937 r(uint32_t(slot * 16 + l)); for (int i = 0; i < 1024; i++) { const uint32_t x = r() | 0x01010101u; std::memcpy(b.data + i * 4, &x, 4); } for (int i = 0; i < 4096; i++) b.data[i] = int8_t(std::max<int>(b.data[i], -127)); for (auto& h : b.scale) h = float_to_half(0.001f + float(r() % 1000) * 1e-5f); return b; };
-            L.raw = some(size_t(P) * kIx, 1); card_->put_index(l, 0, S, L.index.data(), L.scale.data()); card_->put_raw(l, P - 8, 8, &L.raw[size_t(P - 8) * kIx]); card_->put(l, {c_.slots.back()}, reader(l));
+            L.raw = some(size_t(P) * kIx, 1);
+        }
+        card_->open(c_.slots, index(), false, a_.where.empty() ? nullptr : a_.where.data());
+        for (int l = 0; l < s_.layers; l++) { Layer& L = layers_[l]; card_->put_raw(l, P - 8, 8, &L.raw[size_t(P - 8) * kIx]); card_->put(l, {c_.slots.back()}, reader(l));
         }
     }
     void pass(int n) {
@@ -112,6 +121,7 @@ public:
         while (int64_t(c_.slots.size()) < (c_.P + n + 3) / 4) { const int v = c_.free.back(); c_.free.pop_back(); c_.ranks[v] = int(c_.slots.size()); c_.slots.push_back(v); }
         std::vector<Input> in(s_.layers); std::vector<Output> want(s_.layers); GpuRun run(g_); const size_t H = s_.heads, X = s_.ix_heads, N = n; const int64_t P = c_.P;
         auto place = [&](int l) { std::array<uint32_t, 5> at; uint32_t x = in_ + uint32_t((out_ - in_) / s_.layers * l); const size_t size[] = {2 * kDim, 2 * kDim, kIx, 2 * H * kDim, X * kIx}; for (int i = 0; i < 5; i++) { at[i] = x; x += uint32_t(size[i] * kN); } return at; };
+        card_->reach(P, n, &c_.slots[size_t(P / 4)]);
         run.add({[&](uint32_t) {
             card_->start(P, n, &c_.slots[size_t(P / 4)], a_.where.empty() ? nullptr : &a_.where[size_t(P)]);
             for (int l = 0; l < s_.layers; l++) { const auto at = place(l); const Floats* x[] = {&in[l].k, &in[l].v, &in[l].ix_k, &in[l].q, &in[l].ix_q}; for (int i = 0; i < 5; i++) { std::memcpy(g_.there() + size_t(at[i]) * 4, x[i]->data(), x[i]->size() * 4); g_.up(size_t(at[i]) * 4, x[i]->size() * 4); } }
@@ -140,14 +150,18 @@ public:
     void drop(int step) {
         c_.P -= c_.P % 4; c_.slots.resize(size_t(c_.P / 4)); const auto had = c_.slots; c_.slots.clear(); std::fill(c_.ranks.begin(), c_.ranks.end(), -1); std::vector<int> from; c_.free.clear();
         for (int b = 0; b < (int)had.size(); b++) if (b % step != 1) { c_.ranks[had[b]] = int(c_.slots.size()); c_.slots.push_back(had[b]); from.push_back(b); }
-        for (int v = 0; v < s_.slots; v++) if (c_.ranks[v] < 0) c_.free.push_back(v);
-        card_->open(c_.slots, true, a_.where.empty() ? nullptr : a_.where.data()); c_.P = int64_t(c_.slots.size()) * 4;
-        for (auto& L : layers_) { Floats raw; for (int b : from) raw.insert(raw.end(), &L.raw[size_t(b) * 4 * kIx], &L.raw[size_t(b) * 4 * kIx] + 4 * kIx); L.raw = raw; card_->put_raw(int(&L - &layers_[0]), c_.P - 32, 32, &L.raw[size_t(c_.P - 32) * kIx]); card_->put_index(int(&L - &layers_[0]), 0, int(c_.ranks.size()), L.index.data(), L.scale.data()); }
+        for (int v = s_.slots; v-- > 0;) if (c_.ranks[v] < 0) c_.free.push_back(v);
+        card_->open(c_.slots, index(), true, a_.where.empty() ? nullptr : a_.where.data()); c_.P = int64_t(c_.slots.size()) * 4;
+        for (auto& L : layers_) { Floats raw; for (int b : from) raw.insert(raw.end(), &L.raw[size_t(b) * 4 * kIx], &L.raw[size_t(b) * 4 * kIx] + 4 * kIx); L.raw = raw; card_->put_raw(int(&L - &layers_[0]), c_.P - 32, 32, &L.raw[size_t(c_.P - 32) * kIx]); }
     }
     void pictures(int tokens) { a_.where.resize(tokens); for (int i = 0; i < tokens; i++) a_.where[i] = {uint32_t(i * 3 / 4), uint16_t(rng_() % 40), uint16_t(rng_() % 60)}; }
     int64_t tokens() const { return c_.P; }
+    // Another conversation, with nothing of the one before.
+    void leave() { for (int v : c_.slots) c_.free.push_back(v), c_.ranks[v] = -1; c_.slots.clear(); c_.P = 0; std::sort(c_.free.rbegin(), c_.free.rend()); for (auto& L : layers_) L.block.clear(), L.made = nullptr, L.raw.clear(); card_->open({}, {}); }
+    std::vector<size_t> steps;  // bytes in use after each change
     int misses = 0, lists = 0, passes = 0; bool good = true;
 private:
+    std::vector<GpuAttention::Index> index() const { std::vector<GpuAttention::Index> r; for (auto& L : layers_) r.push_back({L.index.data(), L.scale.data()}); return r; }
     GpuAttention::Read reader(int l) { return [this, l](int slot, uint8_t* to) { std::memcpy(to, &layers_[l].at(slot), sizeof(Block)); }; }
     void expect(bool ok, const char* what) { if (!ok && good) { std::printf("  wrong: %s at %lld\n", what, (long long)c_.P); good = false; } }
     Gpu& g_; const Shape s_; Angles a_; std::vector<Layer> layers_; Plain plain_; std::mt19937 rng_{5}; Conversation c_; std::unique_ptr<GpuAttention> card_; uint32_t in_, out_, step_, open_;
@@ -165,6 +179,13 @@ int main() {
         told(plain ? "growing, pictures, all fits" : "growing, few places", t);
     }
     auto g = Gpu::open(0, 0, why);
+    for (const bool pictures : {false, true}) {
+        const Shape s{4, 3, 8, 3, 2600, 300, 1e-6f, pictures}; Test t(*g, s, true); if (pictures) t.pictures(9000); std::mt19937 rng(4); const auto grow = [&](int64_t to) { while (t.tokens() < to) { t.pass(1 + int(rng() % 16)); if (rng() % 6 == 0) t.back(1 + int(rng() % 16)); } };
+        t.leave(); t.steps.clear(); grow(500); const auto steps = t.steps; bool fine = steps.size() > 1; for (size_t i = 1; i < steps.size(); i++) fine = fine && steps[i] > steps[i - 1] && steps[i] - steps[i - 1] <= 3 * 64 * GpuAttention::kBlock;
+        t.leave(); fine = fine && t.steps.back() < steps[0]; t.open(4090 * 2 + 2, 50); fine = fine && t.steps.back() <= GpuAttention::bytes(s) && t.steps.back() > steps.back(); grow(8300); t.leave(); grow(200); t.drop(5); grow(260); fine = fine && t.steps.back() < steps.back();
+        if (!fine) std::printf("other room in use than expected\n"), bad++;
+        told(pictures ? "lent room, pictures" : "lent room", t);
+    }
     { Test t(*g, {16, 8, 512, 1, 262144, 4096, 1e-6f}); t.open(230000 * 4 + 2, 300); for (int n : {1, 5, 1}) t.pass(n); told("262144 slots, equal scores", t); }
     { Test t(*g, {16, 8, 512, 1, 4096, 3000, 1e-6f}); t.open(3000 * 4 + 3, 100000); for (int n : {3, 16}) t.pass(n); told("4096 slots, 16 tokens", t); }
     return bad != 0;

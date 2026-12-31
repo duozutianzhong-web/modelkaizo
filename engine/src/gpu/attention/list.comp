@@ -6,8 +6,8 @@ layout(local_size_x = 64) in;
 shared uint above[SLOTS / 1024], equal[SLOTS / 1024];
 
 void take(uint to, uint rank) {
-    const uint slot = w[p.at + SLOT + rank]; b[LISTS + to] = slot;
-    if (int(w[p.at + PLACE + slot]) < 0) { b[2 + atomicAdd(b[1], 1)] = slot; b[0] = p.stage; }
+    const uint slot = w[in_table(SLOT, rank)]; b[LISTS + to] = slot;
+    if (int(w[in_table(PLACE, slot)]) < 0) { b[2 + atomicAdd(b[1], 1)] = slot; b[0] = p.stage; }
 }
 
 void main() {

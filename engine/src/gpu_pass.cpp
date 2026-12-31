@@ -49,19 +49,22 @@ GpuPass::GpuPass(Gpu& g, const Config& c, const WeightStore& ws, const Size& s, 
 
 uint64_t GpuPass::bytes(const Config& c, const WeightStore& ws, const Size& s) {
     struct : GpuExperts { void look(int, uint32_t, uint32_t, int, uint32_t, uint32_t) override {} void supply(int, const GpuRun::Report&) override {} void compute(int, uint32_t, uint32_t, int, uint32_t) override {} } none;
-    const auto g = Gpu::plan(); GpuPass(*g, c, ws, s, none); return g->used();
+    const auto g = Gpu::plan(); GpuPass(*g, c, ws, s, none).settle(); return g->used();
 }
 
+uint64_t GpuPass::remembers(const Gpu& g, const Config& c, const Size& s) { return GpuAttention::bytes(blocks(c, s), g.widest()); }
+void GpuPass::settle(std::optional<Gpu::Block> at) { attention_.settle(at, [this](const GpuAttention::Used& used) { experts_.lend(used); }); }
 uint64_t GpuPass::for_blocks(const Config& c, const Size& s) { return GpuAttention::work(blocks(c, s)); }
 
 void GpuPass::open(const Qwen4State& s) {
     if (!s.fresh.empty() || !s.pictures.empty()) throw GpuError("a conversation that the card cannot take over as it is");
     const int64_t P = s.len(), M = s.mem_len; const int tail = int(M & 3); std::vector<float> none;
     for (int i = 0; i < int(s.lin.size()); i++) { int64_t base = s.lin[i].base; linear_.put(state_, i, P, host(s.lin[i], &base)); }
-    ngram_.put(history_, P, s.ple.as<float>()); attention_.open({s.slots.begin(), s.slots.begin() + (M + 3) / 4});
+    ngram_.put(history_, P, s.ple.as<float>()); std::vector<GpuAttention::Index> index; for (auto& a : s.attn) index.push_back({a.index.p, a.index_scale.as<float>()});
+    attention_.open({s.slots.begin(), s.slots.begin() + (M + 3) / 4}, index);
     if (ahead_ && P) { none.resize(size_t(c_.dim) * c_.streams); ahead_->put(P, s.ahead && s.ahead->ready ? s.ahead->h.as<float>() : none.data()); }
     for (int l = 0; l < int(s.attn.size()); l++) {
-        const auto& a = s.attn[l]; if (s.high) attention_.put_index(l, 0, int(align_up(s.high, 16)), a.index.p, a.index_scale.as<float>()); if (!tail) continue;
+        const auto& a = s.attn[l]; if (!tail) continue;
         attention_.put_raw(l, M - tail, tail, &a.raw[size_t((M - tail) % (2 * kChunk)) * c_.ix_dim]);
         attention_.put(l, {s.slots[size_t(M / 4)]}, [&](int slot, uint8_t* to) { std::memcpy(to, s.kv->held(l, slot), KvStore::kBlock); std::memcpy(to + KvStore::kBlock, a.scale.as<uint16_t>() + size_t(slot) * 16, 32); });
     }
@@ -115,7 +118,7 @@ int GpuPass::finish(int n) { const int k = std::max(n, 1); if (k > n_) run_.shar
 
 int GpuPass::run(const Tokens& t, const Read& block) {
     if (t.n < 1 || t.n > size_.most || t.logits > t.n) throw GpuError("too much at once");
-    const int n = t.n, D = c_.dim, S = c_.streams; const auto& at = linear_.at(); const size_t res = size_t(at.res) * 4, W = size_t(D) * S; run_.clear();
+    attention_.reach(t.mem, t.n, t.slots); const int n = t.n, D = c_.dim, S = c_.streams; const auto& at = linear_.at(); const size_t res = size_t(at.res) * 4, W = size_t(D) * S; run_.clear();
     run_.add({[&, n](uint32_t) {
         for (int i = 0; i < n; i++) for (int s = 0; s < S; s++) std::memcpy(g_.there() + res + (size_t(i) * S + s) * D * 4, t.embed + size_t(i) * D, size_t(D) * 4);
         std::memcpy(g_.there() + size_t(rows_) * 4, t.ngram, size_t(n) * c_.ple_dim * 4); g_.up(res, n * W * 4); g_.up(size_t(rows_) * 4, size_t(n) * c_.ple_dim * 4);
@@ -151,7 +154,7 @@ void GpuPass::read(const Long& r, const Read& block) {
     struct Slice { int at, n, logits; }; std::vector<Slice> slices; for (int a = 0, n; a < t.n; a += n) { n = (t.n - a) % most ? (t.n - a) % most : most; slices.push_back({a, n, std::clamp(a + n - (t.n - t.logits), 0, n)}); }
     std::vector<uint32_t> picks(size_t(t.n) * 2 * K), made; const int all = int(slices.size());
     try {
-        g_.write(waits_[EMBED], t.embed, size_t(t.n) * c_.dim * 4); g_.write(waits_[HASHED], t.ngram, size_t(t.n) * c_.ple_dim * 4); attention_.begin(t.mem, t.n, t.slots);
+        g_.write(waits_[EMBED], t.embed, size_t(t.n) * c_.dim * 4); g_.write(waits_[HASHED], t.ngram, size_t(t.n) * c_.ple_dim * 4); attention_.reach(t.mem, t.n, t.slots); attention_.begin(t.mem, t.n, t.slots);
         for (int l = 0; l <= layers; l++) {  // the experts of the layer before, then this one up to the choice of its own; at the end what comes after all layers
             const bool over = l == layers; const Layer* L = !over ? &layers_[l] : ahead_ ? &layers_.back() : nullptr; const int attention = L ? L->attention : -1; made.assign(over ? 0 : picks.size(), 0);
             for (int from = 0, end; from < all; from = end) {
@@ -213,7 +216,7 @@ void GpuPass::read(const Long& r, const Read& block) {
 
 int GpuPass::guess(const Guess& t, const Read& block) {
     if (!ahead_) throw GpuError("the model has no look-ahead layer");
-    const int D = c_.dim, il = c_.layers; const auto& at = linear_.at(); run_.clear();
+    const int D = c_.dim, il = c_.layers; const auto& at = linear_.at(); run_.clear(); attention_.reach(t.mem, 1, t.slot);
     run_.add({[&](uint32_t) {
         std::memcpy(g_.there() + size_t(embed_) * 4, t.embed, size_t(D) * 4); g_.up(size_t(embed_) * 4, size_t(D) * 4); attention_.start(t.mem, 1, t.slot); g_.then();
         for (int l = 0; l < il; l++) if (layers_[l].attention >= 0) attention_.follow(layers_[l].attention);
