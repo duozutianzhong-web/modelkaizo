@@ -309,7 +309,7 @@ bool CodeTools::only_looks(const std::string& command) {
 static bool wants_arguments(const std::string& code) { static const std::regex r("\\bargv\\b|\\bargparse\\b"); return std::regex_search(code, r); }
 
 // Asked for a relay with frp, the real Qwen4 made up the name of the image, and wrote ${VPS_HOST} into a file that only frp reads. Neither can be seen by running it here: there is no Docker.
-static const std::regex kAgreed("(?:^|\\n)[ \\t]*(?:-[ \\t]+)?(?:accept_?)?eula[ \\t]*[:=][ \\t]*[\"']?true|(?:echo|printf)[^\\n]*eula[ \\t]*=[ \\t]*true[^\\n]*>|s/eula=false/eula=true", std::regex::icase);
+static const std::regex kAgreed("(?:^|\\n)[ \\t]*(?:-[ \\t]+)?(?:accept_?|(?:[a-z0-9]+_){1,3})?eula[ \\t]*[:=][ \\t]*[\"']?(?:\\$\\{[a-z0-9_]+:?-)?true|(?:echo|printf)[^\\n]*eula[ \\t]*=[ \\t]*true[^\\n]*>|s/eula=false/eula=true", std::regex::icase);
 // With no search left, the real Qwen4 told the user to download a program from a site that it had made up. Whoever owns such a name can put anything there.
 std::vector<std::string> CodeTools::made_up(const std::string& path, const std::string& text, const std::string& known) {
     static const std::regex where("(\\.(md|markdown|txt|sh|bat|cmd|ps1|ya?ml)|(^|/)Dockerfile)$", std::regex::icase), address("https?://([A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)*\\.[A-Za-z]{2,})(?![A-Za-z0-9.-]*[$<{%])"), stands_in("(^|[.-])(example|your|my|sample|test|placeholder|domain|host|localhost|server|foo|bar|xxx+|abc[0-9]*)[a-z0-9]*([.-]|$)|\\.(local|lan|internal|invalid|localhost|tld|arpa)$", std::regex::icase);
