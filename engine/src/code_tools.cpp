@@ -443,13 +443,20 @@ std::vector<std::string> CodeTools::ordered(const std::string& order) {
             r.push_back(x); } }
     return r;
 }
-void CodeTools::wants(const std::string& order) { ordered_ = ordered(order); }
+void CodeTools::wants(const std::string& order) { order_ = order; ordered_ = ordered(order); }
 std::string CodeTools::vain(const std::string& asked) {
     const size_t f = asked.rfind("<function="); if (f == asked.npos) return ""; const bool whole = asked.compare(f, 21, "<function=write_file>") == 0; if (!whole && asked.compare(f, 20, "<function=edit_file>")) return ""; size_t from = 0, till = 0;
     const auto find = [&](const char* name) { const std::string mark = std::string("<parameter=") + name + ">"; from = asked.find(mark, f); if (from == asked.npos) return false; from += mark.size(); if (from < asked.size() && asked[from] == '\n') from++; till = asked.find("</parameter>", from); return true; };
     if (!find("path") || till == asked.npos) return ""; std::string to = trimmed(asked.substr(from, till - from)); if (to.starts_with("/folder")) return ""; if (to.starts_with("/work/")) to.erase(0, 6); while (to.starts_with("./")) to.erase(0, 2);
     // To add 14 lines to instructions of 307, the real Qwen4 wrote all of them again, for 157 s. In 34 files that were written twice, three quarters were as before.
     if (whole) {
+        // Asked for a server, it wrote a README, then a QUICKSTART.md and a PLAYIT_GUIDE.md that said the same: five minutes for what nobody had asked for.
+        static const std::regex guide("(guide|quick[ _-]?start|manual|how[ _-]?to|instructions?|getting[ _-]?started|tutorial|summary|手順|ガイド|マニュアル|使い方|説明|はじめ|まとめ)[^/]*\\.(md|markdown|txt)$", std::regex::icase), first("(^|/)(readme|[^/]*(guide|instructions?|手順|ガイド|マニュアル|使い方|説明))[^/]*\\.(md|markdown|txt)$", std::regex::icase), asked_for("guide|manual|tutorial|quick ?start|ガイド|マニュアル|チュートリアル|使い方|まとめ|説明書|手順書", std::regex::icase);
+        if (surplus_ < 2 && asked.find("<parameter=text>", till) != asked.npos && std::regex_search(to, guide) && !std::regex_search(order_, asked_for) && std::none_of(ordered_.begin(), ordered_.end(), [&](auto& x) { return to == x || to.ends_with("/" + x); })) {
+            const auto l = host_.files(); const auto top = [](const std::string& p) { const size_t i = p.find('/'); return i == p.npos ? std::string() : p.substr(0, i); };
+            if (std::none_of(l.begin(), l.end(), [&](auto& x) { return x.path == to; })) if (const auto i = std::find_if(l.begin(), l.end(), [&](auto& x) { return top(x.path) == top(to) && std::regex_search(x.path, first) && std::count(x.data.begin(), x.data.end(), '\n') >= kCopied; }); i != l.end()) { surplus_++; calls_++;
+                return "That call was broken off: " + i->path + " holds the instructions already, and nobody has asked for " + to + ". One text is enough; a second one takes minutes and says the same. If something is missing in " + i->path + ", add it there with edit_file. Otherwise go on with what is not made yet, or come to the end."; }
+        }
         if (copies_ > 1 || !find("text") || till != asked.npos) return ""; auto now = lines_of(asked.substr(from)); if (now.size() && !asked.ends_with('\n')) now.pop_back(); if ((int)now.size() < looked_at_) looked_at_ = 0; if ((int)now.size() < std::max(kCopied, looked_at_ + 10)) return ""; looked_at_ = (int)now.size();
         const auto l = host_.files(); const auto i = std::find_if(l.begin(), l.end(), [&](auto& x) { return x.path == to; }); if (i == l.end()) return ""; std::string text = i->data; std::erase(text, '\r'); const auto was = lines_of(text);
         size_t at = 0; std::vector<bool> same; for (auto& x : now) { size_t p = at; const size_t far = std::min(was.size(), at + (trimmed(x).size() < 3 ? 1 : 60)); while (p < far && was[p] != x) p++; same.push_back(p < far); if (p < far) at = p + 1; }

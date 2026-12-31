@@ -111,7 +111,7 @@ private:
     std::string work(const ChatFormat::Call& c, Json& done);
     bool shown_above(const Json& done) const;
     std::string reads_well(const std::string& path, const std::string& text) const;  // what sh finds in a script without running it
-    Host host_; std::string said_, known_, found_; std::set<std::string> doubted_, pressed_; std::vector<std::string> ordered_; int guesses_ = 0, vains_ = 0, copies_ = 0, looked_at_ = 0; std::map<int, std::pair<std::string, std::string>> sources_; bool wrote_ = false; int runs_ = 0, calls_ = 0, looks_ = 0, beyond_ = 0, shown_;  // beyond_: runs that were asked for after the last one
+    Host host_; std::string said_, known_, found_, order_; std::set<std::string> doubted_, pressed_; std::vector<std::string> ordered_; int guesses_ = 0, vains_ = 0, copies_ = 0, looked_at_ = 0, surplus_ = 0; std::map<int, std::pair<std::string, std::string>> sources_; bool wrote_ = false; int runs_ = 0, calls_ = 0, looks_ = 0, beyond_ = 0, shown_;  // beyond_: runs that were asked for after the last one
     bool refused_ = false, last_ = false, ran_ = false, last_good_ = true; int last_code_ = 0; std::string good_; int slips_ = 0; std::vector<Json> done_; std::vector<Workshop::File> built_;  // good_: the code of all runs that ended well, with the files that lay beside it
 };
 
