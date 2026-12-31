@@ -20,7 +20,7 @@ void GpuMoe::compute(int layer, uint32_t picks, uint32_t record, int n, uint32_t
 }
 
 int GpuMoe::bring(int layer, const uint32_t* picks, int n) {
-    const int all = ws_.experts(), R = ExpertProducts::kRanks; const size_t room = size_t(store.places(layer)); std::vector<char> in(all, 0); size_t have = 0; int t = 0;
+    const int all = ws_.experts(), R = ExpertProducts::kRanks; const size_t room = size_t(store.open(layer)); std::vector<char> in(all, 0); size_t have = 0; int t = 0;
     for (; t < n; t++) {
         size_t more = 0; for (int r = 0; r < R; r++) { const uint32_t id = picks[t * 2 * R + r]; if (id >= uint32_t(all)) throw GpuError("the graphics card failed: an expert that does not exist"); more += !in[id]; }
         if (have + more > room) break;
