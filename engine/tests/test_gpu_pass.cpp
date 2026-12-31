@@ -52,6 +52,7 @@ struct Few : GpuExperts {  // as if the card had room for the experts of so many
     void supply(int l, const GpuRun::Report& r) override { all.supply(l, r); }
     void compute(int l, uint32_t picks, uint32_t record, int n, uint32_t outs) override { all.compute(l, picks, record, n, outs); }
     int bring(int l, const uint32_t* picks, int n) override { return all.bring(l, picks, std::min(n, most)); }
+    void lend(const GpuAttention::Used& used) override { all.lend(used); }
     void count(int l, const uint32_t* picks, int n) override { all.count(l, picks, n); }
     void expect(int l) override { all.expect(l); }
     void done(int n, bool whole) override { all.done(n, whole); }
@@ -70,7 +71,7 @@ int main(int argc, char** argv) {
     std::unique_ptr<GpuExperts> experts; uint32_t words = GpuRun::kReport;  // the PC's, or with a fourth argument the card's own in that many MB
     if (argc > 4) { experts = std::make_unique<GpuMoe>(*g, *m.ws, c, uint64_t(std::atof(argv[4]) * 1e6)); words = GpuMoe::words(c, int(m.ws->dir.experts.size())); } else experts = std::make_unique<HostExperts>(*g, m);
     const GpuPass::Size size{16, words, 1024, argc > 3 ? std::atoi(argv[3]) : 1024}; const uint64_t least = GpuPass::bytes(c, *m.ws, size), before = g->used();
-    GpuPass pass(*g, c, *m.ws, size, *experts); const uint64_t took = g->used() - before; std::printf("%.1f MB on the card besides experts, %.1f MB expected\n", took / 1e6, least / 1e6);
+    GpuPass pass(*g, c, *m.ws, size, *experts); pass.settle(); const uint64_t took = g->used() - before; std::printf("%.1f MB on the card besides experts, %.1f MB expected\n", took / 1e6, least / 1e6);
     const auto state = m.new_state("", {}); auto& s = static_cast<Qwen4State&>(*state); pass.open(s); std::vector<int32_t> slots; for (int i = 0; i < 1024; i++) slots.push_back(i); int bad = g->ram() > 2 * ((uint64_t(32) << 20) + GpuPass::for_blocks(c, size)) + (argc < 5 ? 0 : uint64_t(65) << 20), passes = 0, lists[2] = {}; double time[2] = {}; bad += argc < 5 && (took > least + (uint64_t(1) << 20) || least > took + (uint64_t(1) << 20)); const int V = m.vocab_out(); std::vector<float> want(size_t(16) * V), embed(size_t(16) * c.dim), hashed(size_t(16) * c.ple_dim);
     const int layers = int(std::count(c.linear.begin(), c.linear.end(), 0));
     const auto block = [&](int l, int slot, uint8_t* to) {
@@ -117,7 +118,9 @@ int main(int argc, char** argv) {
         std::vector<uint8_t> blocks_then(size_t(layers) * (N / 4) * GpuAttention::kBlock); const auto at_first = [&](int l, int block) { return &blocks_then[(size_t(l) * (N / 4) + block) * GpuAttention::kBlock]; };
         for (int l = 0; l < layers; l++) for (int64_t i = 0; i < (P + L) / 4; i++) theirs(l, int(i), at_first(l, int(i)));  // the last ones change below
         for (const int most : {1000, 40}) for (const bool cut : {false, true}) {
-            Few few(*experts, most); GpuPass pass(*g, c, *m.ws, {16, words, 1024, c.ix_budget / 4 * 16 + 12}, few); pass.widen(L); pass.open(a); int blocks = 0, wrong = 0, chose = 0; if (cut) pass.share(true) = {1, 0};
+            const GpuPass::Size narrow{16, words, 1024, c.ix_budget / 4 * 16 + 12}; std::unique_ptr<GpuMoe> tight;  // with few experts, of which some lie where the attention memory grows
+            if (cut) { uint64_t least = uint64_t(1) << 20; for (size_t l = 0; l < m.ws->dir.experts.size(); l++) least = std::max(least, m.ws->dir.expert_size(int(l)) * 50); tight = std::make_unique<GpuMoe>(*g, *m.ws, c, least, nullptr, align_up(GpuPass::remembers(*g, c, narrow), kPage)); if (!tight->store.lent()) { std::printf("nothing is lent\n"); bad++; } }
+            Few few(cut ? *tight : *experts, most); GpuPass pass(*g, c, *m.ws, narrow, few); g->overwrite(); pass.widen(L); pass.settle(cut ? tight->store.ground() : std::nullopt); const int open = cut ? tight->store.open() : 0; pass.open(a); if (cut && tight->store.open() >= open) { std::printf("a conversation takes no place\n"); bad++; } int blocks = 0, wrong = 0, chose = 0; if (cut) pass.share(true) = {1, 0};
             pass.read({{P, P, L, L, &in[before * D], &rows[before * E], slots.data() + P / 4}, got.data(), [&](int l, int i, const uint8_t* x, const uint8_t*) { blocks++; wrong += std::memcmp(x, at_first(l, int(P / 4) + i), GpuAttention::kBlock) != 0; },
                 [&](int, int, const std::vector<int>& s) { chose += int(s.size()) == c.ix_budget / 4; }, {}}, theirs);
             const int done = int((P + L) / 4 - P / 4) * layers; const bool same = !std::memcmp(want.data(), got.data(), want.size() * 4); std::printf("%d tokens at once, experts for %d at a time: %s, %d of %d blocks, %d of them wrong, %d choices\n", L, most, same ? "same bits" : "OTHER logits", blocks, done, wrong, chose); bad += !same || blocks != done || wrong || !chose;

@@ -45,8 +45,9 @@ public:
     int places(int layer) const { return sizes_[size_of_[layer]].places; }
     std::vector<int> pools() const { std::vector<int> r; for (auto& s : sizes_) r.push_back(s.places); return r; }  // the places of each
     std::optional<Gpu::Block> ground() const { return ground_; }  // where they lie; none: they were not taken, as nothing would lie there or it cannot be done
-    int lent() const { int n = 0; for (int p = 0; p < int(closed_.size()); p++) n += over(p, 0, ground_bytes_); return n; }  // places that lie there
+    int lent() const { int n = 0; for (int p = 0; p < int(closed_.size()); p++) n += over(p, 0, ground_bytes_); return n; }  // places that have some of it
     int open() const { return int(std::count(closed_.begin(), closed_.end(), 0)); }  // places that can be used now
+    int open(int layer) const { const auto& s = sizes_[size_of_[layer]]; const auto from = closed_.begin() + s.from; return int(std::count(from, from + s.places, 0)); }  // of these, those for experts of this layer
     void need(const std::vector<std::pair<uint64_t, uint64_t>>& used);  // the bytes [first, second) of it are needed from now on, the others not. Between passes
     bool holds(int layer, int id) const { return table_[key(layer, id)] != 0; }
 

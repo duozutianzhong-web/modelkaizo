@@ -1,7 +1,8 @@
 // Conversations that are computed now on the graphics card and now by the processor with only the matrices there, against the same without a
 // card: every logit bit for bit. In random order: passes on the card, long texts there, as a whole or in slices, long texts and pictures read here, tokens taken back, two other
 // conversations, new ones, and saved ones that go on with the other program. Between a pass and accept(), and after it: guesses of the look-ahead
-// layer for either, a short conversation on the side, a pass that is broken off, and others at work on the card. Old blocks are dropped. test_gpu_reading MODEL [SEED [STEPS [MB]]], with MK_ISA=card; MB: of the card. Without a
+// layer for either, a short conversation on the side, a pass that is broken off, and others at work on the card. Old blocks are dropped. test_gpu_reading MODEL [SEED [STEPS [MB [CONTEXT]]]], with MK_ISA=card; MB: of the card. With CONTEXT
+// that has to be so small that its attention memory holds experts. Without a
 // model or a driver there is nothing to test (77).
 #include <cstdio>
 #include <cstring>
@@ -15,9 +16,9 @@ namespace fs = std::filesystem;
 int main(int argc, char** argv) {
     std::string why; if (argc < 2 || !Gpu::open(0, 0, why)) return 77;
     const fs::path dir = fs::temp_directory_path() / ("mk_gpu_reading_" + std::to_string(std::random_device{}())); fs::create_directories(dir); struct Away { fs::path p; ~Away() { std::error_code e; fs::remove_all(p, e); } } away{dir};
-    Options o; o.path = argv[1]; o.ram = 1000000000; o.context = 1024; o.threads = 2; auto pc = open_model(o); o.card = 0; if (argc > 4) o.card_memory = uint64_t(std::atoi(argv[4])) * 1000000; auto both = open_model(o);
+    Options o; o.path = argv[1]; o.ram = 1000000000; o.context = argc > 5 ? std::atoi(argv[5]) : 1024; o.threads = 2; auto pc = open_model(o); o.card = 0; if (argc > 4) o.card_memory = uint64_t(std::atoi(argv[4])) * 1000000; auto both = open_model(o);
     auto* q = dynamic_cast<Qwen4*>(both.get()); if (!q || !q->card_layers()) { std::printf("no whole layers on the card\n"); return 1; }
-    const int V = pc->vocab_out(), D = pc->sees(), seed = argc > 2 ? std::atoi(argv[2]) : 0, steps = argc > 3 ? std::atoi(argv[3]) : 40; std::vector<float> x(size_t(256) * V), y(x); int bad = 0, files = 0, did[8] = {}, between[5] = {}, dropped = 0, layers = 0;
+    const int V = pc->vocab_out(), D = pc->sees(), seed = argc > 2 ? std::atoi(argv[2]) : 0, steps = argc > 3 ? std::atoi(argv[3]) : 40; std::vector<float> x(size_t(256) * V), y(x); int bad = 0, files = 0, did[8] = {}, between[5] = {}, dropped = 0, layers = 0; const int lent = both->card_lent, places = both->card_experts + lent; if (argc > 5 && !lent) { std::printf("the attention memory lends nothing\n"); return 1; }
     struct Talk { std::string a, b; std::unique_ptr<State> pc, both; int open = 0; };  // open: tokens not accepted yet
     auto fresh = [&] { Talk t; t.a = utf8(dir / std::to_string(files++)); t.b = utf8(dir / std::to_string(files++)); t.pc = pc->new_state(t.a, Vault()); t.both = both->new_state(t.b, Vault()); return t; };
     {
@@ -60,5 +61,5 @@ int main(int argc, char** argv) {
             if (std::memcmp(x.data(), y.data(), size_t(k) * V * 4)) { std::printf("OTHER logits after:%s\n", said.c_str()); bad++; }
         }
     }
-    std::printf("seed %d: %d passes, %d on the card, %d longer, %d of them layer by layer, %d read here, %d with a picture, %d saved, %d new; between: %d guesses, %d on the side, %d broken off, %d at work beside; %d with blocks dropped: %s\n", seed, steps, did[0] + did[1], did[2], layers, did[3] + did[4], did[5], did[6], did[7], between[0] + between[1], between[2], between[3], between[4], dropped, bad ? "FAILED" : "same bits"); return bad != 0;
+    std::printf("seed %d: %d passes, %d on the card, %d longer, %d of them layer by layer, %d read here, %d with a picture, %d saved, %d new; between: %d guesses, %d on the side, %d broken off, %d at work beside; %d with blocks dropped; %d of %d places in the attention memory: %s\n", seed, steps, did[0] + did[1], did[2], layers, did[3] + did[4], did[5], did[6], did[7], between[0] + between[1], between[2], between[3], between[4], dropped, lent, places, bad ? "FAILED" : "same bits"); return bad != 0;
 }

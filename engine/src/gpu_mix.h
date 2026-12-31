@@ -20,6 +20,7 @@ public:
         uint32_t record, step_record;                 // the layer's input as put_input() makes it, with zeros up to nc: for the experts too
         uint32_t picks;                               // [n][2][top_k]: the numbers of a token's experts as uint32, best first; then their weights as floats, in the same order
         uint32_t router, gate, up, low, down, share;  // only within these steps; not to be used by others from choose() to sum()
+        uint32_t step_low;                            // words from token to token in low, whatever the layout
         int nc; size_t end;                           // end: bytes, from 0
     };
 
@@ -35,8 +36,8 @@ public:
     void shared(const Moe& m, int n);  // the rest of the shared expert, beside whatever the experts do. 1 product
     // y [n][dim] = 0 + the shared expert's share + weight * output of each chosen one, in the order of their numbers. outs: [n][top_k][dim], ranks as in picks, or kNone. 1 step
     void sum(int n, uint32_t outs, uint32_t y);
-    // silu(gate) * up of `count` vectors of `len` numbers, `step` words apart in both, as inputs for matrices of this layout with nc inputs, input_bytes(f, nc) apart. 1 step
-    void act(uint32_t gate, uint32_t up, uint32_t step, int count, int len, Fmt f, int nc, uint32_t to);
+    // silu(gate) * up of `count` vectors of `len` numbers, `step` words apart in both, as inputs for matrices of this layout with nc inputs, input_bytes(f, nc) or `apart` words apart. 1 step
+    void act(uint32_t gate, uint32_t up, uint32_t step, int count, int len, Fmt f, int nc, uint32_t to, uint32_t apart = 0);
 
 private:
     void product(const Matrix& m, uint32_t x, int n, uint32_t to);  // of the layer's input
