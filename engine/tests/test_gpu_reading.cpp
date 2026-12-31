@@ -1,8 +1,8 @@
 // Conversations that are computed now on the graphics card and now by the processor with only the matrices there, against the same without a
 // card: every logit bit for bit. In random order: passes on the card, long texts there, as a whole or in slices, long texts and pictures read here, tokens taken back, two other
 // conversations, new ones, and saved ones that go on with the other program. Between a pass and accept(), and after it: guesses of the look-ahead
-// layer for either, a short conversation on the side, a pass that is broken off, and others at work on the card. Old blocks are dropped. test_gpu_reading MODEL [SEED [STEPS [MB [CONTEXT]]]], with MK_ISA=card; MB: of the card. With CONTEXT
-// that has to be so small that its attention memory holds experts. Without a
+// layer for either, a short conversation on the side, a pass that is broken off, and others at work on the card. Old blocks are dropped. test_gpu_reading MODEL [SEED [STEPS [MB [CONTEXT [BESIDES]]]]], with MK_ISA=card; MB: of the card. With CONTEXT
+// that has to be so small that its attention memory holds experts. BESIDES: MB for others at work there, too. Without a
 // model or a driver there is nothing to test (77).
 #include <cstdio>
 #include <cstring>
@@ -16,7 +16,7 @@ namespace fs = std::filesystem;
 int main(int argc, char** argv) {
     std::string why; if (argc < 2 || !Gpu::open(0, 0, why)) return 77;
     const fs::path dir = fs::temp_directory_path() / ("mk_gpu_reading_" + std::to_string(std::random_device{}())); fs::create_directories(dir); struct Away { fs::path p; ~Away() { std::error_code e; fs::remove_all(p, e); } } away{dir};
-    Options o; o.path = argv[1]; o.ram = 1000000000; o.context = argc > 5 ? std::atoi(argv[5]) : 1024; o.threads = 2; auto pc = open_model(o); o.card = 0; if (argc > 4) o.card_memory = uint64_t(std::atoi(argv[4])) * 1000000; auto both = open_model(o);
+    Options o; o.path = argv[1]; o.ram = 1000000000; o.context = argc > 5 ? std::atoi(argv[5]) : 1024; o.threads = 2; auto pc = open_model(o); o.card = 0; if (argc > 4) o.card_memory = uint64_t(std::atoi(argv[4])) * 1000000; o.card_besides = argc > 6 ? uint64_t(std::atoi(argv[6])) * 1000000 : 0; auto both = open_model(o);
     auto* q = dynamic_cast<Qwen4*>(both.get()); if (!q || !q->card_layers()) { std::printf("no whole layers on the card\n"); return 1; }
     const int V = pc->vocab_out(), D = pc->sees(), seed = argc > 2 ? std::atoi(argv[2]) : 0, steps = argc > 3 ? std::atoi(argv[3]) : 40; std::vector<float> x(size_t(256) * V), y(x); int bad = 0, files = 0, did[8] = {}, between[5] = {}, dropped = 0, layers = 0; const int lent = both->card_lent, places = both->card_experts + lent; if (argc > 5 && !lent) { std::printf("the attention memory lends nothing\n"); return 1; }
     struct Talk { std::string a, b; std::unique_ptr<State> pc, both; int open = 0; };  // open: tokens not accepted yet

@@ -4,8 +4,10 @@
 #include <algorithm>
 #include <atomic>
 #include <climits>
+#include <functional>
 #include <initializer_list>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -65,7 +67,9 @@ public:
     void lose() { lost_ = true; }  // it has failed: run() throws from now on
     int works() const { return works_; }  // goes up when nothing of what was in the room is left: work() made it anew, or somebody wrote over it
     void overwrite() { works_++; }        // for who writes there without a care for what others keep
-    // Another room for vectors until this ends, for work of another kind; the first one keeps what it holds. `there`, `back`: bytes for the way.
+    // Another room for vectors until this ends, for work of another kind; the first one keeps what it holds. `there`, `back`: bytes for the way. It lies where lends() says: that gives
+    // so many bytes, if it can, and gets them back when it is asked for none.
+    std::function<std::optional<Block>(uint64_t bytes)> lends;
     class Aside {
     public:
         Aside(Gpu& g, size_t bytes, size_t there, size_t back, const std::vector<size_t>& more = {});  // more: bytes of places of its own, as room() makes them. Throws as put()
@@ -121,7 +125,7 @@ public:
 private:
     // Parts: a matrix may be larger than what the card can look at at once.
     struct Matrix { struct Part { int arena; uint32_t at; int groups; }; std::vector<Part> part; Fmt fmt{}; int nc = 0; uint32_t lut = 0; };
-    struct Room { vk::Handle buffer = 0, memory = 0; void* host = nullptr; uint64_t bytes = 0; bool cached = false; };
+    struct Room { vk::Handle buffer = 0, memory = 0; void* host = nullptr; uint64_t bytes = 0, from = 0; bool cached = false, part = false; };  // from: where it begins; part: of the buffer of another room
     struct Arena { Room room; uint64_t used = 0; vk::Handle set = 0; };
     struct Push { uint32_t at, stride, extra, scales, mins, d, dmin, rows, nc, from, step_in, to, step_out; };
     inline static std::atomic<bool> alone_{false};
@@ -131,6 +135,7 @@ private:
     bool refuse(const char* why);
     Room take(uint64_t bytes, vk::Flags usage, vk::Flags must, vk::Flags should);
     void drop(Room& r);
+    uint64_t at(Block b) const { return arenas_[b.arena].room.from + uint64_t(b.at) * 4; }  // in the buffer
     void copy(vk::Commands c, Block b, const uint8_t* p, size_t bytes, bool back = false);  // out of what it sees, or into it
     bool tries(bool back);
     Arena& space(uint64_t least, uint64_t all);  // the last arena, a new one if that has not `least` bytes left; all: what is still to come

@@ -118,7 +118,7 @@ void Transformer::settle_on_card() {
         if (whole.back() && head_.card >= 0) { on->steps.end = {put(head_), g.room(size_t(dim_) * 4, false)}; g.write(on->steps.end.norm, out_norm_, size_t(dim_) * 4); }
         ground = align_up(ground, kPage); on->whole = std::move(whole); guesser_on_card(*on, ground); std::optional<Gpu::Block> at;  // whole pages, as what is left for experts is counted in those
         if (experts) try {
-            const uint64_t taken = opt.card_besides + ground; on->steps.take_experts(*ws, g.left() - std::min(g.left(), taken), &pool, ground); const auto& s = *on->steps.store; at = s.ground();
+            const uint64_t taken = opt.card_besides + ground; on->steps.take_experts(*ws, g.left() - std::min(g.left(), taken), &pool, ground, opt.card_besides); const auto& s = *on->steps.store; at = s.ground();
             for (int p : s.pools()) card_experts += p; card_experts -= card_lent = s.lent(); with_experts_ = card_experts == rule_.experts * std::count_if(L_.begin(), L_.begin() + layers_, [](const Layer& L) { return L.experts; }) ? opt.max_batch : GpuLayers::kFew;  // a long pass is better off here, layer by layer, if experts have to take turns there
         } catch (const GpuError&) {}  // else they are computed here
         on->lends = at.has_value(); if (!at) at = g.room(ground, false); on->ground = *at;

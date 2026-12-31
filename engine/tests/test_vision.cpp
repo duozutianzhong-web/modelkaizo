@@ -102,6 +102,13 @@ int main(int argc, char** argv) {
                 check(most > 0 && most < 2e-4 * std::sqrt(size / t.v.size()), "the card against the processor", most);  // 0: the card was not asked
             }
             check(free - g->left() <= 4096, "nothing stays on the card", double(free - g->left()));
+            {  // in a part of memory that belongs to others: the same bits, and nothing beside it is touched
+                std::vector<uint8_t> rgb(224 * 96 * 3); for (auto& x : rgb) x = (uint8_t)rng(); const Sight own = b->encode(rgb.data(), 224, 96); const size_t beside = 12344, most = size_t(16) << 20; const auto at = g->room(most + 2 * beside); std::vector<uint8_t> theirs(beside, 0xA5), is(beside);
+                const Gpu::Block mine{at.arena, at.at + uint32_t(beside / 4)}, end{at.arena, mine.at + uint32_t(most / 4)}; for (auto& x : {at, end}) g->write(x, theirs.data(), beside);
+                size_t given = 0; int times = 0; const uint64_t left = g->left(); bool none = true; g->lends = [&](uint64_t n) -> std::optional<Gpu::Block> { given = n; times++; if (n > most) return {}; return mine; };
+                const Sight lent = b->encode(rgb.data(), 224, 96, nullptr, [&](double) { none &= g->left() == left; return false; }); check(times == 2 && !given && none, "it works in what is lent, and gives it back", times); check(lent.v == own.v, "same bits there", 0);
+                bool whole = true; for (auto& x : {at, end}) { g->read(x, is.data(), beside); whole &= is == theirs; } check(whole, "nothing beside it is touched", 0); g->lends = nullptr;
+            }
             auto small = Gpu::open((int)c, 1 << 16, why); b->use(small.get()); check(small && b->encode(flat.data(), 288, 96).v == a->encode(flat.data(), 288, 96).v, "a full card: computed here", 0); b->use(nullptr);
         }
         // In memory it is given: nothing that lies there matters, and nothing behind it is touched.

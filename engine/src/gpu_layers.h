@@ -37,7 +37,7 @@ public:
 
     std::vector<Layer> layer;
     static constexpr int kFew = ExpertProducts::kTokens;  // tokens at once in a run with experts
-    void take_experts(WeightStore& ws, uint64_t bytes, ThreadPool* pool, uint64_t ground);  // with so much of the card's memory; throws GpuError if that is too little. ground: see CardExperts
+    void take_experts(WeightStore& ws, uint64_t bytes, ThreadPool* pool, uint64_t ground, uint64_t besides);  // with so much of the card's memory; throws GpuError if that is too little. ground, besides: see CardExperts
     std::unique_ptr<CardExperts> store;  // or null
     struct Tokens {
         int64_t P; int n; float* x;             // tokens before these; [n][dim], in and out
