@@ -120,6 +120,7 @@ Do not repeat these unless the last column has come true.
 | Choose guesses by what is in RAM | perfect knowledge is worth 0.03-1.3 ms per guess [R] | nothing known |
 | Join reads, other order on disk, polling, registered buffers | under 3% each [exact figures ?]; reads are already 1.3 MB in one piece | many small reads |
 | Compute experts in the order in which they arrive from the SSD; split their reads into 2-16 parts | about 1% and nothing: missing experts are asked for together and arrive together. A corrected replay explains 63 of the 73 ms that code waits per pass, mostly plain reads of experts known only after the router [R] | names of experts one or more layers earlier |
+| Other constants for experts of 2.4 MB than those chosen with 1.3 MB: how far to guess, reading ahead, what a place is worth, pieces of a read | without a card at most +4% in one answer of four, none better in all of them [R], section 12; gate 10% | an SSD or a processor that shifts the balance much further |
 
 ### Fewer bytes per pass
 
@@ -136,6 +137,9 @@ Do not repeat these unless the last column has come true.
 | Use the small state of the linear layers | saves no bytes: 804 MB are matrices, not state | - |
 | First layer from a table | 22 of 2,092 MB [C] | - |
 | Bits by the router's weight of this use: an expert lies in a base (4.3 bits) and a refinement, read only where the weight counts | Quality holds, speed does not. The 8 weights are flat: .226 .160 .131 .114 .102 .094 .089 .084, so the small ones that make 20% of the squares are only 38% of the uses, and every use still needs the base. Calculated at its best +14 / +18% over the file with 6.0 bits (gate: +25%), section 11 | Weights that fall off steeply (two of eight carrying nearly all), or a base of 2 to 3 bits as good as one of 4.3 |
+| Bits by the direction of the input: more for the columns or directions in which the inputs of a layer's experts are strong | At the very best .04 to .16 bits a weight by columns, .02 more beside feedback, .17 to .48 with a rotation of the layer, on texts not used for it; 1.0 was the gate, section 11 | A model whose expert inputs lie in few directions |
+| 8-bit file: fixed weights in 6 bits instead of 8, or 4.3 bits for the experts of the layers that bear it | All fixed weights: KL .031 (gate .025). Head and shared experts alone pass with .024, but give 3 to 10% without a card (gate 15%). No layers carry the error: every five add .001 to .003, section 11 | Rounding with the publisher's weighting that halves the error of mixing and linear layers |
+| Bits by the token: sure tokens from a pass with few bits, unsure ones again with 6.0 | What the earlier tokens leave behind spoils the later ones: KL .053 with 3.2 bits, .097 with 2.4, although the token itself is computed in 6.0 bits (.023 without; stop at .030), section 11 | States that do not carry the error on, or a model whose few-bit version is as near as .03 by itself |
 
 What simple packing consists of, all lossless, MB per pass: bf16 in 12 bits (sign, 4 bits of exponent below the largest of 16 rows, 7 bits, and a list of the 0.01-0.04% that do not fit) 27.4; scales and minima of the 5-bit blocks in 6 bits 13.8; a last group of 4 instead of 16 rows in the mixing matrices 8.4; scales of the 8-bit blocks in 13 or 14 bits 7.4. Only the first was timed.
 
@@ -396,8 +400,10 @@ Measured with the pack of 2 bits, `--ram 5`, 4 cores with AVX-512, a server with
 | the last 16 slices counted at once, layer by layer | 8,734 / 8,399 / 8,482 | 1,016 / 667 / 611 | 1,140 / 1,148 / 879 |
 | built: all slices, after the text | 5,962 / 5,496 / 5,863 | 1,661 / 1,297 / 1,247 | 1,304 / 1,345 / 943 |
 
-- An expert that lies in RAM and is rarely needed is not worth computing on the processor instead of sending it. AVX2, 4 threads: 0.07 ms each (1.32 MB, one input, 19 GB/s) [M] against 0.11 ms over PCIe [C]; but it is missing again the next time. Replay of the two texts, those less useful than what they would push off the card (or than 0.7 to 4 times that) computed, 0.05 ms for each layer with one [R, C]: 2,670 places 37.7 -> 37.8-38.6 ms a pass, 4,400 places 26.0 -> 26.6-27.3, 1,622 places 56.0 -> 52.8-54.0. The kernel with the card's bits would be slower than the one measured.
+- An expert that lies in RAM and is rarely needed is not worth computing on the processor instead of sending it. AVX2, 4 threads: 0.07 ms each (1.32 MB, one input, 19 GB/s) [M] against 0.11 ms over PCIe [C]; but it is missing again the next time. Replay of the two texts, those less useful than what they would push off the card (or than 0.7 to 4 times that) computed, 0.05 ms for each layer with one [R, C]: 2,670 places 37.7 -> 37.8-38.6 ms a pass, 4,400 places 26.0 -> 26.6-27.3, 1,622 places 56.0 -> 52.8-54.0. The kernel with the card's bits would be slower than the one measured. Again for 8 bits and with the way back to RAM (3.34 MB, 50 GB/s for a processor against 12 over the bus, SSD of 2.6 GB/s beside it, 1,050 + 1,100 places, four recorded answers) [R, C]: every expert in RAM computed there, story +8%, talk +5%, Python and C++ +1%: the bus works while the SSD reads anyway.
 - **What the card drops goes back to RAM** instead of being read again, if it has no copy there and is worth more than the least valued expert there. Hardly anything with 2 bits, much with 8, where card and RAM together hold less than half of the experts. Replay of four longer answers, 1,050 places on the card and 1,100 in RAM, from the SSD a token [R]: story 48.8 -> 26.2, talk 64.6 -> 32.7, Python 87.5 -> 50.8, C++ 84.7 -> 47.4, 60 to 93 brought back; 13.4 -> 19.3, 10.7 -> 16.4, 8.1 -> 11.6, 8.4 -> 12.2 tok/s with an SSD of 2.6 GB/s and 12 GB/s each way [C]. The program itself with drawn passes, 40 layers of 128 small experts, 4.4 rows, the same places, no limit [M]: 97-113 -> 39-55 from the SSD, 102-123 brought back. It only pays while the SSD reads something else: waited for, 0 to 17% are left. So it happens in the first list of a stop, never at one that reads nothing, and at most as many go back as the bus manages meanwhile, by the times just measured, unless a read costs so much more than the way back that even waiting pays (0.4 of them are needed again). Straight into the cache where the card can write there, else over the room for the way there; the first 8 are compared with the file.
+  - The main model in 2 bits on the software card, 1,056 places and 1,095 in RAM, 53 tokens read and 60 written, without the limit, a pass while writing (23 passes, 2.57 tokens each) [M]: from the SSD 271.6 -> 166.4, from RAM 56.4 -> 161.6, 279.1 brought back, waiting for the SSD 198 -> 56 ms, same ids. No real card was measured.
+  - It makes more lists: 142.4 instead of 118.9 a pass for the same 40.7 stops. Left so, as they run while the SSD reads. Calculated for each stop of two drawn series (39 and 38 stops with reads a pass; 23 ms a pass for computing; one brought back saves 0.4 of what a read costs more than the bus) with 0.1 / 0.2 / 0.5 ms a list [C]: a list of its own pays from one expert on up to 1.4 ms a list with 8 bits, 0.5 with 2 bits (12 GB/s, SSD of 2.6). No way back unless two or more go up: 2 to 4% slower, 19 to 29% where the bus is slow for the SSD. The cost of a list within the limit: -1.6 to +0.8%. The best choice at every stop, known beforehand, riding in the next list included: 0 to 0.2% faster with 12 GB/s and 2.6 or 24 and 5, 1.1 to 3.9% with 12 and 5 or 6 and 2.6.
 
 ## 11. How many bits the experts of the main model need (29 December)
 
@@ -437,3 +443,72 @@ One pass over 8,192 tokens the publisher has not tuned with (32 documents of 256
 | 6.0 + 2.4, 20% | 38% | .0479 | +.004 | 4,531 | 46 / 26 | 58 / 45 | 11.3 / 8.4 |
 
   The errors of the losses are +-.003 to .005. What reaches the speed of 5.3 bits for all (42 / 23 here) also has its KL (.029), and that is one plain file.
+- **Bits by the direction of the input: stopped at the first number.** E[x x^T] of the 2,048 inputs that gate and up of all experts of a layer share, from the engine with 6.0-bit experts: 49,152 tokens (192 pieces of 256, web pages, code, talk) to choose by, the 8,192 test tokens to judge on, floor .001 of the mean [M]. Bits a weight saved in gate and up at the same error, half log2 of arithmetic over geometric mean [C]; in brackets with whole widths of 2 to 8 in at most three groups, at 4 bits:
+
+| layer | strongest direction / 256 of 2,048 hold | by columns | feedback alone, one width | by columns beside feedback | rotation shared by the layer | the same judged on its own texts |
+|---|---|---|---|---|---|---|
+| 2 | 30% / 63% | .11 (.04) | .47 | .02 (.00) | .48 (.41) | .59 |
+| 10 | 24% / 55% | .07 (.03) | .31 | .02 (.00) | .31 (.23) | .43 |
+| 20 | 14% / 51% | .04 (.00) | .17 | .02 (-.01) | .17 (.08) | .36 |
+| 30 | 17% / 53% | .06 (.02) | .21 | .01 (-.02) | .21 (.11) | .38 |
+| 38 | 29% / 64% | .16 (.07) | .40 | .02 (-.01) | .40 (.33) | .58 |
+
+  Few directions are strong, but the other 1,800 share the rest too evenly. Feedback and a rotation reach the same bound, and feedback alone is already there. The last column is too good by the noise of the sample, and even that stays below 1.0. Not looked at: down, whose inputs are the expert's own, and inputs expert by expert.
+- **Fixed weights in 6 bits: too much error where the bytes are.** 7,648 places against the 8-bit file, experts in 6.0 bits if not said otherwise, n-gram table in Q5_1, rounded to Q6_K from the 8-bit values by a plain search without the publisher's weighting [M]. "More" is the KL over that of the first row, compared place by place.
+
+| in 6 bits | MB in 8 bits | KL | more | loss | next word right (8 bits: 4,823) |
+|---|---|---|---|---|---|
+| nothing | | .0228 | | +.002 +- .003 | 4,795 |
+| everything but routers | 2,330 | .0308 | .0080 +- .0011 | +.001 | 4,811 |
+| the same, experts in 8 bits | 2,330 | .0286 | .0058 +- .0012 | +.002 | 4,809 |
+| head | 540 | .0233 | .0005 +- .0001 | +.003 | 4,801 |
+| shared experts | 134 | .0234 | .0006 +- .0008 | +.001 | 4,811 |
+| linear layers | 1,280 | .0262 | .0034 +- .0008 | +.000 | 4,825 |
+| mixing | 372 | .0284 | .0056 +- .0012 | +.004 | 4,808 |
+| head and shared experts | 674 | .0239 | .0011 +- .0008 | +.002 | 4,811 |
+| these and the inputs of the linear layers | 1,680 | .0256 | .0028 +- .0008 | +.004 | 4,812 |
+| these and the outputs of the linear layers | 950 | .0266 | .0038 +- .0006 | +.009 +- .002 | 4,806 |
+
+  Speed without a card, 4 cores, `--ram 5`, 120 tokens, no guesses, middle of three runs that scatter by 5 to 15%, text / code [M]: AVX-512 everything 6.8 / 6.1 -> 8.0 / 6.9, head and shared experts 7.4 / 6.1 -> 8.0 / 6.8; AVX2 6.9 / 6.0 -> 8.0 / 7.7 and 7.7 / 6.6 -> 7.9 / 6.8. Head and shared experts save 154 MB, 65 places.
+- **Where the error of the experts comes from:** 4.3 bits instead of 6.0 for five layers at a time, more KL [M]: layers 0-4 .0029, 5-9 .0015, 10-14 .0009, 15-19 .0022, 20-24 .0020, 25-29 .0017, 30-34 .0019, 35-39 .0028 (each +-.0004 to .0012); together .0161, all layers at once .0159: it adds up and lies everywhere. By part, in all layers: gate .0042, up .0048, down .0074. Up to the gate .0022 are left: layers 5-14 alone use that up, for 7% fewer bytes.
+- **Bits by the token: the context carries the error on.** Every 16th place computed with 6.0-bit experts, the 15 between them, and so nearly all that is in the attention memories and the linear attention, with fewer; four runs, 1,888 places, against the 8-bit file, fixed weights in 8 bits for all [M]:
+
+| bits of the others | KL of the places in 6.0 bits | loss | the same places if they are in few bits too |
+|---|---|---|---|
+| 6.0 | .0228 +- .0032 | +.011 +- .007 | |
+| 3.2 | .0532 +- .0061 | -.006 +- .012 | .0950 |
+| 2.4 | .0969 +- .0115 | +.014 +- .010 | .1748 |
+
+  More than 40% of what the few bits add comes through the context. Stopped there; the real mix, in which unsure tokens leave states of 6.0 bits, was not run and would lie lower. Of the sure tokens themselves (probability .97 or more in 3.2 bits) KL is .022 and .3% have another best word (.002 and .07% in 6.0). Unsure at .97: Japanese 81%, English 89%, chat 67%, code 23% of the places; these are texts of others, in its own answers a model is surer. So plain text would hardly get faster anyway.
+
+## 12. The constants of the engine with experts of 2.4 MB, without a card (31 December)
+
+The file with 6.0-bit experts, `--ram 5`, 843 places, 4 cores, temperature 0, four answers of 400 tokens. Real runs, tok/s with guesses / without (copied words stay on) [M, one run each, AVX2 the second of two]; the ids are the same:
+
+| | story | talk | Python | C++ |
+|---|---|---|---|---|
+| AVX2 | 8.6 / 8.7 | 8.3 / 7.9 | 8.3 / 6.9 | 8.6 / 6.5 |
+| AVX-512 | 9.4 / 9.0 | 8.2 / 8.1 | 8.5 / 7.2 | 8.9 / 7.3 |
+| kept a pass, right (AVX2) | 1.39, 52% | 1.39, 65% | 2.98, 87% | 3.06, 92% |
+| ms a token: fixed weights / experts / waiting for the SSD / guessing | 39 / 19 / 53 / 6 | 38 / 18 / 58 / 6 | 27 / 14 / 72 / 7 | 24 / 13 / 73 / 6 |
+| MB a token from the SSD, with / without | 200 / 168 | 215 / 199 | 259 / 260 | 255 / 269 |
+
+A further token costs a pass 52 to 88 ms where a pass of one takes 113 to 148 [M]; the program's own estimate says 56 to 85. So it knows what guesses cost.
+
+Replay of the recorded passes [R], for (a) with six guesses recorded at every place, wrong ones too. The SSD gives 2.4 GB/s in it (single experts at random places: 1.7 to 2.1 [M]); it comes out 3 to 12% below the real speeds, waiting and bytes within 11%. Change against today, story / talk / Python / C++:
+
+| | |
+|---|---|
+| a guess must be worth .7 / .85 / 1.2 / 1.4 times its cost | -8 -4 -7 -5% / -3 -1 -5 -2% / -1 +1 0 -9% / 0 +3 -4 -9% |
+| no guesses | 0 +3 -5 -10% |
+| at most 2 / 3 / 4 | -2 -6 0 -4% / -2 0 +1 -2% / -1 0 -1 +1% |
+| *it knows which guesses are right* | *+11 +18 +15 +9%* |
+| reading ahead from a lead of 1.05 / 1.15 / 1.6 / 2 / none instead of 1.3 | -5 -6 -12 -11% / 0 +1 0 0% / -3 -4 -5 -6% / -6 -6 -8 -8% / -8 -8 -12 -11% |
+| *it knows the experts of the layer, or of the next one too, when it reads ahead* | *+15 +14 +10 +11%, +25 +23 +13 +14%* |
+| the last 128 tokens count .1 / .15 / .6 instead of .3 | +1 +3 +1 0% / +1 +2 +1 0% / -1 -2 -1 -1% |
+| ages 4 and 128 / 8 and 64 / 8 and 256 / 16 and 128 instead of 8 and 128 | 0 0 0 0% / 0 +2 +1 0% / -1 -2 -1 -1% / -1 -1 0 0% |
+| 1,000 / 1,200 places | +8% / +17% in all |
+
+- Reads in pieces of 256 KB to 1.2 MB instead of whole, 8 or 32 at once: 1, 2, 4 or 8 experts arrive no sooner, mostly 2 to 20% later [M].
+- Kernels, experts from RAM, one input, four cores: K5 52 (AVX2) and 58 GB/s (AVX-512), K6 56 and 58, B8 56 and 61, where only reading the RAM gives 70 to 75 [M]. A perfect kernel would save about 4 ms of 117 a token [C].
+- So only more places, or better knowledge of what comes next, would help; no constant does.
