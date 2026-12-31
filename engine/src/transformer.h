@@ -6,6 +6,7 @@
 #include "delta_net.h"
 #include "gpu_layers.h"
 #include "model.h"
+#include "reading.h"
 
 namespace mk {
 
@@ -47,6 +48,8 @@ public:
     void forward(State& s, const int* tokens, int n, float* logits, int n_logits) override;
     void accept(State& s, int n) override;
     int card_layers() const override; bool card_guesses() const override;
+    bool card_reads() const;  // whether it can take a long text there although not all experts have a place; the clock decides, see reading.h
+    Reading reading;
     bool keeps_all(bool in_pass) const override { return !in_pass || !recurrent_; }
     uint64_t card_work() const override;
     bool card_carries() const override;
@@ -120,8 +123,9 @@ protected:
     bool card_knows_experts() const;  // of all layers
     int64_t card_ring(const Layer& L) const; void settle_on_card(); void guesser_on_card(OnCard& o, uint64_t ground); bool guess_on_card(TransformerState& s, const float* in, float* normed, float* angles[2]); const QMat* guess_head() const;
     void card_meets(TransformerState& s, int n);  // at the start of a pass: it gets what it lacks of this conversation, and n more tokens get their room
-    // Computes layers from l on if they are there, and returns the first one that is left to do. That one's part before the experts may be done already: half; its feed-forward part is then in `side`. made: the logits too.
-    int run_on_card(TransformerState& s, int l, int n, float* x, const float* own, float* side, float* logits, int n_logits, bool& half, bool& made);
+    // Computes layers from l on if they are there, and returns the first one that is left to do. That one's part before the experts may be done already: half; its feed-forward part is then in `side`. read: for more tokens than with_experts_, the experts too: all tokens go through a layer before the next one begins, see gpu_long.h. made: the logits too.
+    int run_on_card(TransformerState& s, int l, int n, float* x, const float* own, float* side, float* logits, int n_logits, bool& half, bool& made, bool read = false);
+    void has_read(int n);  // after a pass of n tokens with `read`, also if it was broken off
     bool recurrent_ = false;
     int64_t slots() const { return (int64_t)align_up(capacity_ + std::max<int64_t>(full_batch_, capacity_ / 4), 64); }  // in the file: some more than are needed, so that earlier states can still be loaded
 
