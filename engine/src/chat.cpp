@@ -765,7 +765,7 @@ void ChatEngine::work() {
         const bool noted = last.str("type") == "done" && !a.gone && vault && (wishes(a.options, a.owner) & NOTES); const Room in = room(a.owner, a.id);
         if (noted) { keep_.push_back(in); if (keep_.size() > 8) keep_.erase(keep_.begin()); } if (!keep_.empty()) keep_at_ = now_s() + rest;
         const auto done = std::move(now_); now_ = nullptr; over(*done, last); stored_.notify_all();  // in this order: who hears of the end may ask the next question
-        storing_ = true; l.unlock(); for (const bool notes : {false, true}) try { if (!notes) store(); else if (noted) write_notes(in, nullptr); } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); } l.lock(); storing_ = false; learn_at_ = now_s() + 10; stored_.notify_all();
+        storing_ = true; l.unlock(); for (const bool notes : {false, true}) try { if (!notes) store(), m_.keep_limit(); else if (noted) write_notes(in, nullptr); } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); } l.lock(); storing_ = false; learn_at_ = now_s() + 10; stored_.notify_all();
     }
 }
 

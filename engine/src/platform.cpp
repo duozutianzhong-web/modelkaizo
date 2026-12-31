@@ -230,6 +230,7 @@ Working::~Working() { SetThreadExecutionState(before_ | ES_CONTINUOUS); }
 void return_free_memory() { _heapmin(); }
 uint64_t rss_bytes() { PROCESS_MEMORY_COUNTERS_EX c{}; GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&c), sizeof c); return maps ? c.PrivateUsage : c.WorkingSetSize; }
 double cpu_seconds() { FILETIME a, b, k, u; auto s = [](const FILETIME& f) { return double(uint64_t(f.dwHighDateTime) << 32 | f.dwLowDateTime) / 1e7; }; return GetProcessTimes(GetCurrentProcess(), &a, &b, &k, &u) ? s(k) + s(u) : 0; }
+uint64_t held_bytes() { return rss_bytes(); }
 uint64_t peak_rss_bytes() { PROCESS_MEMORY_COUNTERS c{}; GetProcessMemoryInfo(GetCurrentProcess(), &c, sizeof c); return maps_made ? c.PeakPagefileUsage : c.PeakWorkingSetSize; }
 uint64_t total_ram_bytes() { MEMORYSTATUSEX m{}; m.dwLength = sizeof m; GlobalMemoryStatusEx(&m); return m.ullTotalPhys; }
 uint64_t available_ram_bytes() { MEMORYSTATUSEX m{}; m.dwLength = sizeof m; GlobalMemoryStatusEx(&m); return m.ullAvailPhys; }
@@ -372,11 +373,15 @@ uint64_t peak_rss_bytes() {
     struct rusage u; getrusage(RUSAGE_SELF, &u);
     return uint64_t(u.ru_maxrss) * 1024;
 }
+static uint64_t of_status(std::initializer_list<const char*> what) {
+    std::ifstream f("/proc/self/status"); uint64_t n = 0, v; for (std::string l; std::getline(f, l);) for (const char* x : what) if (l.rfind(x, 0) == 0) { std::istringstream(l.substr(l.find(':') + 1)) >> v; n += v * 1024; }
+    return n;
+}
 uint64_t rss_bytes() {
     if (!maps) { std::ifstream f("/proc/self/statm"); uint64_t a = 0, b = 0; f >> a >> b; return b * sysconf(_SC_PAGESIZE); }
-    std::ifstream f("/proc/self/status"); uint64_t n = 0, v; for (std::string l; std::getline(f, l);) if (l.rfind("RssAnon:", 0) == 0) { std::istringstream(l.substr(l.find(':') + 1)) >> v; n += v * 1024; }
-    uint64_t most = own_peak; while (n > most && !own_peak.compare_exchange_weak(most, n)) {} return n;
+    const uint64_t n = of_status({"RssAnon:"}); uint64_t most = own_peak; while (n > most && !own_peak.compare_exchange_weak(most, n)) {} return n;
 }
+uint64_t held_bytes() { const uint64_t n = of_status({"RssAnon:", "RssShmem:"}); return n ? n : rss_bytes(); }
 int physical_cores() {
     std::ifstream f("/proc/cpuinfo"); std::string l; std::set<std::pair<int, int>> s; int phys = 0;
     while (std::getline(f, l)) {

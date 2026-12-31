@@ -116,7 +116,16 @@ float* Model::scratch(int id, size_t floats) {
 }
 uint64_t Model::for_pictures() const { return opt.besides + (card && opt.card_besides ? kSightRam : 0); }
 void Model::look(bool on) { if (!for_pictures()) return; const auto l = ws->busy(); if (on) eyes_.claim(); else eyes_.lend(ws, for_pictures()); }
-void Model::lend_ram(uint64_t bytes) { const uint64_t all = bytes ? rss_bytes() + for_pictures() - eyes_.bytes() + bytes : 0; ws->make_room(all > opt.ram ? all - opt.ram : 0); }
+void Model::lend_ram(uint64_t bytes) {
+    const std::lock_guard l(limit_); const uint64_t all = bytes ? rss_bytes() + lent_ + for_pictures() - eyes_.bytes() + bytes : 0;
+    beside_ = bytes; lent_ = all > opt.ram ? all - opt.ram : 0; ws->make_room(over_ + lent_);
+}
+void Model::keep_limit(const std::function<uint64_t()>& held) {
+    const std::lock_guard l(limit_); const uint64_t most = opt.ram + opt.ram / 100; if (beside_ || tried_ || held() <= most) return;
+    return_free_memory(); const uint64_t had = held(); if (had <= most) return;
+    over_ += had - (opt.ram - opt.ram / 100); ws->make_room(over_); const uint64_t now = held(); tried_ = now > most;
+    std::fprintf(stderr, "%.2f GB of RAM in use with a limit of %.2f: with fewer experts in RAM it is %.2f%s\n", had / 1e9, opt.ram / 1e9, now / 1e9, tried_ ? ", and there is no more to give back" : "");
+}
 Model::Work::Work(Model& model, int n) : m(model), n_(n) {
     m.borrow_ = n > kFew; if (m.fewer_) m.pool.use(n <= Crew::kTokens ? m.crew_.next() : m.pool.most());
     t0_ = now_s(); wait_ = m.time.io_wait; cpu_ = cpu_seconds();
