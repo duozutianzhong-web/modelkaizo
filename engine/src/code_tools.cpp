@@ -437,7 +437,12 @@ bool CodeTools::serves(const std::string& path, const std::string& text) {
 // A batch file whose lines end with LF alone goes wrong on Windows now and then (labels, goto). The real Qwen4 tried for ten rounds to put that right, in a copy.
 bool CodeTools::for_windows(const std::string& path) { static const std::regex r("\\.(bat|cmd)$", std::regex::icase); return std::regex_search(path, r); }
 std::string CodeTools::line_ends(const std::string& path, const std::string& text) {
+    const bool plain = std::all_of(text.begin(), text.end(), [](unsigned char x) { return x < 0x80; }); static const std::string mark = "\xEF\xBB\xBF";
+    if (path.ends_with(".ps1") && !plain && !text.starts_with(mark)) return mark + text;  // else the PowerShell of Windows takes it for the code page of the system
     if (!for_windows(path)) return text;
+    // cmd reads a batch file in the code page of the system, in Japan 932: what stands there in UTF-8 comes out as garbage, and can swallow the end of a line with the command after it
+    if (static const std::regex page("(^|\\n)[ \\t@]*chcp[ \\t]", std::regex::icase), off("[ \\t]*@echo[ \\t]+off[ \\t]*\\r?\\n", std::regex::icase); !plain && !std::regex_search(text, page)) {
+        std::smatch m; const size_t at = std::regex_search(text, m, off, std::regex_constants::match_continuous) ? m.length(0) : 0; return line_ends(path, text.substr(0, at) + (at ? "" : "@") + "chcp 65001 >nul\n" + text.substr(at)); }
     std::string r; for (char c : text) if (c == '\n') r += "\r\n"; else if (c != '\r') r += c; return r;
 }
 
@@ -605,7 +610,7 @@ std::string CodeTools::work(const ChatFormat::Call& c, Json& done) {
                 if (same) return path + " was there already with exactly this text, so nothing has changed. Do not write the other files that are there again either: " + there() + " Do now what is still missing or does not yet do what was asked for: change the part with edit_file, or write a file that is new. If nothing is left to do, answer.";
                 std::string doubt = this->doubt(path, text);
                 if (host_.bounded && doubt.empty() && walks(path, text, host_.files()) && doubted_.insert("walk").second) doubt = "Once all files are there, follow one connection from the player or visitor to the server through them, by thinking and not with a program, which cannot see it: on which machine does each part run, to which address and port does it go on, and what listens there? The address of a relay may be seen, only that of the home may not. Does it ask anything of the player that the user has ruled out, such as a program to install? Where the parts do not meet, or this way is not what was asked for, change the files. Then answer, and say plainly that nothing of this was started here: there is no Docker, no Java and no second machine.";
-                return "Written: " + path + " (" + size_of(text.size()) + "). It was not run yet." + reads_well(path, text) + (for_windows(path) ? " Its lines end with CR LF, as Windows wants it, so nothing is left to do about that. It cannot be run here, and need not be tried: the user has to be told that." : "") + (doubt.empty() ? "" : "\n" + doubt);
+                return "Written: " + path + " (" + size_of(text.size()) + "). It was not run yet." + reads_well(path, text) + (for_windows(path) ? " Its lines end with CR LF, as Windows wants it, and chcp 65001 is put into it if it has more than ASCII, so nothing is left to do about that. It cannot be run here, and need not be tried: the user has to be told that." : "") + (doubt.empty() ? "" : "\n" + doubt);
             }
             if (c.name == "edit_file") {  // for the page and the checks it is the writing of the whole file, with what was changed in it
                 std::string to = theirs(path); auto l = host_.files(); const auto f = std::find_if(l.begin(), l.end(), [&](auto& x) { return x.path == to; }); if (f == l.end()) throw std::runtime_error("There is no file " + path + ". " + there()); if (for_windows(to)) std::erase(f->data, '\r');
