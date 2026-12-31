@@ -134,6 +134,22 @@ void back(const std::string& path, bool plain) {
     Ids most = range(0, 104); for (uint32_t i : range(128, 136)) most.push_back(i); v->pass({most}, 1); v->pass({range(136, 152)}, 1); expect(plain ? !d.stats.back : d.stats.back && d.stats.back_copied == d.stats.back, "after that the other way, or none"); v->in_ram(); v->compare();
 }
 
+// How many go back, with times made up: the list and the SSD run side by side, and at every stop 6 would like to go back.
+void pace() {
+    WayBack w; std::mt19937 r(3); int late = 0; const auto stops = [&](int n, double bus, double ssd) {
+        double sum = 0; late = 0; for (int i = 0; i < n; i++) {
+            const size_t reads = 1 + r() % 4, up = r() % 4, most = w.most(reads, up), back = std::min<size_t>(most, 6); const double list = bus * double(up + back), disk = ssd * double(reads);
+            w.moved(list, up + back); w.read(std::max(list, disk), reads, list > disk, back > 1 && back == most); if (i >= n / 2) sum += double(back), late += list > disk + 1e-12;
+        }
+        return sum / (n - n / 2);
+    };
+    expect(w.most(1, 3) == WayBack::kAll, "nothing measured yet: all"); expect(stops(200, 0.28e-3, 1.8e-3) == 6, "a slow SSD: all go back");
+    const double slow = stops(200, 3e-3, 1.8e-3); expect(slow < 1.5, "a way back that has become slow: hardly any"); expect(stops(200, 0.28e-3, 1.8e-3) == 6, "and all again when it is fast");
+    const double some = stops(400, 0.28e-3, 0.65e-3); expect(some > 1.5 && some < 5, "a fast SSD: some"); std::printf("back at a stop: 6 of 6, %.1f with a slow bus, %.1f with a fast SSD, %d of 200 of these waited for\n", slow, some, late);
+    w.moved(1, 1); expect(w.most(4, 0) == 1, "one time that is far off"); expect(stops(200, 0.28e-3, 1.8e-3) == 6, "is forgotten"); w.read(1e-9, 1, true, true); expect(w.most(4, 0) == 1 && stops(200, 0.28e-3, 1.8e-3) == 6, "and so is one of the SSD");
+    WayBack x; x.moved(1, 1); x.read(1e-6, 1, false, false); w = x; expect(w.most(4, 0) == 1 && stops(200, 0.28e-3, 1.8e-3) == 6, "also if it was the first");
+}
+
 void rules(const std::string& path, ThreadPool* pool) {
     std::string why; auto g = Gpu::open(0, 0, why); Test t(*g, path, 5, 0, 14 << 20, 1 << 30, pool); auto& c = *t.c; const Ids none; const int E = t.ws.experts();
     expect(c.places(0) == 2 * E && c.places(1) == E && c.shelves(0)[0].at.arena == c.shelves(4)[0].at.arena, "room for all in one arena");
@@ -209,7 +225,7 @@ int main() {
     ThreadPool pool(4); const std::string small = utf8(dir / "small.mkp"), large = utf8(dir / "large.mkp");
     try {
         make(small, 160, {{Fmt::K6, 32, 256}, {Fmt::K5, 48, 256}, {Fmt::K6, 32, 256}, {Fmt::K6, 0, 0}, {Fmt::D3, 16, 256}}, ~uint64_t(0)); const uint64_t least = 128 * (24576 + 28672 + 8192);
-        random_passes(small, 0, least, &pool); random_passes(small, 1, least + (2 << 20), nullptr); random_passes(small, 0, least, &pool, true); rules(small, &pool); lends(small, &pool); back(small, false); back(small, true);
+        random_passes(small, 0, least, &pool); random_passes(small, 1, least + (2 << 20), nullptr); random_passes(small, 0, least, &pool, true); rules(small, &pool); lends(small, &pool); pace(); back(small, false); back(small, true);
         make(large, 240, {{Fmt::K6, 128, 1024}, {Fmt::K6, 128, 1024}, {Fmt::K6, 128, 1024}, {Fmt::K6, 128, 1024}, {Fmt::K5, 128, 1024}, {Fmt::B8, 16, 1024}}, 4096); arenas(large); fs::remove(large);
         measure(small, "small ones", &pool); make(large, 48, {{Fmt::K6, 512, 2048}}, 0); measure(large, "one thread", nullptr); measure(large, "4 threads", &pool);
     } catch (const std::exception& e) { std::printf("%s\n", e.what()); bad++; }

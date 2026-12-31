@@ -81,11 +81,6 @@ void CardExperts::flush() {
     if (!back_.empty()) g_.then();  // before anything comes into their places
     head(); g_.run(); landed(); came_back();
 }
-// How many may go back while so many are read and so many go up: as many as are through before the SSD is, or all, if that pays even when it is waited for. Never none, or it would not be measured again.
-size_t CardExperts::worth_it(size_t reads, size_t up) const {
-    if (!bus_ || !ssd_ || kAgain * (ssd_ - bus_) > bus_) return kPass;
-    return size_t(std::clamp(double(reads) * ssd_ / bus_ - double(up), 1.0, double(kPass)));
-}
 // What is dropped and not in RAM goes there if it is worth more than something that is, while the SSD reads: later it would have to read this again.
 void CardExperts::call_back(int layer, const int* gone, const uint32_t* places, int n, size_t most, std::vector<int> spots) {
     const bool straight = !way_ && ws_.whole() && g_.returns(); if (way_ > 1 || !g_.reads_stage()) spots.clear();
@@ -151,9 +146,9 @@ void CardExperts::bring(int layer, const uint32_t* ids, const uint32_t* places, 
         stats.disk++; g_.did.disk++; later.push_back(i); if (std::find(taken.begin(), taken.end(), int(ids[i])) != taken.end()) { cached[i] = 1; held.push_back(ids[i]); continue; }
         got[i] = 0; ws_.fetch(layer, ids[i], detour_.p ? detour_.p + i * bytes : stage_ + i * bytes, &got[i]);
     }
-    ws_.send(); const double sent = now_s(); double through = sent; const auto near = [](double& x, double now) { x = x ? 0.8 * x + 0.2 * now : now; };
+    ws_.send(); const double sent = now_s(); double through = sent; const size_t reads = later.size(), most = pace_.most(reads, here.size());
     const auto place = [&](int i) { return block(layer, places[i]); };
-    if (!later.empty()) { std::vector<int> spots; for (int i : later) if (cached[i]) spots.push_back(i); for (int i = n; i < int(stage_bytes_ / bytes); i++) spots.push_back(i); call_back(layer, gone, places, n, worth_it(later.size(), here.size()), std::move(spots)); }
+    if (reads) { std::vector<int> spots; for (int i : later) if (cached[i]) spots.push_back(i); for (int i = n; i < int(stage_bytes_ / bytes); i++) spots.push_back(i); call_back(layer, gone, places, n, most, std::move(spots)); }
     const auto send = [&](const std::vector<int>& some) {
         std::vector<const uint8_t*> from(n, nullptr), direct(n, nullptr); double t = now_s(); for (int i : some) if (cached[i]) from[i] = ws_.stored(layer, ids[i]);
         through = now_s(); g_.did.ssd_s += through - t; bool sound = true;
@@ -168,14 +163,13 @@ void CardExperts::bring(int layer, const uint32_t* ids, const uint32_t* places, 
         }
     };
     // What is there goes up while the SSD reads the others, and what is to come back goes down. For a single one that goes up a list of its own costs more than it saves.
-    const size_t reads = later.size(); bool late = false;  // late: the SSD was through before the list
-    if (!back_.empty() || (here.size() > 1 && !later.empty())) {
-        send(here); const double back = double(back_.size()), all = back + double(here.size()), clock = g_.did.card_s; flush(); ws_.io().poll();
-        const double ran = g_.did.card_s - clock; near(bus_, (ran > 0 ? ran : g_.took()) / all);  // by the card's own clock, if it has one: what a list costs besides is not the bus
-        late = std::all_of(later.begin(), later.end(), [&](int i) { return cached[i] ? ws_.resident(layer, ids[i]) : got[i] != 0; }); if (late) g_.did.back_s += g_.took() * back / all;
+    bool late = false, full = false;
+    if (!back_.empty() || (here.size() > 1 && reads)) {
+        send(here); const size_t back = back_.size(), all = back + here.size(); full = back > 1 && back == most; const double clock = g_.did.card_s; flush(); ws_.io().poll();
+        const double ran = g_.did.card_s - clock; pace_.moved(ran > 0 ? ran : g_.took(), all);  // by the card's own clock, if it has one: what a list costs besides is not the bus
+        late = std::all_of(later.begin(), later.end(), [&](int i) { return cached[i] ? ws_.resident(layer, ids[i]) : got[i] != 0; }); if (late) g_.did.back_s += g_.took() * double(back) / double(all);
     } else later.insert(later.begin(), here.begin(), here.end());
-    send(later); if (!reads) return;
-    if (const double each = (through - sent) / double(reads); late) ssd_ = 0.9 * std::min(ssd_ ? ssd_ : each, each); else near(ssd_, each);  // when it was through is not known then, only that it was faster
+    send(later); if (reads) pace_.read(through - sent, reads, late, full);
 }
 void CardExperts::supply(int layer, const GpuRun::Report& r) {
     bool sound = r.count && r.count <= kEach;
