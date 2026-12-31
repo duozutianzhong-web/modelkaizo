@@ -45,7 +45,7 @@ struct Qwen4State : BlockState {
 
 class Qwen4 : public BlockModel {
 public:
-    explicit Qwen4(const Options& o);
+    explicit Qwen4(const Options& o); ~Qwen4() { ngram_wait(); }
     std::unique_ptr<State> new_state(const std::string& kv_path, const Vault& v) override;
     uint64_t state_bytes() const override;
     void forward(State& s, const int* tokens, int n, float* logits, int n_logits) override;
@@ -57,6 +57,7 @@ public:
     int sees() const override { return c.dim; }
     uint64_t card_work() const override;
     int card_layers() const override { return card_pass_ ? c.layers : 0; }
+    int open_on_card() const;   // places there that experts may lie in now, of those that card_experts and card_lent count
     int reads_on_card() const;  // tokens that it takes at a time layer by layer, 0: it does not
     bool guess(State& s, int i, int token, Guess& g) override;
     void stretch(State& s, int64_t len, uint64_t seed) override { if (!s.fresh.empty()) accept(s, (int)s.fresh.size()); leave(s); BlockModel::stretch(s, len, seed); }
@@ -132,7 +133,7 @@ private:
     QMat ple_key_, ple_value_;
     const float *ple_nk_, *ple_nq_, *ple_nc_, *ple_conv_;
     std::vector<int64_t> ple_mul_, ple_off_, ple_size_;
-    std::vector<uint64_t> ngram_ids_; std::vector<uint8_t> ngram_raw_; std::vector<std::atomic<int>> ngram_got_; int ngram_n_ = 0;  // reads under way
+    std::vector<uint64_t> ngram_ids_; std::vector<uint8_t> ngram_raw_; std::vector<std::atomic<int>> ngram_got_; int ngram_n_ = 0; void ngram_wait() { for (auto& g : ngram_got_) ws->io().wait(g, 0); }  // reads under way; left over if a call failed half-way
     std::vector<float> rope_lo_, rope_hi_;
     std::vector<int> lin_index_, attn_index_;
 };

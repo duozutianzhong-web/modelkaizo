@@ -35,7 +35,7 @@ struct Options {
     int max_batch = 2048;    // tokens whose experts are loaded together
     uint64_t cache = ~uint64_t(0);  // at most so much of it for experts; for tests
     int card = kNoCard;        // number of the graphics card to use, kAnyCard: the best one with memory of its own
-    uint64_t card_besides = 0;  // so much of its memory stays free of experts, for what the program computes there besides the model
+    uint64_t card_besides = 0;  // so much of its memory is for what the program computes there besides the model; experts lie there only in between
     int card_carries = -1;     // so many of the layers that it has no room for come to it for their turn in every pass, an even number; -1: as many as make a pass shorter
     uint64_t card_memory = 0;  // at most so much of its memory; 0 = 80% of what is free there
     int64_t context = 32768; // tokens the attention memory holds, reserved up front; 0 = as many as the model and the budget allow

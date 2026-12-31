@@ -24,7 +24,7 @@ void ExpertProducts::add(const Which& e, int part, int parts, int n, uint32_t x,
     const bool plain = m->fmt != Fmt::D3 && m->fmt != Fmt::Y3 && m->fmt != Fmt::N4 && m->fmt != Fmt::M4; const uint32_t lut = plain ? 0 : m->lut; const float one = plain ? 1 : kLutUnit[lut]; uint32_t unit, v[4]; std::memcpy(&unit, &one, 4); std::memcpy(v, kLut[lut], 16);
     for (const Shelf& s : lies->second.shelves) {
         const uint32_t push[] = {e.ids, e.table + uint32_t(e.layer) * kIds, s.at.at - s.first * size, size, s.first, s.end, x, step, uint32_t(m->nr), w(L.stride), w(L.extra), w(L.scales), w(L.d), uint32_t(n), w(m->off), w(last->off), to, to2};
-        g_.step(shader_, {uint32_t(m->fmt), std::bit_ceil(uint32_t(std::min(n, kShare))), uint32_t(parts == 2 ? kRanks : 1), uint32_t(m->nc), unit, v[0], v[1], v[2], v[3]}, s.at.arena, push, sizeof push, uint32_t(m->nr + 63) / 64, uint32_t(n * kRanks), uint32_t(parts));
+        g_.step(shader_, {uint32_t(m->fmt), std::bit_ceil(uint32_t(n)), uint32_t(parts == 2 ? kRanks : 1), uint32_t(m->nc), unit, v[0], v[1], v[2], v[3]}, s.at.arena, push, sizeof push, uint32_t(m->nr + 63) / 64, uint32_t(n * kRanks), uint32_t(parts));
     }
 }
 

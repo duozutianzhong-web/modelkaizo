@@ -25,8 +25,10 @@ def one(name):  # ARCH or 'ARCH KIND'
     def beside(name, *a):  # one of the tests that need a model, if it has been made
         at = os.path.join(os.path.dirname(program), name + os.path.splitext(program)[1]); return ['DIFFERENT' if run(at, pack, *a, MK_ISA='card')[0] else 'same'] if os.path.exists(at) else []
     if arch.startswith('qwen4exp'): r += ['here and there ' + x for x in beside('test_gpu_reading', 0, 30)]
-    if arch == 'qwen4exp-many': r += ['with a small card ' + x for x in beside('test_gpu_reading', 1, 20, 68, 8192)]  # so small that experts lie where the attention memory grows
+    if name in EXPERTS: r += ['long texts ' + x for x in beside('test_gpu_long', 0, 20)]
+    if arch == 'qwen4exp-many': r += ['with a small card ' + x for x in beside('test_gpu_reading', 1, 20, 72, 8192, 4)]  # so small that experts lie where the attention memory grows and where others work in between
     if arch in ('qwen4exp-many', 'qwen4exp-eight'): r += ['whole and in parts ' + x for x in beside('test_gpu_pass', 60, 1024, 40)]
+    if arch == 'qwen4exp-many': pack = make(program, d, 'qwen4exp-crowd', 'qwen4exp', 'crowd'); r += ['a jump and a card that breaks ' + x for x in beside('test_gpu_reading', 1, 0, 130, 3072, 4)]
     return f'{arch:16} passes of 1, 5, 64: {", ".join(r)}; self-test {"ok" if not code else f"FAILED ({code})" + chr(10) + text} in {took:.0f} s'
 with tempfile.TemporaryDirectory() as d:
     ids = os.path.join(d, 'ids'); open(ids, 'w').write(' '.join(map(str, known['ids'])) if 'ids' in known else ' '.join(str(7 + i * 37 % 200) for i in range(120)))

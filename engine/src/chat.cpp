@@ -1983,6 +1983,7 @@ Json ChatEngine::answer(Answer& a) {
         Decoder dec(m_, now, opt.find("seed") ? (uint64_t)(int64_t)std::clamp(opt.num("seed"), -9e18, 9e18) : ((uint64_t)std::random_device{}() << 32 | std::random_device{}())); std::string line; bool telling = false; if (sp.presence > 0) dec.written(m_.tok.encode(said));
         const auto tells = [&](const std::string& s) { for (line += s; !telling;) { const size_t n = line.find('\n'); if (n == line.npos) break; telling = heads_story(line.substr(0, n)); line.erase(0, n + 1); } }; if (invents) tells(said);  // it may go on in the middle
         // No call is written any more, and no end before a word was said.
+        bool unnamed = false;
         std::vector<int> calls_begin; if (no_more) { for (auto& x : fmt_.call("", number, "", "")) if (x.first && calls_begin.empty()) { ChatWriter w(m_.tok); w.add({x}); w.flush(); if (!w.tokens.empty() && m_.tok.is_mark(w.tokens[0])) calls_begin = {w.tokens[0]}; } auto l = calls_begin; l.insert(l.end(), stops_.begin(), stops_.end()); dec.never(std::move(l)); }
         size_t compared = 0;
         auto take = [&](int k) {
@@ -2026,6 +2027,8 @@ Json ChatEngine::answer(Answer& a) {
             if (no_more && said.size() > said_at) dec.never(calls_begin);
             dec.prose(story && !asking && !thinking); dec.presence(asking ? 0 : sp.presence); dec.temperature(asking ? cool : telling && !talk.amends ? sp.temperature : usual);  // words for a search are about facts, whatever is made of what they find
             thoughts += thinking; if (thinking && !asking && !opt.find("max_thoughts") && circle.push(k)) round_and_round = true;
+            if (asking) if (const std::string due = CodeTools::next_name(asked); !due.empty()) dec.only(m_.tok.encode(due)[0]);
+            if (const std::string not_now = !asking || !tools || !lab || no_more ? "" : ((closed && web_.minutes()) || round >= rounds) && names_next(asked, number, "web_search") ? "web_search" : names_next(asked, number, lab->barred()) ? lab->barred() : ""; !not_now.empty() || unnamed) dec.never(not_now.empty() ? std::vector<int>{} : std::vector<int>{m_.tok.encode(not_now)[0]}), unnamed = !not_now.empty();  // told that no search is possible, the real Qwen4 wrote the same one four times more
             if (asking || !reader.within() || !u8.whole()) return true;
             if (enough() && some(thinking)) { cut = k; return false; }  // this token has not been run: from here the reply can go on
             return !(thinking && too_long());

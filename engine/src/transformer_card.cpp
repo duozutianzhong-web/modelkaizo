@@ -118,8 +118,8 @@ void Transformer::settle_on_card() {
         if (whole.back() && head_.card >= 0) { on->steps.end = {put(head_), g.room(size_t(dim_) * 4, false)}; g.write(on->steps.end.norm, out_norm_, size_t(dim_) * 4); }
         ground = align_up(ground, kPage); on->whole = std::move(whole); guesser_on_card(*on, ground); std::optional<Gpu::Block> at;  // whole pages, as what is left for experts is counted in those
         if (experts) try {
-            const uint64_t taken = opt.card_besides + ground; on->steps.take_experts(*ws, g.left() - std::min(g.left(), taken), &pool, ground); const auto& s = *on->steps.store; at = s.ground();
-            for (int p : s.pools()) card_experts += p; card_experts -= card_lent = s.lent(); with_experts_ = card_experts == rule_.experts * std::count_if(L_.begin(), L_.begin() + layers_, [](const Layer& L) { return L.experts; }) ? opt.max_batch : GpuLayers::kFew;  // a long pass is better off here, layer by layer, if experts have to take turns there
+            const uint64_t taken = opt.card_besides + ground; on->steps.take_experts(*ws, g.left() - std::min(g.left(), taken), &pool, ground, opt.card_besides); const auto& s = *on->steps.store; at = s.ground();
+            for (int p : s.pools()) card_experts += p; card_experts -= card_lent = s.lent(); with_experts_ = card_experts == rule_.experts * std::count_if(L_.begin(), L_.begin() + layers_, [](const Layer& L) { return L.experts; }) ? opt.max_batch : GpuLayers::kFew;  // a longer pass goes layer by layer if experts have to take turns, see run_on_card()
         } catch (const GpuError&) {}  // else they are computed here
         on->lends = at.has_value(); if (!at) at = g.room(ground, false); on->ground = *at;
         const auto settle = [&](GpuLayers::Layer& y) { y.room = {at->arena, at->at + y.room.at}; }; for (int l = 0; l < layers_; l++) if (on->whole[l]) settle(on->steps.layer[l]);
@@ -172,24 +172,36 @@ void Transformer::card_meets(TransformerState& s, int n) {
     try { for (int l = 0; l < layers_; l++) if (o.whole[l]) o.steps.bring(l, std::min(from, s.len()), s.len(), memory_of(s)); } catch (const GpuError& e) { lose_card(e.what()); throw; }
     card->did.passes++;
 }
-int Transformer::run_on_card(TransformerState& s, int l, int n, float* x, const float* own, float* side, float* logits, int n_logits, bool& half, bool& made) {
+int Transformer::run_on_card(TransformerState& s, int l, int n, float* x, const float* own, float* side, float* logits, int n_logits, bool& half, bool& made, bool read) {
     auto& o = *on_card_; const bool all = n <= with_experts_, alone = L_[l].experts && !all;  // alone: up to its experts
     int last = l, came = 0; const auto comes = [&](int i) { return o.comes ? o.comes->which(i) : -1; }; if (alone) last += o.whole[l]; else while (last < layers_ && o.whole[last] && (came += comes(last) >= 0) <= Gpu::kWays && (all || !L_[last].experts) && (last == l || !block_ || !std::count(block_->at.begin(), block_->at.end(), last))) last++;  // the guesser reads between two layers
     if (last == l) return l;
+    std::vector<uint32_t> picks; if (read &= alone) { enter(l); o.steps.many->expect(l); picks.resize(size_t(n) * 16); if (L_[l].router) side = scratch(S_SIDE, size_t(n) * dim_); }
     for (int i = l; i < last && !alone; i++) enter(i);
-    const int most = all ? GpuLayers::kFew : GpuLayers::kTokens; made = last == layers_ && !alone && n_logits > 0 && n_logits <= most && o.steps.end.head && o.steps.fits(n_logits); std::vector<float> sharp(GpuLayers::kTokens);
+    const int most = all && with_experts_ < opt.max_batch ? GpuLayers::kFew : GpuLayers::kTokens; made = last == layers_ && !alone && n_logits > 0 && n_logits <= most && o.steps.end.head && o.steps.fits(n_logits); std::vector<float> sharp(GpuLayers::kTokens);
     try { for (int i = l; i < last; i++) if (const int c = comes(i); c >= 0) o.comes->need(c); } catch (const GpuError& e) { lose_card(e.what()); throw; }
     for (int a = 0; a < n;) {
         int m = std::min(most, n - a); if (made && a + m < n && a + m > n - n_logits) m = n - n_logits - a;  // the last run has all whose logits are wanted
         for (int t = 0; t < m; t++) sharp[t] = sharpness(s.len() + a + t);
-        GpuLayers::Tokens t{s.len() + a, m, x + size_t(a) * dim_, {}, sharp.data(), own ? own + size_t(a) * layers_ * own_ : nullptr, all, side ? side + size_t(a) * dim_ : nullptr, made && a + m == n ? n_logits : 0, logits};
+        GpuLayers::Tokens t{s.len() + a, m, x + size_t(a) * dim_, {}, sharp.data(), own ? own + size_t(a) * layers_ * own_ : nullptr, all, side ? side + size_t(a) * dim_ : nullptr, made && a + m == n ? n_logits : 0, logits, read ? &picks[size_t(a) * 16] : nullptr};
         for (int i = 0; i < 2; i++) if (!rope_[i].at.empty()) t.angles[i] = rope_[i].at.data() + size_t(a) * rope_[i].dims;
         try { o.steps.run(l, last, t, memory_of(s)); } catch (const GpuError& e) { lose_card(e.what()); throw; }
         a += m;
     }
     try { for (int i = l; i < last; i++) if (const int c = comes(i); c >= 0) o.comes->done(c); } catch (const GpuError& e) { lose_card(e.what()); throw; }
     if (std::none_of(o.whole.begin() + last, o.whole.end(), [](char w) { return w; })) o.held = s.len() + n, o.top = std::max(o.top, o.held);
-    half = alone; return half ? l : last;
+    if (read) try {
+        o.steps.many->count(l, picks.data(), n);
+        for (int a = 0, have = 0; a < n;) {
+            if (a == have && !(have += o.steps.many->bring(l, &picks[size_t(a) * 16], n - a), have > a)) throw GpuError("too little memory for experts on the graphics card");
+            GpuLayers::Tokens t{0, std::min(GpuLayers::kTokens, have - a), x + size_t(a) * dim_}; t.own = own ? own + size_t(a) * layers_ * own_ : nullptr; t.aside = side ? side + size_t(a) * dim_ : nullptr; t.picks = &picks[size_t(a) * 16];
+            o.steps.experts(l, t); a += t.n;
+        }
+    } catch (const GpuError& e) { lose_card(e.what()); throw; }
+    half = alone && !read; return half ? l : last;
 }
+
+void Transformer::has_read(int n) { on_card_->steps.store->done(); on_card_->steps.many->done(n); }
+bool Transformer::card_reads() const { return on_card_ && on_card_->steps.store && with_experts_ < opt.max_batch; }
 
 }  // namespace mk

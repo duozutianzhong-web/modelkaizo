@@ -364,7 +364,7 @@ std::string CodeTools::doubts(const std::string& path, const std::string& text, 
     // Told of GatewayPorts, it wrote "clientspecified" there and left the command as it was, with an option that does nothing for -R.
     else if (static const std::regex chosen("GatewayPorts[ \\t]+clientspecified"), bound("-[A-Za-z]*R[ \\t]*[\"']?(0\\.0\\.0\\.0|\\*|\\[?::\\]?)?:[0-9]"); std::regex_search(text, reverse) && !std::regex_search(text, bound) && (std::regex_search(text, chosen) || std::any_of(all.begin(), all.end(), [&](auto& f) { return f.path != path && std::regex_search(f.data, chosen); })))
         r += (r.empty() ? "" : "\n") + ("In " + path + " ssh -R opens the port on the VPS only for the VPS itself: with GatewayPorts clientspecified the address has to stand in the command, in front of the port: -R 0.0.0.0:25565:… with the rest as it is. The simplest is the line GatewayPorts yes in the sshd_config of the VPS. The option -o GatewayPorts=yes in the command changes nothing for -R.");
-    static const std::regex paper("\\.(md|markdown|txt)$", std::regex::icase), asks("同意|読ん|agree|read the", std::regex::icase);  // instructions that leave it to the user
+    static const std::regex paper("(^|/)(?!eula\\.txt$)[^/]*\\.(md|markdown|txt)$", std::regex::icase), asks("同意|読ん|agree|read the", std::regex::icase);  // instructions that leave it to the user; eula.txt itself is what counts
     if (std::regex_search(text, kAgreed) && !(std::regex_search(path, paper) && std::regex_search(text, asks))) r += (r.empty() ? "" : "\n") + ("In " + path + " an agreement to the terms of use (EULA) is given in the user's name. Only they can give it. Unless they have said that they agree, write false there, or leave the value to be filled in, and tell them where the terms stand and what to change once they have read them.");
     static const std::regex starts("(^|\\n)[ \\t]*command:([^\\n]*[^\\w-])?tunnel([^\\w-][^\\n]*)?(?=\\n|$)"), runs_it("[^\\w-]run([^\\w-]|$)|--url|--hello-world");
     if (std::smatch m; std::regex_search(path, compose) && text.find("cloudflare/cloudflared") != text.npos && std::regex_search(text, m, starts) && !std::regex_search(m.str(), runs_it) && trimmed(m.str()).back() != '[') r += (r.empty() ? "" : "\n") + ("In " + path + " cloudflared tunnel stands without the word run: it starts no tunnel that way. As in command: tunnel --no-autoupdate run, with TUNNEL_TOKEN in the environment.");
@@ -496,14 +496,24 @@ std::vector<std::string> CodeTools::ordered(const std::string& order) {
     return r;
 }
 void CodeTools::wants(const std::string& order) { order_ = order; ordered_ = ordered(order); }
+std::string CodeTools::next_name(const std::string& asked) {
+    // In 91 of 95 changes the real Qwen4 wrote new, old, path: what vain() looks at came last, when all of the text was written.
+    static const std::string kBegin = "<parameter=", kEnd = "\n</parameter>"; const size_t l = asked.rfind('\n') + 1; if (!l || asked.size() - l < kBegin.size() - 1 || asked.size() - l > 40 || asked.compare(l, kBegin.size() - 1, kBegin, 0, kBegin.size() - 1)) return "";
+    const size_t f = asked.rfind("<function=", l); if (f == asked.npos) return ""; const std::string head = asked.substr(f, asked.find('\n', f) - f); std::vector<std::string> names; if (head == "<function=write_file>") names = {"path", "text"}; else if (head == "<function=edit_file>") names = {"path", "old", "new"}; else return "";
+    for (size_t at = f + head.size() + 1; at < l;) {  // the arguments that are complete
+        const size_t e = asked.find(">\n", at); if (asked.compare(at, kBegin.size(), kBegin) || e == asked.npos) return ""; std::erase(names, asked.substr(at + kBegin.size(), e - at - kBegin.size()));
+        const size_t end = asked.find(kEnd, e + 1); if (end == asked.npos) return ""; at = end + kEnd.size(); while (at < l && asked[at] == '\n') at++;
+    }
+    if (names.empty()) return ""; const std::string whole = kBegin + names[0] + ">\n", now = asked.substr(l); return whole.starts_with(now) ? whole.substr(now.size()) : "";
+}
 std::string CodeTools::vain(const std::string& asked) {
     const size_t f = asked.rfind("<function="); if (f == asked.npos) return ""; const bool whole = asked.compare(f, 21, "<function=write_file>") == 0; if (!whole && asked.compare(f, 20, "<function=edit_file>")) return ""; size_t from = 0, till = 0;
     const auto find = [&](const char* name) { const std::string mark = std::string("<parameter=") + name + ">"; from = asked.find(mark, f); if (from == asked.npos) return false; from += mark.size(); if (from < asked.size() && asked[from] == '\n') from++; till = asked.find("</parameter>", from); return true; };
-    if (!find("path") || till == asked.npos) return ""; std::string to = trimmed(asked.substr(from, till - from)); if (to.starts_with("/folder")) return ""; if (to.starts_with("/work/")) to.erase(0, 6); while (to.starts_with("./")) to.erase(0, 2);
+    if (!find("path") || till == asked.npos) return ""; std::string to = trimmed(asked.substr(from, till - from)); if (to.starts_with("/folder")) return ""; if (to.starts_with("/work/")) to.erase(0, 6); while (to.starts_with("./")) to.erase(0, 2); if (whole) { const bool was = moved_; to = in_folder(to); moved_ = was; }  // it does not stand there yet
     // To add 14 lines to instructions of 307, the real Qwen4 wrote all of them again, for 157 s. In 34 files that were written twice, three quarters were as before.
     if (whole) {
         // Asked for a server, it wrote a README, then a QUICKSTART.md and a PLAYIT_GUIDE.md that said the same: five minutes for what nobody had asked for.
-        static const std::regex guide("(guide|quick[ _-]?start|manual|how[ _-]?to|instructions?|getting[ _-]?started|tutorial|summary|手順|ガイド|マニュアル|使い方|説明|はじめ|まとめ)[^/]*\\.(md|markdown|txt)$", std::regex::icase), first("(^|/)(readme|[^/]*(guide|instructions?|手順|ガイド|マニュアル|使い方|説明))[^/]*\\.(md|markdown|txt)$", std::regex::icase), asked_for("guide|manual|tutorial|quick ?start|ガイド|マニュアル|チュートリアル|使い方|まとめ|説明書|手順書", std::regex::icase);
+        static const std::regex guide("(guide|quick[ _-]?start|manual|how[ _-]?to|instructions?|getting[ _-]?started|tutorial|summary|readme|research|findings|report|手順|ガイド|マニュアル|使い方|説明|はじめ|まとめ|調査|報告)[^/]*\\.(md|markdown|txt)$", std::regex::icase), first("(^|/)(readme|[^/]*(guide|instructions?|手順|ガイド|マニュアル|使い方|説明))[^/]*\\.(md|markdown|txt)$", std::regex::icase), asked_for("guide|manual|tutorial|quick ?start|report|ガイド|マニュアル|チュートリアル|使い方|まとめ|説明書|手順書|レポート|報告書|資料|文書", std::regex::icase);
         if (surplus_ < 2 && asked.find("<parameter=text>", till) != asked.npos && std::regex_search(to, guide) && !std::regex_search(order_, asked_for) && std::none_of(ordered_.begin(), ordered_.end(), [&](auto& x) { return to == x || to.ends_with("/" + x); })) {
             const auto l = host_.files(); const auto top = [](const std::string& p) { const size_t i = p.find('/'); return i == p.npos ? std::string() : p.substr(0, i); };
             if (std::none_of(l.begin(), l.end(), [&](auto& x) { return x.path == to; })) if (const auto i = std::find_if(l.begin(), l.end(), [&](auto& x) { return top(x.path) == top(to) && std::regex_search(x.path, first) && std::count(x.data.begin(), x.data.end(), '\n') >= kCopied; }); i != l.end()) { surplus_++; calls_++;
@@ -520,10 +530,17 @@ std::string CodeTools::vain(const std::string& asked) {
         const auto l = lines_of(asked.substr(from)); if ((int)l.size() <= kOldLines || gap(l) != std::string::npos || vains_ > 1) return ""; vains_++; calls_++;
         return "That call was broken off, and nothing was changed: old has more than " + std::to_string(kOldLines) + " lines already, and copying them takes minutes. Name only the few lines that change, once for each place. If all of a longer passage is to be replaced, old is short all the same: its first two lines, a line with nothing but ..., its last two lines. What is only added needs just the line before it, which then stands in new, too.";
     }
-    if (asked.find_first_not_of(" \r\n", till + 12) != asked.npos || asked.find('\n', till) == asked.npos) return ""; std::string old = asked.substr(from, till - from); if (old.ends_with('\n')) old.pop_back(); if (trimmed(old).empty() || everywhere_.contains(trimmed(old))) return "";
+    if (asked.find_first_not_of(" \r\n", till + 12) != asked.npos || asked.find('\n', till) == asked.npos) return ""; std::string old = asked.substr(from, till - from); if (old.ends_with('\n')) old.pop_back(); if (trimmed(old).empty() || everywhere_.contains(trimmed(old))) return ""; to = meant(to, trimmed(old));
     const auto l = host_.files(); const auto i = std::find_if(l.begin(), l.end(), [&](auto& x) { return x.path == to; }); if (i == l.end()) { calls_++; return "There is no file " + to + ". " + there(); }
     std::string text = i->data, why; if (for_windows(to)) std::erase(text, '\r'); const Place p = place(text, old, ""); if (p.lines.size() == 1 || (p.lines.empty() && !place_by_ends(text, old, "", why).lines.empty())) return "";
     calls_++; return unplaced(text, to, old, p, why);
+}
+std::string CodeTools::meant(std::string x, const std::string& old) {
+    if (x.starts_with("/work/")) x.erase(0, 6); while (x.starts_with("./")) x.erase(0, 2); const auto l = host_.files(); if (moved_ && !x.empty() && x[0] != '/') if (const std::string y = in_folder(x); std::any_of(l.begin(), l.end(), [&](auto& f) { return f.path == y; })) return y;
+    // 「healthcheck.sh」 for minecraft-tunnel/healthcheck.sh: the real Qwen4 wrote the whole change for three minutes, heard that there is no such file, and wrote it again
+    const std::string name = x.substr(x.rfind('/') + 1); std::vector<std::string> r, with; if (x.empty() || x.starts_with("/folder/") || name.empty()) return x;
+    for (auto& f : l) { if (f.path == x) return x; if (f.path.substr(f.path.rfind('/') + 1) == name) { r.push_back(f.path); if (!old.empty() && f.data.find(old) != f.data.npos) with.push_back(f.path); } }
+    return r.size() == 1 ? r[0] : with.size() == 1 ? with[0] : x;
 }
 std::pair<std::string, int> CodeTools::being_written(const std::string& asked) {
     size_t at = asked.rfind("write_file"); if (at == asked.npos) at = asked.rfind("edit_file"); if (at == asked.npos) return {}; at = asked.find("path", at); if (at == asked.npos) return {};
@@ -597,7 +614,14 @@ std::string CodeTools::in_folder(const std::string& path) {
     if (std::any_of(all.begin(), all.end(), [&](auto& f) { return f.path == path; }) && (!named || std::any_of(done_.begin(), done_.end(), [&](const Json& d) { return d.str("tool") == "write_file" && d.str("path") == path; }))) return path;
     moved_ = true; return *l.begin() + "/" + path;
 }
-std::string CodeTools::call(const ChatFormat::Call& c, Json& done) { const std::string r = work(c, done); done_.push_back(done); return r; }
+// Between two forms of the same eight lines the real Qwen4 went to and fro fourteen times, until no call was left, and six files that were asked for were never written.
+std::string CodeTools::to_and_fro(const std::string& path, const std::string& was, const std::string& text) {
+    const std::hash<std::string> h; auto& f = forms_[path]; f.insert(h(was)); if (f.insert(h(text)).second) return "";
+    std::string left; for (auto& x : unmade()) left += (left.empty() ? "" : ", ") + x; left = left.empty() ? " Go on with what is still missing; if nothing is, answer." : " Still asked for and not there: " + left + ". Write the next of them now, with write_file.";
+    if (turns_[path]++) { barred_ = "edit_file"; throw std::runtime_error("Nothing was changed: " + path + " would be again as it was before, and it has gone to and fro already. It stays as it is now. Do not change this place any more." + left); }
+    return "\nWith that the file is again as it was before in this answer. Leave it so, and do not change it back." + left;
+}
+std::string CodeTools::call(const ChatFormat::Call& c, Json& done) { barred_.clear(); const std::string r = work(c, done); done_.push_back(done); return r; }
 std::string CodeTools::work(const ChatFormat::Call& c, Json& done) {
     const auto arg = [&](const char* k) { const auto i = c.args.find(k); return i == c.args.end() ? std::string() : i->second; };
     if (const std::string path = trimmed(arg("path")); needs_pc(c) && !runs(c.name)) {  // the user's folder is reached only from within the PC, and there his permission counts
@@ -607,11 +631,7 @@ std::string CodeTools::work(const ChatFormat::Call& c, Json& done) {
     done = Json::object({{"tool", c.name}}); calls_++; const int n = shown_++; const auto refuse = [&](const std::string& why) { done.set("code", -1); done.set("why", why); return why; };
     const auto tell = [&](const char* type, Json x) { x.o.insert(x.o.begin(), {{"type", type}, {"n", n}}); host_.tell(x); };
     if (c.name == "write_file" || c.name == "read_file" || c.name == "edit_file") {
-        std::string path = trimmed(arg("path")); const auto theirs = [&](std::string x) { if (x.starts_with("/work/")) x.erase(0, 6); while (x.starts_with("./")) x.erase(0, 2); if (!moved_ || x.empty() || x[0] == '/') return x; const std::string y = in_folder(x); const auto l = host_.files(); return std::any_of(l.begin(), l.end(), [&](auto& f) { return f.path == y; }) ? y : x; };
-        // 「healthcheck.sh」 for minecraft-tunnel/healthcheck.sh: the real Qwen4 wrote the whole change for three minutes, heard that there is no such file, and wrote it again
-        const auto one_like = [&](const std::string& x, const std::string& old) { const std::string name = x.substr(x.rfind('/') + 1); std::vector<std::string> r, with; if (x.empty() || x.starts_with("/folder/") || name.empty()) return x;
-            for (auto& f : host_.files()) { if (f.path == x) return x; if (f.path.substr(f.path.rfind('/') + 1) == name) { r.push_back(f.path); if (!old.empty() && f.data.find(old) != f.data.npos) with.push_back(f.path); } }
-            return r.size() == 1 ? r[0] : with.size() == 1 ? with[0] : x; }; if (c.name == "write_file") { if (path.starts_with("/work/") && path.size() > 6) path.erase(0, 6); while (path.starts_with("./")) path.erase(0, 2); path = in_folder(path); } done.set("path", path);  // as the page knows it
+        std::string path = trimmed(arg("path")); if (c.name == "write_file") { if (path.starts_with("/work/") && path.size() > 6) path.erase(0, 6); while (path.starts_with("./")) path.erase(0, 2); path = in_folder(path); } done.set("path", path);  // as the page knows it
         try {
             if (c.name == "write_file") {
                 if (static const std::regex bare_file("(^|/)(__init__\\.py|\\.[^/]*keep|[^/]*\\.(txt|log))$"); trimmed(arg("text")).empty() && !std::regex_search(path, bare_file)) {  // 200 seconds of writing ended as a file of 0 bytes, and the real Qwen4 looked for the fault in the program
@@ -628,7 +648,7 @@ std::string CodeTools::work(const ChatFormat::Call& c, Json& done) {
                 return "Written: " + path + " (" + size_of(text.size()) + "). It was not run yet." + reads_well(path, text) + (for_windows(path) ? " Its lines end with CR LF, as Windows wants it, and chcp 65001 is put into it if it has more than ASCII, so nothing is left to do about that. It cannot be run here, and need not be tried: the user has to be told that." : "") + (doubt.empty() ? "" : "\n" + doubt);
             }
             if (c.name == "edit_file") {  // for the page and the checks it is the writing of the whole file, with what was changed in it
-                std::string to = one_like(theirs(path), trimmed(whole(arg("old")))); auto l = host_.files(); const auto f = std::find_if(l.begin(), l.end(), [&](auto& x) { return x.path == to; }); if (f == l.end()) throw std::runtime_error("There is no file " + path + ". " + there()); if (for_windows(to)) std::erase(f->data, '\r');
+                std::string to = meant(path, trimmed(whole(arg("old")))); auto l = host_.files(); const auto f = std::find_if(l.begin(), l.end(), [&](auto& x) { return x.path == to; }); if (f == l.end()) throw std::runtime_error("There is no file " + path + ". " + there()); if (for_windows(to)) std::erase(f->data, '\r');
                 if (!valid_utf8(f->data) || f->data.find('\0') != f->data.npos) throw std::runtime_error(path + " is no text.");
                 const std::string old = whole(arg("old")); std::string put = whole(arg("new")); if (!put.empty() && old.ends_with('\n') != put.ends_with('\n')) { if (old.ends_with('\n')) put += '\n'; else put.pop_back(); }  // whole lines stay whole lines
                 if (trimmed(old).empty()) throw std::runtime_error("Nothing was changed: old is empty. A whole file is written with write_file."); if (old == put) throw std::runtime_error("Nothing was changed: old and new are the same.");
@@ -639,10 +659,10 @@ std::string CodeTools::work(const ChatFormat::Call& c, Json& done) {
                 std::string why; Place p = place(f->data, old, put); if (p.lines.empty()) { Place q = place_by_ends(f->data, old, put, why); if (!q.lines.empty()) p = std::move(q); } if (p.put.empty() && p.size && (!p.at || f->data[p.at - 1] == '\n') && f->data[p.at + p.size - 1] != '\n' && p.at + p.size < f->data.size() && f->data[p.at + p.size] == '\n') p.size++;
                 if (p.lines.size() != 1) throw std::runtime_error(unplaced(f->data, to, old, p, why));
                 const auto bare_gap = [](const std::string& x) { for (auto& y : lines_of(x)) if (y == "..." || y == "…") return true; return false; }; if (bare_gap(p.put) && !bare_gap(f->data.substr(p.at, p.size))) throw std::runtime_error("Nothing was changed: new has a line with nothing but ..., which would stand in " + to + " just so. Put such a line into old, too, between the lines around it, if what lies there is to stay. Else write out what is to stand there.");
-                std::string text = f->data; text.replace(p.at, p.size, p.put); text = with_sources(to, text, sources_); done.set("text", text); done.set("tool", "write_file"); done.set("path", to); done.set("old", f->data.substr(p.at, p.size)); done.set("new", p.put); tell("run", done);
-                host_.change({{to, line_ends(to, text)}}, {}); wrote_ = true; Json made = Json::array(); made.a.push_back(to); done.set("code", 0); done.set("made", made); tell("outcome", Json::object({{"code", 0}, {"made", made}})); return "Changed: " + to + ", from line " + std::to_string(p.lines[0]) + " on. It was not run since." + reads_well(to, text) + more_of(to, f->data.substr(p.at, p.size), p.put, text) + [&] { const std::string d = doubt(to, text); return d.empty() ? d : "\n" + d; }();
+                std::string text = f->data; text.replace(p.at, p.size, p.put); text = with_sources(to, text, sources_); const std::string again = to_and_fro(to, f->data, text); done.set("text", text); done.set("tool", "write_file"); done.set("path", to); done.set("old", f->data.substr(p.at, p.size)); done.set("new", p.put); tell("run", done);
+                host_.change({{to, line_ends(to, text)}}, {}); wrote_ = true; Json made = Json::array(); made.a.push_back(to); done.set("code", 0); done.set("made", made); tell("outcome", Json::object({{"code", 0}, {"made", made}})); return "Changed: " + to + ", from line " + std::to_string(p.lines[0]) + " on. It was not run since." + reads_well(to, text) + more_of(to, f->data.substr(p.at, p.size), p.put, text) + [&] { const std::string d = doubt(to, text); return d.empty() ? d : "\n" + d; }() + again;
             }
-            tell("run", done); std::string want = one_like(theirs(path), "");
+            tell("run", done); std::string want = meant(path);
             auto l = host_.files(); const auto find = [&] { return std::find_if(l.begin(), l.end(), [&](auto& x) { return x.path == want; }); }; auto f = find(); size_t part = 1; if (const size_t i = want.rfind('#'); f == l.end() && i != want.npos) part = std::max(1, std::atoi(&want[i + 1])), want.resize(i), f = find(); if (f == l.end()) throw std::runtime_error("There is no file " + path + ". " + there());
             if (for_windows(want)) std::erase(f->data, '\r');
             const bool text = valid_utf8(f->data) && f->data.find('\0') == f->data.npos; done.set("code", 0); tell("outcome", Json::object({{"code", 0}}));
@@ -687,7 +707,7 @@ std::string CodeTools::work(const ChatFormat::Call& c, Json& done) {
     for (auto& [k, v] : {std::pair{"late", r.late}, {"stopped", r.stopped}, {"cut", r.cut}}) if (v) end.set(k, true);
     if (!r.why.empty()) end.set("why", r.why);
     tell("outcome", end); for (auto& [k, v] : end.o) done.set(k, v); done.set("out", middle_cut(whole(r.out), 20000)); done.set("err", middle_cut(whole(r.err), 20000));
-    if (r.code >= 0) { ran_ = true; last_code_ = r.code; last_good_ = r.code == 0 && !r.late && !r.stopped; if (last_good_) for (auto& f : job.files) if (f.data.size() < 200000) good_ += f.data + "\n"; }
+    if (r.code >= 0) { if (!only_looks(arg("command"))) forms_.clear(), turns_.clear(); ran_ = true; last_code_ = r.code; last_good_ = r.code == 0 && !r.late && !r.stopped; if (last_good_) for (auto& f : job.files) if (f.data.size() < 200000) good_ += f.data + "\n"; }
     const bool slip = never_began(r) && slips_ < kSlips; if (slip) slips_++, runs_--;  // it does not count
     else if (host_.bounded && c.name == "run_command" && looks_ < kLooks && only_looks(job.command)) looks_++, runs_--;
     const bool says = c.name == "run_code" && r.code == 0 && done.str("language") == "python" && only_says(done.str("text"));

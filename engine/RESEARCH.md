@@ -390,7 +390,7 @@ Measured with the pack of 2 bits, `--ram 5`, 4 cores with AVX-512, a server with
   Most of the time on the card goes into reading weights. For 2,048 tokens in 2 bits, GB: 731 with slices of 16 and 8 inputs in a reading of the weights, 519 with 16 inputs, 382 with slices of 64 besides [R]; that is 41% less time at a sixth of the 448 GB/s, 33% at a half [C]. In 8 bits 1,287, 1,033 and 684. An expert that more than 16 of the 64 tokens chose is read once for each 16. The open AMD driver keeps all sums of 16 inputs in registers (RX 6600, RX 7600), with no more instructions for each input than with 8 [M]. The room for vectors on the card grows by 13 MB, what waits between the layers by 17 for 2,048 tokens. The software card, which arithmetic holds up and not its memory, takes as long as before: 340 s for 250 tokens, 326 with slices of 16 [M].
   Built, software card, the real model in 2 bits, 250 tokens: all logits have the bits of the scalar kernels, the 6,501 experts came once each [M]. While a layer computes, those of the next are read that were used most: replay, 73% of these are right with 100 tokens, 84% with 300, 88% with 2,048 [R].
   Cards that share the RAM (not built) [C]: only reading could gain. An answer is held up by the RAM, which both share, and the card's part would be the same. 2,048 tokens in 2 bits, 382 GB at 45 to 63 GB/s: 6 to 9 s with 12 units of a Radeon 780M, 6 to 9 with 96 of an Iris Xe if its arithmetic keeps up, 10 to 20 with 32 of a UHD 770, against 19 s with 4 cores and 11 with 8. Matrices and experts have to lie in the RAM once, for the processor and the card: both read the same layouts, and the card can take in memory of the PC (VK_EXT_external_memory_host, as for loading).
-  Other models with experts, whose experts of a long text the processor computes today if they do not all fit on the card [C, nothing built]. 2,048 tokens, 6.4 GB of the card, 4 GB of experts in RAM, SSD of 2.6 GB/s, bus of 12; "from all at once to one after the other"; the processor as its kernels ran with random weights, 440 G weights a second with 4 cores [M], 8 cores guessed from that. gpt-oss: recorded choices of 1,900 tokens, repeated up to 2,048; Gemma: sizes from the published shape, choices guessed from those of Qwen4:
+  Other models with experts, whose experts of a long text the processor computes today if they do not all fit on the card [C]. 2,048 tokens, 6.4 GB of the card, 4 GB of experts in RAM, SSD of 2.6 GB/s, bus of 12; "from all at once to one after the other"; the processor as its kernels ran with random weights, 440 G weights a second with 4 cores [M], 8 cores guessed from that. gpt-oss: recorded choices of 1,900 tokens, repeated up to 2,048; Gemma: sizes from the published shape, choices guessed from those of Qwen4:
 
 | seconds | today, 4 cores / 8 cores | layer by layer on the card |
 |---|---|---|
@@ -398,6 +398,8 @@ Measured with the pack of 2 bits, `--ram 5`, 4 cores with AVX-512, a server with
 | Gemma 4 26B, a sixth | 8.3-11.0 / 5.7-8.4 | 5.1-6.8 |
 | gpt-oss 20B, a half | 11.5-13.7 / 7.0-9.3 | 1.8-2.6 |
 | gpt-oss 20B, a sixth | 11.9-14.2 / 7.5-9.7 | 4.9-5.7 |
+
+  Built for all models of the common transformer whose experts the card knows (gpt-oss, Gemma 4 26B, Qwen3, Granite), but not timed with a real one on a real card [H]. All tokens go through a layer, 64 at a time: attention, what lies beside the experts and the choice; then what they chose comes, and the experts compute. Between two layers x is in the PC, so nothing waits on the card; its room for vectors grows by about 20 MB with gpt-oss 20B [C]. From 256 tokens on the clock decides between this and the processor, for shorter texts what it has said last. Tiny models: the bits of the scalar kernels [M]. If all experts have a place, 64 tokens run at once instead of 16.
 
   Layers that come for their turn (Gemma 4 31B) are read layer by layer already, 64 tokens at a time; there only the 16 inputs in a reading count: about 1,470 GB of weights for 2,048 tokens instead of 2,940. GLM-5.3 has no layers on the card at all.
   What lies where after the text. In a long text nearly every expert is used once, and counted like that the ones that are used often could no longer be told from the rest: the answer read more than after slices, and what the card dropped was called back in vain. Now the uses before the text decide while it is read, and its own count, slice by slice, afterwards. Experts read from the SSD, real choices through the real store without computing, another text and an answer before, 894 places on the card, 3,265 in RAM [R]:
@@ -421,18 +423,22 @@ Measured with the pack of 2 bits, `--ram 5`, 4 cores with AVX-512, a server with
 
 If experts have several sizes, as in the 2-bit file (24 layers with 1.25 MB, 16 with 1.36, the look-ahead layer with 1.77), the two largest pools get a part each, on both sides of the border between them, so that a pool still lies in one piece.
 
-Places on a card of 6.4 GB [C], own ones and those in the attention memory:
+The 352 MB for pictures hold experts, too, behind that room and in the same way: `Gpu::Aside`, in which the encoder works, lies there for as long as a picture takes (`Gpu::lends`), and takes as many places as it needs. The experts that lay there have to come again afterwards, at most 97 of 8 bits, 0.14 s from an SSD with 2.6 GB/s [C].
 
-| tokens | 8 bits, before 749 | 2 bits, before 2,145 |
-|---|---|---|
-| 3,000 | 945 | 2,722 |
-| 32,000 | 856 | 2,452 |
-| 200,000 | 835 | 2,395 |
-| 1,048,576 | 748 | 2,144 |
+Places on a card of 6.4 GB [C]; before, 749 with 8 bits and 2,145 with 2, at any length:
 
-The 8 MB of the angles come on top, two places with 8 bits, so that it is never fewer than before.
+| tokens | 8 bits | 8 bits and the room for pictures | 2 bits |
+|---|---|---|---|
+| 3,000 | 947 | 1,043 | 2,722 |
+| 32,000 | 858 | 954 | 2,452 |
+| 200,000 | 837 | 933 | 2,395 |
+| 1,048,576 | 750 | 846 | 2,144 |
+
+With 2 bits the 8 MB of the angles come on top, six places, so that it is never fewer than before there either.
 
 A tiny model on the software card, 79 places before and 97 now besides those lent, 300 tokens [M]: 13.8 -> 4.7 experts a pass come from RAM, 4.9 -> 3.1 stops, the same logits. The new order costs the programs nothing that could be measured there (24.3 and 26.9 ms a pass, before 26.9 and 26.5). How many fewer the SSD has to read with the main model is only calculated so far.
+
+Checked with a tiny model of 128 experts a layer on the software card, bit for bit against the processor: one conversation that goes from a tenth of its room to nearly all of it by one text, layer by layer; the short conversations after it, which have all places again; and a card that breaks at the first thing it is asked after places have closed, whereupon the processor goes on from what was saved. This found an older fault: a pass that fails before it has fetched its rows of the n-gram table left reads under way, which wrote into memory that was gone if the model was closed then. It waits for them now.
 
 ## 11. How many bits the experts of the main model need (29 December)
 
@@ -586,3 +592,16 @@ Replay with 8-bit experts, card and RAM as two shelves with the way back, SSD 2.
 What is left for the driver at `--ram 5`: 1,323 MB are booked besides the experts, 1,132 of them used by the program itself, so 191 MB, or 124 with the second way [C from the blocks measured above]. The room for vectors is booked with 42 MB and the attention now, 21 MB more than before for both copies.
 
 **The limit is looked at after every answer** (`Model::keep_limit()`). What more than 1% is over comes from the experts' places, down to 1% under it. With a block of 300 MB that nobody booked, `--ram 5` without a card: 5.20 GB after the first answer, 4.95 after the look, 4.99 seven answers later, the same text; without a block nothing happens in 20 answers, 4.93 GB [M, Linux]. It comes too late for the first answer itself, which reached 5.23 GB: much of the RAM is only taken when a conversation begins. A driver's memory that the system does not count for the program is not seen either.
+
+## 14. An agent without a card: fewer useless tokens (31 December)
+
+65 to 85 % of the time of a long order is writing, 15 to 35 % reading, so what counts is what is written for nothing. The same two orders in a row, a long one for seven files and one to go on, with the 2-bit main model, 4 cores and no card [M]:
+
+| | long order | go on | together |
+|---|---|---|---|
+| before, 4 runs | 475 / 599 / 1,356 / 622 s | 700 / 971 / 1,298 / 1,124 s | 1,786 s on average |
+| calls are judged while they are written, 3 runs | 516 / 717 / 634 s | 568 / 392 / 590 s | 1,139 s on average |
+
+- What is broken off after the first lines: a document nobody asked for, a file written once more as it is, a change whose old text is not in the file or copies more than 24 lines.
+- The search service was out of its quota in the second of the three runs and for part of the third; builds ran beside the second.
+- A run between them is not in the table, as its long order did not reach its goal: fourteen changes put the same eight lines in and took them out, no call was left, and six of seven files were missing. Since then the second such change is refused, the missing files are named, and edit_file cannot be the next call. The third run is with that; nothing went to and fro in it, so on the real model the refusal itself has not been seen at work, only in the tests.

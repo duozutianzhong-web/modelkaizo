@@ -382,9 +382,11 @@ void Transformer::forward(State& base, const int* tokens, int n, float* logits, 
     if (on_card_) card_meets(s, n);
     s.midway = recurrent_ || (n > kPart && overwrites(s, P + n));
     bool made = false;  // the logits, by the card
+    const bool either = card_reads() && n > with_experts_, there = either && !(n < Reading::kLong ? reading.slower() : reading.here(n)); const double began = now_s();
+    struct Done { Transformer* m; int n; ~Done() { if (m) m->has_read(n); } } done{there ? this : nullptr, n};
     for (int l = 0; l < layers_; l++) {
         const auto read = [&] { if (block_ && l < layers_) { read_block(s, l, P, all, n); lap(time.draft); } }; read();
-        bool half = false; while (on_card_ && l < layers_ && (!L_[l].experts || n <= with_experts_)) { const int from = l; l = run_on_card(s, l, n, all, own, nullptr, logits, n_logits, half, made); lap(time.attn); if (l == from) break; read(); }
+        bool half = false; while (on_card_ && l < layers_ && (!L_[l].experts || n <= with_experts_ || there)) { const int from = l; l = run_on_card(s, l, n, all, own, nullptr, logits, n_logits, half, made, there); lap(time.attn); if (l == from) break; read(); }
         if (l == layers_) break;
         const Layer& L = L_[l]; enter(l); t0 = now_s();
         for (int a = 0; a < n; a += kChunk) {
@@ -416,7 +418,8 @@ void Transformer::forward(State& base, const int* tokens, int n, float* logits, 
         if (logit_scale_ != 1 || final_cap_ > 0) pool.split(n_logits * head_.groups(), [&](int a, int e) { for (size_t i = size_t(a) * kRows; i < size_t(e) * kRows; i++) { logits[i] *= logit_scale_; if (final_cap_ > 0) logits[i] = final_cap_ * std::tanh(logits[i] / final_cap_); } });
         lap(time.head);
     }
-    card_sound(); s.midway = false; s.fresh.assign(tokens, tokens + n); for (int t = 0; t < n; t++) ws->tick();
+    card_sound(); s.midway = false; s.fresh.assign(tokens, tokens + n); for (int t = 0; t < n && !there; t++) ws->tick();
+    if (either && n >= Reading::kLong) reading.add(!there, n, now_s() - began);
 }
 void Transformer::accept(State& base, int n) {
     auto& s = static_cast<TransformerState&>(base); const int m = (int)s.fresh.size(), drop = m - n;

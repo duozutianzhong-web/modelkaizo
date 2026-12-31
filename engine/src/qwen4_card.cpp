@@ -58,7 +58,7 @@ struct Qwen4::OnCard : GpuExperts {
         uint64_t largest = 0; for (int l = 0; l < int(m.ws->dir.experts.size()); l++) largest = std::max<uint64_t>(largest, m.ws->dir.expert_size(l));
         const uint64_t ground = align_up(GpuPass::remembers(*m.card, m.c, s), kPage), taken = m.opt.card_besides + ground; std::optional<Gpu::Block> at; const auto free = [&] { return m.card->left() - std::min(m.card->left(), taken); }; const uint64_t left = free(); const int most = int(std::min<uint64_t>(m.opt.max_batch, left / 32 / pass.waiting())) / kUndo * kUndo;
         if (most > kUndo && left > 4 * GpuAttention::kTokens * uint64_t(m.c.top_k) * largest) try { pass.widen(most); } catch (const GpuError&) {}  // then they are read in slices
-        try { auto e = std::make_unique<GpuMoe>(*m.card, *m.ws, m.c, free(), &m.pool, ground); for (int p : e->store.pools()) m.card_experts += p; m.card_experts -= m.card_lent = e->store.lent(); at = e->store.ground(); experts = std::move(e); } catch (const GpuError&) { experts = std::make_unique<HostExperts>(*m.card, m.c, *m.ws, m.pool, m.K); }
+        try { auto e = std::make_unique<GpuMoe>(*m.card, *m.ws, m.c, free(), &m.pool, ground, m.opt.card_besides); for (int p : e->store.pools()) m.card_experts += p; m.card_experts -= m.card_lent = e->store.lent(); at = e->store.ground(); experts = std::move(e); } catch (const GpuError&) { experts = std::make_unique<HostExperts>(*m.card, m.c, *m.ws, m.pool, m.K); }
         pass.settle(at);
     }
     void look(int layer, uint32_t stage, uint32_t picks, int n, uint32_t x, uint32_t record) override { experts->look(layer, stage, picks, n, x, record); }
@@ -123,6 +123,7 @@ void Qwen4::forward_on_card(Qwen4State& s, const int* tokens, int n, float* logi
 }
 
 // Many tokens. All but the last slice are accepted at once.
+int Qwen4::open_on_card() const { const auto* e = card_pass_ ? dynamic_cast<const GpuMoe*>(card_pass_->experts.get()) : nullptr; return e ? e->store.open() : 0; }
 int Qwen4::reads_on_card() const { return card_pass_ ? card_pass_->reads() : 0; }
 void Qwen4::read_on_card(Qwen4State& s, const int* tokens, int n, const float* embed, const float* hashed, float* logits, int n_logits) {
     auto& o = *card_pass_; const int64_t M = s.mem_len; const int early = n - kUndo, first = int((M + early) / 4), each = int((M + n) / 4) - first; o.done_blocks.resize(s.attn.size() * each * OnCard::kDone); std::vector<std::pair<int64_t, int>> looked;

@@ -152,6 +152,7 @@ Gpu::Room Gpu::take(uint64_t bytes, Flags usage, Flags must, Flags should) {
     return r;
 }
 void Gpu::drop(Room& r) {
+    if (r.part) { r = {}; return; }
     if (r.buffer) f_.DestroyBuffer(device_, r.buffer, nullptr);
     if (r.memory) f_.FreeMemory(device_, r.memory, nullptr);
     (r.bytes & 1 ? ram_ : used_) -= r.bytes & ~uint64_t(1);
@@ -172,9 +173,12 @@ Gpu::Aside::Aside(Gpu& g, size_t bytes, size_t there, size_t back, const std::ve
     if (bytes > g.range_) throw GpuError("too much at once");
     if (g.arenas_.empty()) g.room(4);  // the programs want one
     first_ = int(g.arenas_.size()); *kept_ = {g.up_, g.down_, g.work_}; g.up_ = g.down_ = g.work_ = {};
+    uint64_t all = align_up(bytes, 4096) + 4096, from = 0; for (size_t x : more) all += align_up(x, 4096);  // 4096: programs see a part from such a place on
+    std::optional<Block> at; if (g.lends) at = g.lends(all); if (at) from = align_up(g.at(*at), 4096);
+    const auto take = [&](size_t x) { if (!at) return g.take(x, kStorage | kSource | kTarget, kOnCard, 0); Room r; r.buffer = g.arenas_[at->arena].room.buffer; r.from = from; r.bytes = align_up(x, 4096); r.part = true; from += r.bytes; return r; };
     try {
-        g.work_ = g.take(bytes, kStorage | kSource | kTarget, kOnCard, 0); g.up_ = g.take(there, kSource, kSeen | kInStep, 0); g.down_ = g.take(back, kTarget, kSeen | kInStep, kCached);
-        for (size_t x : more) { Arena a; a.room = g.take(x, kStorage | kSource | kTarget, kOnCard, 0); a.used = a.room.bytes; g.arenas_.push_back(a); }
+        g.work_ = take(bytes); g.up_ = g.take(there, kSource, kSeen | kInStep, 0); g.down_ = g.take(back, kTarget, kSeen | kInStep, kCached);
+        for (size_t x : more) { Arena a; a.room = take(x); a.used = a.room.bytes; g.arenas_.push_back(a); }
     } catch (...) { end(); throw; }
     g.free_sets();
 }
@@ -182,7 +186,7 @@ void Gpu::Aside::end() {
     if (g_.open_) { g_.f_.EndCommandBuffer(g_.commands_); g_.open_ = false; }
     g_.free_sets(); g_.f_.DeviceWaitIdle(g_.device_); g_.f_.ResetFences(g_.device_, 1, &g_.fence_); for (Room* r : {&g_.up_, &g_.down_, &g_.work_}) g_.drop(*r);
     while (int(g_.arenas_.size()) > first_) { g_.drop(g_.arenas_.back().room); g_.arenas_.pop_back(); }
-    g_.up_ = kept_->up; g_.down_ = kept_->down; g_.work_ = kept_->work;
+    g_.up_ = kept_->up; g_.down_ = kept_->down; g_.work_ = kept_->work; if (g_.lends) g_.lends(0);
 }
 Gpu::Aside::~Aside() { end(); }
 uint8_t* Gpu::stage(size_t bytes) { if (!plan_) f_.DeviceWaitIdle(device_); drop(stage_); stage_ = take(bytes, kSource | kTarget, kSeen | kInStep, kCached); return static_cast<uint8_t*>(stage_.host); }
@@ -216,7 +220,7 @@ void Gpu::unsee(const uint8_t* p, size_t bytes) {
 }
 bool Gpu::proves(Block b, const uint8_t* p, size_t bytes) {
     Room back = take(bytes, kTarget, kSeen | kInStep, kCached); struct Drop { Gpu& g; Room& r; ~Drop() { g.drop(r); } } end{*this, back};  // not the usual one, in which a report may lie
-    const Copy c{uint64_t(b.at) * 4, 0, bytes}; begin(); up_from(b, p, bytes); then(); f_.CmdCopyBuffer(commands_, arenas_[b.arena].room.buffer, back.buffer, 1, &c); run();
+    const Copy c{at(b), 0, bytes}; begin(); up_from(b, p, bytes); then(); f_.CmdCopyBuffer(commands_, arenas_[b.arena].room.buffer, back.buffer, 1, &c); run();
     if (!std::memcmp(back.host, p, bytes)) return true;
     foreign_ = nullptr; return refuse("something else came");
 }
@@ -241,7 +245,7 @@ void Gpu::fetch(int way, const std::vector<Piece>& pieces) {
     check(f_.EndCommandBuffer(w.list), "end"); const Submit s{.commands = &w.list, .signals = 1, .signal = &w.done}; check(f_.QueueSubmit(aside_, 1, &s, 0), "send"); w.sent = true;
 }
 void Gpu::copy(Commands list, Block b, const uint8_t* p, size_t bytes, bool back) {
-    for (uintptr_t at = reinterpret_cast<uintptr_t>(p), to = uintptr_t(b.at) * 4; bytes;) {
+    for (uintptr_t at = reinterpret_cast<uintptr_t>(p), to = this->at(b); bytes;) {
         const uintptr_t first = at / kPiece * kPiece; const size_t n = std::min<size_t>(bytes, first + kPiece - at); const uint64_t here = at - std::max(first, seen_from_); const Copy c = back ? Copy{to, here, n} : Copy{here, to, n};
         const Handle ram = seen_[at / kPiece - seen_from_ / kPiece].buffer, card = arenas_[b.arena].room.buffer; f_.CmdCopyBuffer(list, back ? card : ram, back ? ram : card, 1, &c); at += n; to += n; bytes -= n;
     }
@@ -253,7 +257,7 @@ void Gpu::bind_sets() {
     const uint32_t n = uint32_t(arenas_.size()); const PoolSize size{7, 2 * n}; PoolCreate c{.sets = n, .sizes = 1, .size = &size}; check(f_.CreateDescriptorPool(device_, &c, nullptr, &sets_), "sets");
     for (auto& a : arenas_) {
         SetAllocate sa{.pool = sets_, .count = 1, .layout = &set_layout_}; check(f_.AllocateDescriptorSets(device_, &sa, &a.set), "set");
-        const BufferPart b[2] = {{a.room.buffer, 0, a.room.bytes}, {work_.buffer, 0, work_.bytes}}; const WriteSet w[2] = {{.set = a.set, .binding = 0, .buffer = &b[0]}, {.set = a.set, .binding = 1, .buffer = &b[1]}}; f_.UpdateDescriptorSets(device_, 2, w, 0, nullptr);
+        const BufferPart b[2] = {{a.room.buffer, a.room.from, a.room.bytes}, {work_.buffer, work_.from, work_.bytes}}; const WriteSet w[2] = {{.set = a.set, .binding = 0, .buffer = &b[0]}, {.set = a.set, .binding = 1, .buffer = &b[1]}}; f_.UpdateDescriptorSets(device_, 2, w, 0, nullptr);
     }
 }
 int Gpu::shader(const uint32_t* words, size_t bytes) {
@@ -283,7 +287,7 @@ void Gpu::transfer(Block b, uint8_t* host, size_t bytes, bool there) {
     if (plan_) return;
     if (!there && !down_.buffer) work(1 << 20);
     for (size_t done = 0; done < bytes;) {
-        const size_t k = std::min<size_t>(bytes - done, there ? kStage : down_.bytes & ~uint64_t(1)); const Handle card = arenas_[b.arena].room.buffer; const uint64_t at = uint64_t(b.at) * 4 + done;
+        const size_t k = std::min<size_t>(bytes - done, there ? kStage : down_.bytes & ~uint64_t(1)); const Handle card = arenas_[b.arena].room.buffer; const uint64_t at = this->at(b) + done;
         if (there) { if (host) std::memcpy(up_.host, host + done, k); else std::memset(up_.host, 0, k); }
         begin(); const Copy c = there ? Copy{0, at, k} : Copy{at, 0, k};
         if (there) { f_.CmdCopyBuffer(commands_, up_.buffer, card, 1, &c); then(); } else f_.CmdCopyBuffer(commands_, card, down_.buffer, 1, &c);
@@ -313,14 +317,14 @@ void Gpu::put_input(Fmt f, int nc, const QInput& in, uint8_t* to) {
 
 void Gpu::begin(bool stops) { stops_ = stops; CommandsBegin b; check(f_.BeginCommandBuffer(commands_, &b), "begin"); open_ = true; if (clock_) f_.CmdResetQueryPool(commands_, clock_, 0, 2), f_.CmdWriteTimestamp(commands_, 1, clock_, 0); then(); }  // what the list before wrote is there after its fence, but not yet to be seen by this one
 void Gpu::barrier(Flags from_stage, Flags to_stage, Flags from, Flags to) { const Barrier b{.from = from, .to = to}; f_.CmdPipelineBarrier(commands_, from_stage, to_stage, 0, 1, &b, 0, nullptr, 0, nullptr); }
-void Gpu::up(size_t at, size_t bytes, size_t from) { const Copy c{from, at, bytes}; f_.CmdCopyBuffer(commands_, up_.buffer, work_.buffer, 1, &c); }
-void Gpu::down(size_t at, size_t bytes, size_t to) { const Copy c{at, to, bytes}; f_.CmdCopyBuffer(commands_, work_.buffer, down_.buffer, 1, &c); }
-void Gpu::up_to(Block b, size_t from, size_t bytes) { const Copy c{from, uint64_t(b.at) * 4, bytes}; f_.CmdCopyBuffer(commands_, up_.buffer, arenas_[b.arena].room.buffer, 1, &c); }
-void Gpu::up_stage(Block b, size_t from, size_t bytes) { const Copy c{from, uint64_t(b.at) * 4, bytes}; f_.CmdCopyBuffer(commands_, stage_.buffer, arenas_[b.arena].room.buffer, 1, &c); }
-void Gpu::down_stage(Block b, size_t to, size_t bytes) { const Copy c{uint64_t(b.at) * 4, to, bytes}; f_.CmdCopyBuffer(commands_, arenas_[b.arena].room.buffer, stage_.buffer, 1, &c); }
-void Gpu::down_from(Block b, size_t to, size_t bytes) { const Copy c{uint64_t(b.at) * 4, to, bytes}; f_.CmdCopyBuffer(commands_, arenas_[b.arena].room.buffer, down_.buffer, 1, &c); }
+void Gpu::up(size_t at, size_t bytes, size_t from) { const Copy c{from, work_.from + at, bytes}; f_.CmdCopyBuffer(commands_, up_.buffer, work_.buffer, 1, &c); }
+void Gpu::down(size_t at, size_t bytes, size_t to) { const Copy c{work_.from + at, to, bytes}; f_.CmdCopyBuffer(commands_, work_.buffer, down_.buffer, 1, &c); }
+void Gpu::up_to(Block b, size_t from, size_t bytes) { const Copy c{from, at(b), bytes}; f_.CmdCopyBuffer(commands_, up_.buffer, arenas_[b.arena].room.buffer, 1, &c); }
+void Gpu::up_stage(Block b, size_t from, size_t bytes) { const Copy c{from, at(b), bytes}; f_.CmdCopyBuffer(commands_, stage_.buffer, arenas_[b.arena].room.buffer, 1, &c); }
+void Gpu::down_stage(Block b, size_t to, size_t bytes) { const Copy c{at(b), to, bytes}; f_.CmdCopyBuffer(commands_, arenas_[b.arena].room.buffer, stage_.buffer, 1, &c); }
+void Gpu::down_from(Block b, size_t to, size_t bytes) { const Copy c{at(b), to, bytes}; f_.CmdCopyBuffer(commands_, arenas_[b.arena].room.buffer, down_.buffer, 1, &c); }
 void Gpu::move(Block b, size_t at, size_t bytes, bool out) {
-    const Handle own = arenas_[b.arena].room.buffer; const uint64_t o = uint64_t(b.at) * 4; const Copy c = out ? Copy{at, o, bytes} : Copy{o, at, bytes}; f_.CmdCopyBuffer(commands_, out ? work_.buffer : own, out ? own : work_.buffer, 1, &c);
+    const Handle own = arenas_[b.arena].room.buffer; const uint64_t o = this->at(b), in = work_.from + at; const Copy c = out ? Copy{in, o, bytes} : Copy{o, in, bytes}; f_.CmdCopyBuffer(commands_, out ? work_.buffer : own, out ? own : work_.buffer, 1, &c);
 }
 void Gpu::then() { barrier(kCompute | kTransfer, kCompute | kTransfer, kShaderWrite | kTransferWrite, kShaderRead | kShaderWrite | kTransferRead | kTransferWrite); }
 void Gpu::product(int matrix, size_t from, size_t step_in, int n, size_t to, size_t step_out, int first, int end) {

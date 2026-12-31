@@ -31,6 +31,7 @@ Sampling recommended(const PackDir& d, bool thinking) {
 }
 
 int Decoder::pick(const float* logits) {
+    if (only_ >= 0) { const int t = only_; only_ = -1; if (choices(sp_) != 1) drawn_++; m_.notice(t); return t; }
     const int k = choices(sp_); const bool less = sp_.presence > 0 && !greedy(sp_); const auto again = [&](int t) { return less && said_.count(t); };
     // What has been said moves down, and what was behind it up: k that are new have to be among them.
     for (int most = less ? k + 64 : std::max(k, 16);; most *= 4) { m_.best(logits, m_.vocab, most, top_); if (!less || most >= m_.vocab || std::count_if(top_.begin(), top_.end(), [&](auto& x) { return !again(x.second); }) >= k) break; }

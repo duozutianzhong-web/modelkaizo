@@ -22,9 +22,14 @@ constexpr int64_t kMuch = 12000;                    // tokens, for the latter
 std::string text_of(const std::vector<std::pair<bool, std::string>>& l) { std::string s; for (auto& [mark, x] : l) s += x; return s; }
 }  // namespace
 
+// Whether the next thing in a call that is being written is this name of a function.
+bool ChatEngine::names_next(const std::string& asked, int number, const std::string& name) const {
+    if (name.empty()) return false;
+    std::string s; for (auto& [mark, x] : fmt_.call(name, number, "goal", "")) s += x; return s.starts_with(asked) && s.compare(asked.size(), name.size(), name) == 0;
+}
 // Lets the model write one reply behind t. call: it begins with this one. The end of its layout is left in pending_, with `tail`, plain text that goes in front of what comes next.
-ChatEngine::Spoken ChatEngine::speak(const std::vector<int>& t, bool think, const std::vector<Function>& known, const ChatFormat::Pieces& begin, const Json& opt, const char* as, int number, const Emit& emit, const std::function<bool(const std::string&)>& enough, const std::function<std::string(const std::string&)>& vain) {
-    Spoken r; std::vector<float> lg(m_.vocab_out()); double t0 = now_s(); run(t, lg.data(), emit); r.read = (int)t.size(); r.read_s = now_s() - t0; if (stop_ || !pending_.empty()) return r;
+ChatEngine::Spoken ChatEngine::speak(const std::vector<int>& t, bool think, const std::vector<Function>& known, const ChatFormat::Pieces& begin, const Json& opt, const char* as, int number, const Emit& emit, const std::function<bool(const std::string&)>& enough, const std::function<std::string(const std::string&)>& vain, const std::string& barred) {
+    Spoken r; bool unnamed = false; std::vector<float> lg(m_.vocab_out()); double t0 = now_s(); run(t, lg.data(), emit); r.read = (int)t.size(); r.read_s = now_s() - t0; if (stop_ || !pending_.empty()) return r;
     if (has_read) has_read((int)t.size(), r.read_s - seeing_);
     bool asking = !begin.empty(), thinking = think && !asking; std::string asked, batch, rest; ChatFormat::Pieces call; const auto add_call = [&](bool mark, const std::string& s) { asking = true; asked += s; if (!call.empty() && call.back().first == mark) call.back().second += s; else call.push_back({mark, s}); };
     for (auto& [mark, s] : begin) add_call(mark, s);
@@ -47,6 +52,8 @@ ChatEngine::Spoken ChatEngine::speak(const std::vector<int>& t, bool think, cons
         if (!asking && !thinking && m_.tok.bytes(k).find('\n') != std::string::npos && goes_round(r.text + batch) != std::string::npos) { r.natural = over = true; return false; }
         if (enough && !asking && !thinking && m_.tok.bytes(k).find('\n') != std::string::npos && enough(r.text + batch)) { r.natural = true; return false; }
         if (thinking && circle.push(k)) round = true;
+        if (asking) if (const std::string due = CodeTools::next_name(asked); !due.empty()) dec.only(m_.tok.encode(due)[0]);
+        if (const bool now = asking && !known.empty() && names_next(asked, number, barred); now || unnamed) dec.never(now ? std::vector<int>{m_.tok.encode(barred)[0]} : std::vector<int>{}), unnamed = now;
         return !(thinking && (hurry_ || round || thoughts >= kLight) && reader.within() && u8.whole());
     };
     doing_.writing(m_); int last = dec.pick(lg.data()); wrote_.clear(); bool ended = !take(last);
@@ -174,7 +181,7 @@ Json ChatEngine::work_as_agent(Answer& a) {
             if (std::exchange(search_now, false)) x.add(fmt_.answered("", "", true, after)), x.add(open, true); else x.add(fmt_.answer(think, after));
             x.flush(); t = start(std::move(x.tokens), known); anew = false;
         } else t = std::exchange(next_, {});
-        Spoken s = speak(t, think, known, open, opt, "say", number + 10 * w.rounds, emit, [](const std::string& x) { return AgentWork::like_call(x) != x.npos; }, [&lab](const std::string& x) { return lab.vain(x); }); count(s); if (stop_) { anew = true; continue; }
+        Spoken s = speak(t, think, known, open, opt, "say", number + 10 * w.rounds, emit, [](const std::string& x) { return AgentWork::like_call(x) != x.npos; }, [&lab](const std::string& x) { return lab.vain(x); }, lab.barred()); count(s); if (stop_) { anew = true; continue; }
         bool torn = false; if (const size_t n = AgentWork::like_call(s.text); s.call.empty() && n != s.text.npos) torn = true, emit(Json::object({{"type", "cut"}, {"step", step + 1}, {"text", s.text.substr(n)}})), s.text.resize(n);
         w.rounds++; w.plan[step].rounds++; const std::string asked = text_of(s.call); std::vector<ChatFormat::Call> l; if (!s.call.empty() && s.natural && !s.over) for (auto& c : fmt_.calls(asked)) l.push_back(CodeTools::fit(c)); if (l.size() > 4) l.resize(4);
         Json entry = Json::object({{"step", step + 1}}); if (!s.text.empty()) entry.set("say", s.text); std::string found; const auto put = [&](const std::string& x) { found += (found.empty() ? "" : "\n\n") + x; }; bool moved = false, lab_ran = false; std::vector<Call> looks; const size_t searched = w.searches.a.size(), sourced = w.sources.a.size();
