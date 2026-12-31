@@ -40,16 +40,27 @@ void CardExperts::make_places(uint64_t bytes, uint64_t ground) {
     struct Room { Gpu::Block at; uint64_t left; }; std::vector<Room> rooms; const auto lost = [&](uint64_t n) { return n > 1 ? n * largest : 0; };  // at the ends, as no expert lies in two arenas
     if (bytes < least) small();
     uint64_t parts = 0, wanted = 0; do wanted = align_up(all, kPage) + lost(++parts); while (wanted > parts * g_.widest());  // for all of them
-    const bool whole = bytes >= wanted; if (whole || sizes_.size() > 1 || bytes < least + largest || ground + least + largest > g_.widest()) ground = 0; bytes = std::min(bytes, wanted);
+    const bool whole = bytes >= wanted; if (whole || bytes < least + largest || ground + least + largest > g_.widest()) ground = 0; bytes = std::min(bytes, wanted);
     for (uint64_t limit = g_.widest(); total < bytes;) {
         const uint64_t more = rooms.empty() ? ground : 0, n = (std::min({limit, bytes - total + more, g_.left()}) - more) / kPage * kPage; if ((n < largest && !whole) || !n || (n < total / 16 && !whole && total >= least + lost(rooms.size()))) break;  // not one more for a few places
-        try { rooms.push_back({g_.room(n + more, false), n + more}); total += n; if (more) ground_ = rooms[0].at, ground_bytes_ = more; } catch (const GpuError&) { limit = n / 2; if (more) { ground = 0; limit = n; continue; } if (limit < uint64_t(64) << 20) break; }  // many drivers give less at once than the card can look at
+        try { rooms.push_back({g_.room(n + more, false), n + more}); total += n; if (more) ground_ = rooms[0].at, ground_bytes_ = more; } catch (const GpuError&) { limit = (n + more) / 2; if (more && limit < more + largest) { ground = 0; limit = n; continue; } if (limit < uint64_t(64) << 20) break; }  // many drivers give less at once than the card can look at
     }
     total -= std::min(total, lost(rooms.size())); if (total < least) small();
     const double share = all > least ? std::min(1.0, double(total - least) / double(all - least)) : 1; std::vector<std::pair<uint64_t, size_t>> order;
-    for (size_t i = 0; i < sizes_.size(); i++) { auto& s = sizes_[i]; s.places = few + int(share * (s.users * each - few)) + int(ground_bytes_ / s.bytes); order.push_back({s.bytes * s.places, i}); }
+    for (size_t i = 0; i < sizes_.size(); i++) { auto& s = sizes_[i]; s.places = few + int(share * (s.users * each - few)); order.push_back({s.bytes * s.places, i}); }
     std::sort(order.rbegin(), order.rend());
-    for (auto [b, i] : order) { sizes_[i].from = uint32_t(lies_.size()); for (int want = sizes_[i].places; want;) {  // where it fits as a whole, the tightest one, else as much as the emptiest one takes
+    // The ground lies between the two largest pools, so that each has it at an end and still lies in one piece: a part for each, as large as their shares.
+    struct Edge { Gpu::Block at; int own = 0, lent = 0; } edge[2];
+    if (ground_) {
+        auto& r = rooms[0]; uint64_t left = r.left - ground_bytes_; const bool two = order.size() > 1; const auto size = [&](int k) { return sizes_[order[k].second].bytes; };
+        for (int k = 0; k < 1 + two; k++) { edge[k].own = int(std::min<uint64_t>(sizes_[order[k].second].places, left / size(k))); left -= edge[k].own * size(k); }
+        if (edge[1].own) edge[1].lent = int(double(ground_bytes_) * double(order[1].first) / double(order[0].first + order[1].first) / double(size(1)));
+        const uint64_t before = two ? edge[1].own * size(1) : 0, second = two ? edge[1].lent * size(1) : 0; edge[0].lent = int((ground_bytes_ - second) / size(0)); edge[1].at = r.at; ground_->at += uint32_t(before / 4); edge[0].at = {r.at.arena, ground_->at + uint32_t(second / 4)};
+        const uint64_t end = before + second + (edge[0].own + edge[0].lent) * size(0); r.at.at += uint32_t(end / 4); r.left -= end;
+    }
+    for (size_t k = 0; k < order.size(); k++) { const size_t i = order[k].second; sizes_[i].from = uint32_t(lies_.size()); int want = sizes_[i].places;
+      if (k < 2) if (const int n = edge[k].own + edge[k].lent) { sizes_[i].shelves.push_back({edge[k].at, 0, uint32_t(n)}); lies_.resize(lies_.size() + n, -1); sizes_[i].places += edge[k].lent; want -= edge[k].own; }
+      while (want) {  // where it fits as a whole, the tightest one, else as much as the emptiest one takes
         auto& s = sizes_[i]; const uint64_t need = want * s.bytes; Room* to = nullptr;
         for (auto& r : rooms) if (r.left >= need && (!to || r.left < to->left)) to = &r;
         if (!to) for (auto& r : rooms) if (!to || r.left > to->left) to = &r;
@@ -59,7 +70,9 @@ void CardExperts::make_places(uint64_t bytes, uint64_t ground) {
     needed_.assign(lies_.size(), 0); closed_.assign(lies_.size(), 0);
 }
 bool CardExperts::over(int p, uint64_t from, uint64_t to) const {
-    if (ground_) for (auto& x : sizes_[0].shelves) if (x.at.arena == ground_->arena && uint32_t(p) >= x.first && uint32_t(p) < x.end) { const uint64_t at = uint64_t(x.at.at - ground_->at) * 4 + (p - x.first) * sizes_[0].bytes; return at < to && at + sizes_[0].bytes > from; }
+    if (ground_) for (auto& s : sizes_) for (auto& x : s.shelves) if (const uint32_t own = uint32_t(p) - s.from; x.at.arena == ground_->arena && uint32_t(p) >= s.from && own >= x.first && own < x.end) {
+        const int64_t at = (int64_t(x.at.at) - ground_->at) * 4 + int64_t((own - x.first) * s.bytes); return at < int64_t(to) && at + int64_t(s.bytes) > int64_t(from);
+    }
     return false;
 }
 void CardExperts::need(const std::vector<std::pair<uint64_t, uint64_t>>& used) {

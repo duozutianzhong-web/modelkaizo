@@ -188,6 +188,18 @@ void lends(const std::string& path, ThreadPool* pool) {
         c.need({{0, used}}); const int closed = int((used + one - 1) / one); expect(c.open() == all - closed, "so many places are closed"); std::vector<uint8_t> mine(used, 0xa5), is(used); if (used) g->write(*words, mine.data(), used / 4 * 4);
         passes(8); if (used >= 4) { g->read(*words, is.data(), used / 4 * 4); expect(std::equal(is.begin(), is.begin() + long(used / 4 * 4), mine.begin()), "nothing is written over what is needed"); }
     }
+    // Experts of several sizes: the two largest pools share the ground, and every pool keeps what it has without it.
+    { auto k = Gpu::open(0, 0, why); uint64_t each = 0; { WeightStore w(path, 0, 1); for (int l : {0, 1, 4}) each += w.dir.expert_size(l); } const uint64_t room = 150 * each, more = align_up(20 * each, kPage);
+      std::vector<int> least; { auto m = Gpu::open(0, 0, why); least = Test(*m, path, 5, 0, 60 << 20, room, pool).c->pools(); }
+      Test v(*k, path, 5, 0, 60 << 20, room, pool, more); auto& d = *v.c; const auto pools = d.pools(); int own = 0, both = 0; expect(d.ground().has_value(), "a ground for several sizes"); for (size_t i = 0; i < pools.size(); i++) own += least[i], both += pools[i] > least[i] + 3;
+      expect(both == 2 && d.open() >= own + 20, "two of them have places there"); std::map<int, std::vector<std::pair<uint64_t, uint64_t>>> lie; for (int l : {0, 1, 4}) for (auto& x : d.shelves(l)) lie[x.at.arena].push_back({uint64_t(x.at.at) * 4, uint64_t(x.at.at) * 4 + (x.end - x.first) * v.ws.dir.expert_size(l)});
+      for (auto& [a, s] : lie) { std::sort(s.begin(), s.end()); for (size_t i = 1; i < s.size(); i++) expect(s[i].first >= s[i - 1].second, "no shelf lies in another"); }
+      for (const uint64_t used : {uint64_t(4), more / 3 / 4 * 4, more, more / 2 / 4 * 4, uint64_t(0)}) {
+          d.need({{0, used / 2 / 4 * 4}, {more - used / 2 / 4 * 4, more}}); if (used == more) expect(d.open() >= own - 2, "with all of it in use each has what it has without");
+          const std::vector<uint8_t> mine(used / 2 / 4 * 4, 0xa5); const Gpu::Block at = *d.ground(), end{at.arena, at.at + uint32_t((more - mine.size()) / 4)}; for (const auto& b : {at, end}) if (!mine.empty()) k->write(b, mine.data(), mine.size());
+          for (int i = 0; i < 4; i++) { std::vector<Ids> ids(5); for (int l : {0, 1, 4}) for (int j = 0; j < 64; j++) ids[size_t(l)].push_back(r() % v.ws.experts()); v.pass(ids, 8); }
+          v.compare(); std::vector<uint8_t> is(mine.size()); for (const auto& b : {at, end}) if (!mine.empty()) { k->read(b, is.data(), is.size()); expect(is == mine, "nor in one of several sizes"); }
+      } }
     auto h = Gpu::open(0, 0, why); Test u(*h, path, 1, 0, 14 << 20, 1 << 30, pool, ground); expect(!u.c->ground() && !u.c->lent(), "nothing to lend to if all have a place");
     std::printf("%d places, %d of them in room that is needed later\n", all, lent);
 }
