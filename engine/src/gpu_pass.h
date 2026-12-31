@@ -49,7 +49,8 @@ public:
     void open(const Qwen4State& s);
     void close(Qwen4State& s);
     int run(const Tokens& t, const Read& block);  // block: reads one of the attention memory. Returns how many lists it took
-    // Many tokens, layer by layer: each layer takes all of them in slices of Size::most before the next one begins, so that an expert comes once for all of them. Between the layers what
+    // Many tokens, layer by layer: each layer takes all of them in slices of Size::most before the next one begins, so that an expert comes once for all of them. Experts and linear layers
+    // take kTogether slices as one, so that they read fewer weights. Between the layers what
     // belongs to the tokens waits on the card. The bits are those of run(), slice by slice, the first one shorter if need be, and only the last slice can be taken back.
     struct Long {
         Tokens tokens; float* logits;                                                                              // n up to wide(); logits: [tokens.logits][rows of the head]
@@ -95,9 +96,10 @@ private:
     void hash(int l, int64_t P, int n);    // the n-gram layer before layer l, whose rows are there
     void last(int64_t P, int n, int logits);  // after all layers, and the memory of the look-ahead layer but for its attention
     // What waits on the card for a token of read(), in this order, with its place in the room for vectors.
-    struct Kept { uint32_t at, words; }; std::vector<Kept> kept() const; enum { RES, INJECT, RECORD, PICKS, LOW, SHARE, BETWEEN, EMBED = BETWEEN, HASHED };
+    struct Kept { uint32_t at, words; }; std::vector<Kept> kept() const; enum { RES, INJECT, RECORD, PICKS, LOW, SHARE, BETWEEN, EMBED = BETWEEN, HASHED, MADE };
     void keep(int what, int token, int n, bool out, uint32_t to = 0, int times = 1);
     size_t back_each() const { return kDone * (GpuAttention::kBlock + GpuAttention::kRecord) + size_t(size_.most) * (2 * c_.top_k + c_.ix_budget / 4) * 4; }  // that a slice of a layer sends back: blocks, records, picks, choices
+    static constexpr int kTogether = 4;
     static constexpr int kSlices = 128;  // in a list, so that these have room where the logits come back
     int wide_ = 0, keep_; std::vector<Gpu::Block> waits_; GpuRun long_;
     int finish(int n);  // 0: a guess, whose only token does not stay

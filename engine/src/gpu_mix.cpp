@@ -9,7 +9,7 @@ static uint32_t words(size_t bytes) { return uint32_t(bytes / 4); }
 GpuMix::Places GpuMix::places(const Shape& s, int most, size_t from) {
     Places p{}; size_t end = align_up(from, 4) / 4; auto take = [&](size_t floats) { const size_t a = end; end += floats * most; return uint32_t(a); };
     const int H = int(align_up(s.shared, kRows)); p.nc = int(align_up(s.dim, kSuper)); p.step_record = words(Gpu::input_bytes(Fmt::K6, p.nc));
-    p.record = take(p.step_record); p.picks = take(size_t(2) * s.top_k); p.router = take(align_up(s.experts, kRows)); p.gate = take(H); p.up = take(H); p.low = take(align_up(s.shared, kSuper)); p.down = take(s.dim); p.share = take(1);  // low: floats need more than a record
+    p.record = take(p.step_record); p.picks = take(size_t(2) * s.top_k); p.router = take(align_up(s.experts, kRows)); p.gate = take(H); p.up = take(H); p.low = take(p.step_low = uint32_t(align_up(s.shared, kSuper))); p.down = take(s.dim); p.share = take(1);  // low: floats need more than a record
     p.end = end * 4; return p;
 }
 GpuMix::GpuMix(Gpu& g, const Shape& shape, int most, size_t from) : g_(g), s(shape), most_(most), at_(places(s, most, from)) {
@@ -23,8 +23,8 @@ void GpuMix::product(const Matrix& m, uint32_t x, int n, uint32_t to) {
     const bool plain = Gpu::floats(m.fmt); if (m.nc != (plain ? s.dim : at_.nc)) throw GpuError("a matrix of another shape");
     g_.product(m.at, size_t(plain ? x : at_.record) * 4, size_t(plain ? s.dim : at_.step_record) * 4, n, size_t(to) * 4, size_t(m.nr) * 4);
 }
-void GpuMix::act(uint32_t gate, uint32_t up, uint32_t step_in, int count, int len, Fmt f, int nc, uint32_t to) {
-    const struct { uint32_t gate, up, step_in, count, len, to, step_to, nc; } p{gate, up, step_in, uint32_t(count), uint32_t(len), to, words(Gpu::input_bytes(f, nc)), uint32_t(nc)};
+void GpuMix::act(uint32_t gate, uint32_t up, uint32_t step_in, int count, int len, Fmt f, int nc, uint32_t to, uint32_t apart) {
+    const struct { uint32_t gate, up, step_in, count, len, to, step_to, nc; } p{gate, up, step_in, uint32_t(count), uint32_t(len), to, apart ? apart : words(Gpu::input_bytes(f, nc)), uint32_t(nc)};
     step(act_, {Gpu::floats(f)}, p, (align_up(nc, 32) / 32 * count + 63) / 64);
 }
 
@@ -33,9 +33,9 @@ void GpuMix::choose(const Moe& m, uint32_t x, int n) {
     const struct { uint32_t x, gate, to; } a{x, m.sgate.at, at_.share}; step(weigh_, {uint32_t(s.dim)}, a, n, m.sgate.arena);
     product(m.router, x, n, at_.router); product(m.gate, x, n, at_.gate); product(m.up, x, n, at_.up);
     g_.then(); const struct { uint32_t x, step_in, picks; } b{at_.router, uint32_t(m.router.nr), at_.picks}; step(route_, {uint32_t(s.experts), uint32_t(s.top_k)}, b, n);
-    act(at_.gate, at_.up, m.gate.nr, n, s.shared, m.down.fmt, m.down.nc, at_.low);
+    act(at_.gate, at_.up, m.gate.nr, n, s.shared, m.down.fmt, m.down.nc, at_.low, at_.step_low);
 }
-void GpuMix::shared(const Moe& m, int n) { g_.product(m.down.at, size_t(at_.low) * 4, Gpu::input_bytes(m.down.fmt, m.down.nc), n, size_t(at_.down) * 4, size_t(s.dim) * 4); }
+void GpuMix::shared(const Moe& m, int n) { g_.product(m.down.at, size_t(at_.low) * 4, size_t(at_.step_low) * 4, n, size_t(at_.down) * 4, size_t(s.dim) * 4); }
 void GpuMix::sum(int n, uint32_t outs, uint32_t y) {
     const struct { uint32_t shared_out, weight, picks, outs, y; } p{at_.down, at_.share, at_.picks, outs, y}; step(sum_, {uint32_t(s.dim), uint32_t(s.top_k)}, p, n);
 }

@@ -30,7 +30,7 @@ class Gpu {
 public:
     struct Info { std::string name; int kind = 0; uint64_t memory = 0, free = 0; bool dot = false; };  // kind: 1 part of the processor, 2 a card of its own, 4 a program that acts as one
     struct Block { int arena; uint32_t at; };  // a place of one's own among the matrices, in words of 32 bits
-    static constexpr int kAtOnce = 8;  // vectors in one reading of the weights
+    static constexpr int kAtOnce = 16;  // vectors in one reading of the weights
 
     static std::vector<Info> list(std::string& why);
     // The card with the number `which` in list(), -1: the best real one. `limit`: bytes of its memory to use at most, 0: 80% of what is free. `plain`: without the

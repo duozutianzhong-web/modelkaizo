@@ -52,7 +52,7 @@ int wrong(Gpu& g, ExpertProducts& P, const std::vector<Layer>& all_layers) {
     int bad = 0;
     for (const Layer& l : all_layers) {
         const PackExperts& e = l.e; const int before = bad;
-        for (const int n : {1, 3, 6, 16}) for (const bool stop : {false, true}) {
+        for (const int n : {1, 3, 6, 16, 17, 64}) for (const bool stop : {false, true}) {
             if (stop && n != 3) continue;
             const int pairs = n * kT; const uint32_t in = uint32_t(Gpu::input_bytes(e.part[0].fmt, kIn) / 4), mid = uint32_t(Gpu::input_bytes(e.part[2].fmt, kMid) / 4) + 16;  // with a gap
             const uint32_t table = 16, ids = table + kLayers * 256, x = ids + 2 * pairs, y = x + n * in, gate = y + pairs * mid, up = gate + pairs * kMid, out = up + pairs * kMid, all = out + pairs * kIn;

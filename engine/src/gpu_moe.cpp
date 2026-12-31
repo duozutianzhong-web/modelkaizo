@@ -20,7 +20,7 @@ void GpuMoe::compute(int layer, uint32_t picks, uint32_t record, int n, uint32_t
 }
 
 int GpuMoe::bring(int layer, const uint32_t* picks, int n) {
-    const int all = ws_.experts(), R = ExpertProducts::kRanks; const size_t room = size_t(store.places(layer)); std::vector<char> in(all, 0); size_t have = 0; int t = 0;
+    const int all = ws_.experts(), R = ExpertProducts::kRanks; const size_t room = size_t(store.open(layer)); std::vector<char> in(all, 0); size_t have = 0; int t = 0;
     for (; t < n; t++) {
         size_t more = 0; for (int r = 0; r < R; r++) { const uint32_t id = picks[t * 2 * R + r]; if (id >= uint32_t(all)) throw GpuError("the graphics card failed: an expert that does not exist"); more += !in[id]; }
         if (have + more > room) break;
@@ -35,7 +35,7 @@ int GpuMoe::bring(int layer, const uint32_t* picks, int n) {
 // In a long text nearly every expert is used, and what the answer needs are those that are used often. While the text is read the uses before it decide what stays, which are the same
 // for all layers; afterwards its own count, slice by slice. Replay of three texts of 1,000 tokens: RESEARCH.md, section 10.
 void GpuMoe::count(int layer, const uint32_t* picks, int n) {
-    constexpr int R = ExpertProducts::kRanks, S = ExpertProducts::kTokens;
+    constexpr int R = ExpertProducts::kRanks, S = GpuAttention::kTokens;
     for (int a = 0; a < n; a += S) {
         auto& ids = uses_.emplace_back(Uses{layer, {}}).ids; for (int i = a * R; i < std::min(n, a + S) * R; i++) ids.push_back(int(picks[i / R * 2 * R + i % R]));
         std::sort(ids.begin(), ids.end()); ids.erase(std::unique(ids.begin(), ids.end()), ids.end());

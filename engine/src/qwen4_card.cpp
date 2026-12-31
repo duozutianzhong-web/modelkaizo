@@ -119,6 +119,7 @@ void Qwen4::forward_on_card(Qwen4State& s, const int* tokens, int n, float* logi
 }
 
 // Many tokens. All but the last slice are accepted at once.
+int Qwen4::open_on_card() const { const auto* e = card_pass_ ? dynamic_cast<const GpuMoe*>(card_pass_->experts.get()) : nullptr; return e ? e->store.open() : 0; }
 int Qwen4::reads_on_card() const { return card_pass_ ? card_pass_->reads() : 0; }
 void Qwen4::read_on_card(Qwen4State& s, const int* tokens, int n, const float* embed, const float* hashed, float* logits, int n_logits) {
     auto& o = *card_pass_; const int64_t M = s.mem_len; const int early = n - kUndo, first = int((M + early) / 4), each = int((M + n) / 4) - first; o.done_blocks.resize(s.attn.size() * each * OnCard::kDone); std::vector<std::pair<int64_t, int>> looked;

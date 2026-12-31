@@ -2,7 +2,8 @@
 // card: every logit bit for bit. In random order: passes on the card, long texts there, as a whole or in slices, long texts and pictures read here, tokens taken back, two other
 // conversations, new ones, and saved ones that go on with the other program. Between a pass and accept(), and after it: guesses of the look-ahead
 // layer for either, a short conversation on the side, a pass that is broken off, and others at work on the card. Old blocks are dropped. test_gpu_reading MODEL [SEED [STEPS [MB [CONTEXT [BESIDES]]]]], with MK_ISA=card; MB: of the card. With CONTEXT
-// that has to be so small that its attention memory holds experts. BESIDES: MB for others at work there, too. Without a
+// that has to be so small that its attention memory holds experts. BESIDES: MB for others at work there, too. With 0 steps: one
+// conversation that a single text takes from a tenth of CONTEXT to nearly all of it, short ones before and after it, and a card that breaks while experts make room. Without a
 // model or a driver there is nothing to test (77).
 #include <cstdio>
 #include <cstring>
@@ -21,6 +22,26 @@ int main(int argc, char** argv) {
     const int V = pc->vocab_out(), D = pc->sees(), seed = argc > 2 ? std::atoi(argv[2]) : 0, steps = argc > 3 ? std::atoi(argv[3]) : 40; std::vector<float> x(size_t(256) * V), y(x); int bad = 0, files = 0, did[8] = {}, between[5] = {}, dropped = 0, layers = 0; const int lent = both->card_lent, places = both->card_experts + lent; if (argc > 5 && !lent) { std::printf("the attention memory lends nothing\n"); return 1; }
     struct Talk { std::string a, b; std::unique_ptr<State> pc, both; int open = 0; };  // open: tokens not accepted yet
     auto fresh = [&] { Talk t; t.a = utf8(dir / std::to_string(files++)); t.b = utf8(dir / std::to_string(files++)); t.pc = pc->new_state(t.a, Vault()); t.both = both->new_state(t.b, Vault()); return t; };
+    if (!steps) {
+        std::mt19937 r(seed); const auto same = [&](const char* what, bool ok) { std::printf("%s %s, %d places open\n", ok ? "ok  " : "FAIL", what, q->open_on_card()); bad += !ok; };
+        std::vector<int> ids; const auto say = [&](Talk& t, int n) {  // in passes as long as the card takes them
+            bool ok = true; for (int k; n && ok; n -= k) {
+                k = std::min(n, n > 16 && q->reads_on_card() ? q->reads_on_card() : 16); ids.resize(k); for (int& v : ids) v = 7 + int(r() % 200); const int e = std::min(k, 16); layers += k > 16;
+                pc->forward(*t.pc, ids.data(), k, x.data(), e); both->forward(*t.both, ids.data(), k, y.data(), e); pc->accept(*t.pc, int(t.pc->fresh.size())); both->accept(*t.both, int(t.both->fresh.size())); ok = !std::memcmp(x.data(), y.data(), size_t(e) * V * 4);
+            }
+            return ok;
+        };
+        const int all = both->card_experts + lent, first = int(o.context) / 11; Talk a = fresh(), b = fresh(), c = fresh(); same("a short one", say(b, 40)); const int some = q->open_on_card();
+        same("a longer one", say(a, first)); const int before = q->open_on_card(); same("a long text in one go", say(a, first * 10 - 100)); const int after = q->open_on_card(); same("the answer to it", say(a, 40)); same("the short one goes on", say(b, 40));
+        same("a new one", say(c, 40)); same("its experts have the places again", q->open_on_card() == some && some > before && before > after && after >= both->card_experts && some <= all);
+        // It breaks: the first thing that is asked of it after the places have closed fails. The processor goes on with what was there before.
+        bool ok = say(c, 460); int open; int64_t at; do { open = q->open_on_card(); at = c.pc->len(); ok = ok && say(c, 16); } while (ok && q->open_on_card() == open && at < 2000);
+        c = fresh(); same("as far as where places close", say(c, int(at) - 16)); both->save(*c.both, c.b + ".state", Vault()); same("the next tokens need the places", say(c, 16) && ok && q->open_on_card() == open); const std::vector<int> latest = ids; both->card->lose(); bool told = false;
+        try { both->forward(*c.both, ids.data(), 16, y.data(), 16); } catch (const GpuError&) { told = true; } same("it breaks while places close", told && q->open_on_card() < open);
+        const int each = q->reads_on_card(); a.both.reset(); b.both.reset(); c.both.reset(); o.card = kNoCard; o.card_memory = o.card_besides = 0; both.reset(); both = open_model(o); c.both = both->new_state(c.b, Vault()); both->load(*c.both, c.b + ".state", Vault());
+        ids = latest; for (int i = 0; i < 3; i++) { if (i) { pc->forward(*c.pc, ids.data(), 16, x.data(), 16); pc->accept(*c.pc, 16); } both->forward(*c.both, ids.data(), 16, y.data(), 16); both->accept(*c.both, 16); bad += std::memcmp(x.data(), y.data(), size_t(16) * V * 4) != 0; }
+        std::printf("%d passes layer by layer, %d at a time; the processor goes on after the card broke: %s\n", layers, each, bad ? "FAILED" : "same bits"); return bad != 0;
+    }
     {
         std::mt19937 r(seed); Talk talk[3] = {fresh(), fresh(), fresh()}; std::string said;
         const auto meanwhile = [&](Talk& t) {  // none of it may change what the conversations say

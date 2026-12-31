@@ -20,7 +20,7 @@ GpuNgram::Source GpuPass::source(const Config& c, const WeightStore& ws) {
 }
 
 GpuPass::GpuPass(Gpu& g, const Config& c, const WeightStore& ws, const Size& s, GpuExperts& experts) : g_(g), c_(c), size_(s), experts_(experts), run_(g),
-    linear_(g, shape(c), s.most, size_t(s.words) * 4), mix_(g, {c.dim, c.experts, c.top_k, ws.dir.rows("blk.0.ffn_up_shexp.weight")}, s.most, linear_.at().end),
+    linear_(g, shape(c), kTogether * s.most, size_t(s.words) * 4), mix_(g, {c.dim, c.experts, c.top_k, ws.dir.rows("blk.0.ffn_up_shexp.weight")}, kTogether * s.most, linear_.at().end),
     attention_(g, blocks(c, s), uint32_t(align_up(mix_.at().end, 64) / 4), angles(c, 1024, 1).data(), angles(c, 2048, 1024).data()),
     ngram_(g, {c.dim, c.streams, c.ple_dim, c.eps}, source(c, ws), s.most, align_up(align_up(mix_.at().end, 64) + GpuAttention::work(blocks(c, s)), 64)), float_(g), keep_(g.shader(k_keep, sizeof k_keep)), long_(g) {
     if (c.kv_heads != GpuAttention::kKeyHeads || c.head_dim != GpuAttention::kHeadDim || c.rot != GpuAttention::kRot || c.ix_dim != GpuAttention::kIxDim || c.block != 4) throw GpuError("a model of a size the card's programs do not know");
@@ -39,7 +39,7 @@ GpuPass::GpuPass(Gpu& g, const Config& c, const WeightStore& ws, const Size& s, 
     last_ = linear_.put(LinearLayers::MixSource{ws.vec("output_hc_norm.weight"), ws.mat("output_hc_down.weight"), ws.mat("output_hc_up.weight")}); head_ = put(ws.mat("output.weight"));
     size_t at = align_up(ngram_.end(), 64) / 4; const auto room = [&](size_t each) { const size_t a = at; at += align_up(each * s.most, 16); return uint32_t(a); };
     const size_t H = size_t(c.heads) * c.head_dim, G = size_t(c.kv_heads) * c.head_dim; record_ = room(Gpu::input_bytes(Fmt::K6, int(align_up(c.dim, kSuper))) / 4);
-    q_ = room(2 * H); k_ = room(G); v_ = room(G); ixq_ = room(size_t(c.ix_heads) * c.ix_dim); ixk_ = room(c.ix_dim); o_ = room(H); outs_ = room(size_t(c.top_k) * c.dim); logits_ = room(head_.nr); rows_ = room(c.ple_dim); blocks_ = uint32_t(at); at += size_t(attention) * kDone * GpuAttention::kBlock / 4;
+    q_ = room(2 * H); k_ = room(G); v_ = room(G); ixq_ = room(size_t(c.ix_heads) * c.ix_dim); ixk_ = room(c.ix_dim); o_ = room(H); outs_ = room(size_t(kTogether) * c.top_k * c.dim); logits_ = room(head_.nr); rows_ = room(size_t(kTogether) * c.ple_dim); blocks_ = uint32_t(at); at += size_t(attention) * kDone * GpuAttention::kBlock / 4;
     if (int(c.linear.size()) > c.layers) {
         const std::string b = "blk." + std::to_string(c.layers) + ".nextn."; ahead_ = std::make_unique<GpuAhead>(g, GpuAhead::Source{ws.mat(b + "eh_proj.weight"), ws.vec(b + "enorm.weight"), ws.vec(b + "hnorm.weight")}, c.dim, c.streams, c.eps);
         guess_ = linear_.put(LinearLayers::MixSource{ws.vec(b + "hc_head_norm.weight"), ws.mat(b + "hc_head_down.weight"), ws.mat(b + "hc_head_up.weight")}); embed_ = room(c.dim); joined_ = room(GpuAhead::input_bytes(c.dim, c.streams) / 4);
@@ -91,7 +91,7 @@ void GpuPass::attended(const Layer& L, int n) {
 }
 void GpuPass::hash(int l, int64_t P, int n) {
     const auto& at = linear_.at(); if (l) { float_.streams(at.res, at.y, at.inject, last_.norm, at.xn, n, c_.streams, c_.dim, c_.eps); g_.then(); }  // for what the streams take up: the norm is not needed
-    ngram_.add(history_, P, n, rows_, at.res); g_.then();
+    for (int i = 0, k; i < n; i += k) { k = std::min(n - i, size_.most); ngram_.add(history_, P + i, k, rows_ + uint32_t(i * c_.ple_dim), at.res + uint32_t(i * c_.streams * c_.dim)); g_.then(); }
 }
 void GpuPass::last(int64_t P, int n, int logits) {
     const auto& at = linear_.at(); const int D = c_.dim, nc = int(align_up(D, kSuper)); linear_.mix(last_, at.y, at.inject, n, at.cur, LinearLayers::kNone, record_, nc); g_.then(); if (ahead_) ahead_->keep(P, n, at.res);
@@ -139,7 +139,7 @@ int GpuPass::run(const Tokens& t, const Read& block) {
 
 std::vector<GpuPass::Kept> GpuPass::kept() const {
     const auto& at = linear_.at(); const auto& m = mix_.at(); const uint32_t D = uint32_t(c_.dim), S = uint32_t(c_.streams);
-    return {{at.res, S * D}, {at.inject, S}, {m.record, m.step_record}, {m.picks, 2 * uint32_t(c_.top_k)}, {m.low, (m.down - m.low) / uint32_t(size_.most)}, {m.share, 1}, {0, D}, {rows_, uint32_t(c_.ple_dim)}};
+    return {{at.res, S * D}, {at.inject, S}, {m.record, m.step_record}, {m.picks, 2 * uint32_t(c_.top_k)}, {m.low, m.step_low}, {m.share, 1}, {0, D}, {rows_, uint32_t(c_.ple_dim)}, {at.y, D}};
 }
 size_t GpuPass::waiting() const { size_t n = 0; for (auto& k : kept()) n += k.words * 4; return n; }
 void GpuPass::widen(int tokens) { for (auto& k : kept()) waits_.push_back(g_.room(size_t(tokens) * k.words * 4, false)); wide_ = tokens; }
@@ -171,29 +171,39 @@ void GpuPass::read(const Long& r, const Read& block) {
                     }
                 };
                 long_.clear();
-                for (int i = from; i < end; i++) {
-                    const Slice s = slices[i]; const int n = s.n; const int64_t P = t.P + s.at, M = t.mem + s.at; const uint32_t y = l && l != c_.ple_layer ? at.y : LinearLayers::kNone;
-                    const auto blocks = [=, this] { for (int64_t b = M / 4; b < (M + n) / 4; b++) attention_.down_block(attention, t.slots[b - t.mem / 4], back(i) + (b - M / 4) * GpuAttention::kBlock); attention_.down_records(attention, back(i) + records); };
-                    const auto wait = [=, this] {  // for its experts
-                        g_.then(); mix_.choose(L->moe, at.mid, n); g_.then(); for (int k = RES; k < BETWEEN; k++) keep(k, s.at, n, true);
-                        g_.down(size_t(mix_.at().picks) * 4, size_t(n) * 2 * K * 4, back(i) + chosen); g_.then();
-                    };
-                    long_.add({[=, this, &t](uint32_t stage) {
+                const auto wait = [&](int first, int stop) {  // these slices, which lie one behind the other, for their experts
+                    const int token = slices[first].at, n = slices[stop - 1].at + slices[stop - 1].n - token; g_.then(); mix_.choose(L->moe, at.mid, n); g_.then(); for (int k = RES; k < BETWEEN; k++) keep(k, token, n, true);
+                    for (int i = first; i < stop; i++) g_.down((size_t(mix_.at().picks) + size_t(slices[i].at - token) * 2 * K) * 4, size_t(slices[i].n) * 2 * K * 4, back(i) + chosen);
+                    g_.then();
+                };
+                for (int first = from, stop; first < end; first = stop) {
+                    stop = std::min(end, first + kTogether); const int token = slices[first].at, n = slices[stop - 1].at + slices[stop - 1].n - token; const bool one = !over && attention < 0;  // all of it together
+                    long_.add({[=, this, &t, &wait](uint32_t) {
                         if (l) {
-                            for (int k = RES; k < BETWEEN; k++) keep(k, s.at, n, false);
+                            for (int k = one ? RES : RECORD; k < BETWEEN; k++) keep(k, token, n, false);
                             g_.then(); mix_.shared(layers_[l - 1].moe, n); experts_.compute(l - 1, mix_.at().picks, mix_.at().record, n, outs_); g_.then(); mix_.sum(n, outs_, at.y);
-                        } else keep(EMBED, s.at, n, false, at.res, c_.streams);
-                        if (l == c_.ple_layer) keep(HASHED, s.at, n, false);
-                        if (over && ahead_) keep(EMBED, s.at, n, false, embed_);
-                        g_.then(); if (l == c_.ple_layer) hash(l, P, n);
-                        if (attention >= 0) { attention_.start(attention, M, n, size_t(logits_) * 4 + (i - from) * GpuAttention::kNews); g_.then(); }
-                        if (over) { last(P, n, s.logits); if (L) { attend(*L, n, LinearLayers::kNone, false); blocks(); g_.then(); } }
-                        else if (attention < 0) { linear_.add(state_, L->linear, P, n, y, mix_.at().record, mix_.at().nc); wait(); }
-                        else { attend(*L, n, y, true); attention_.choose(attention, stage); g_.then(); }
-                    }, over || attention < 0 ? std::function<void(const GpuRun::Report&)>() : [&, i, n, M](const GpuRun::Report& report) {
-                        tell(i); attention_.back_to(attention, M, n); attention_.bring(attention, report, [&](int slot, uint8_t* to) { block(attention, slot, to); });
-                    }});
-                    if (!over && attention >= 0) long_.add({[=, this](uint32_t) { blocks(); if (chose(M + n)) attention_.down_choices(attention, back(i) + looks); attended(*L, n); wait(); }, {}});
+                        } else if (one) keep(EMBED, token, n, false, at.res, c_.streams);
+                        if (one && l == c_.ple_layer) keep(HASHED, token, n, false);
+                        g_.then(); if (!one) { if (l) keep(MADE, token, n, true), g_.then(); return; }
+                        if (l == c_.ple_layer) hash(l, t.P + token, n);
+                        linear_.add(state_, L->linear, t.P + token, n, l && l != c_.ple_layer ? at.y : LinearLayers::kNone, mix_.at().record, mix_.at().nc); wait(first, stop);
+                    }, {}});
+                    for (int i = first; i < stop && !one; i++) {
+                        const Slice s = slices[i]; const int n = s.n; const int64_t P = t.P + s.at, M = t.mem + s.at; const uint32_t y = l && l != c_.ple_layer ? at.y : LinearLayers::kNone;
+                        const auto blocks = [=, this] { for (int64_t b = M / 4; b < (M + n) / 4; b++) attention_.down_block(attention, t.slots[b - t.mem / 4], back(i) + (b - M / 4) * GpuAttention::kBlock); attention_.down_records(attention, back(i) + records); };
+                        long_.add({[=, this, &t](uint32_t stage) {
+                            if (l) { for (int k : {RES, INJECT, MADE}) keep(k, s.at, n, false); } else keep(EMBED, s.at, n, false, at.res, c_.streams);
+                            if (l == c_.ple_layer) keep(HASHED, s.at, n, false);
+                            if (over && ahead_) keep(EMBED, s.at, n, false, embed_);
+                            g_.then(); if (l == c_.ple_layer) hash(l, P, n);
+                            if (attention >= 0) { attention_.start(attention, M, n, size_t(logits_) * 4 + (i - from) * GpuAttention::kNews); g_.then(); }
+                            if (over) { last(P, n, s.logits); if (L) { attend(*L, n, LinearLayers::kNone, false); blocks(); g_.then(); } }
+                            else { attend(*L, n, y, true); attention_.choose(attention, stage); g_.then(); }
+                        }, over ? std::function<void(const GpuRun::Report&)>() : [&, i, n, M](const GpuRun::Report& report) {
+                            tell(i); attention_.back_to(attention, M, n); attention_.bring(attention, report, [&](int slot, uint8_t* to) { block(attention, slot, to); });
+                        }});
+                        if (!over) long_.add({[=, this, &wait](uint32_t) { blocks(); if (chose(M + n)) attention_.down_choices(attention, back(i) + looks); attended(*L, n); wait(i, i + 1); }, {}});
+                    }
                 }
                 long_.run(); linear_.ran(state_, 0, linear_.layers()); if (over && slices[from].logits) { const Slice& s = slices[from]; std::memcpy(r.logits + size_t(s.at + s.n - s.logits - (t.n - t.logits)) * V, logits(), size_t(s.logits) * V * 4); }
                 tell(end);
