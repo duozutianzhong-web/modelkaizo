@@ -15,10 +15,10 @@ GpuLayers::Places GpuLayers::places(const Shape& s) {
     p.res = room(D); p.side = room(D); for (int i = 0; i < 2; i++) p.angles[i] = room(s.dims[i]); p.scale = room(1); p.own = room(uint64_t(s.layers) * s.own);  // these first: they go there or come back
     p.y = room(D); for (uint32_t& i : p.in) i = room(uint64_t(&i == p.in ? s.pads : align_up(D, kSuper)) * 43 / 32); p.a = room(std::max(s.q + 2 * s.kv, s.inner)); p.b = room(std::max(s.kv, s.inner)); p.c = room(s.kv); p.gate = room(s.q); p.out = room(s.q);
     if (s.experts) {
-        const auto few = [&](uint64_t each) { return room((each * kFew + kTokens - 1) / kTokens); }; const uint64_t F = align_up(s.ff, kRows);
-        p.picks = few(16); p.route = few(align_up(s.experts, kRows)); p.record = few(align_up(D, kSuper) * 43 / 32); p.up = few(8 * F); p.down = few(8 * F); p.ready = few(8 * align_up(s.ff, kSuper) * 43 / 32); p.outs = few(8 * align_up(D, kRows));
+        const uint64_t F = align_up(s.ff, kRows);
+        p.picks = room(16); p.route = room(align_up(s.experts, kRows)); p.record = room(align_up(D, kSuper) * 43 / 32); p.up = room(8 * F); p.down = room(8 * F); p.ready = room(8 * align_up(s.ff, kSuper) * 43 / 32); p.outs = room(8 * align_up(D, kRows));
     }
-    p.scores = std::max<uint64_t>(uint64_t(2) << 20, s.seen); p.score = uint32_t(at); p.end = std::max(at + p.scores, align_up(GpuRun::kReport, 16) + (2 * D * 4 + s.record) * kTokens / 4 + p.scores + 16); return p;
+    p.scores = std::max<uint64_t>(uint64_t(2) << 20, s.seen); p.score = uint32_t(at); p.end = std::max(at + p.scores, align_up(GpuRun::kReport, 16) + (2 * D * 4 + s.record + 64) * kTokens / 4 + p.scores + 16); return p;
 }
 GpuLayers::GpuLayers(Gpu& g, const Shape& s) : g_(g), s_(s), at_(places(s)), run_(g) {
     const auto put = [&](const auto& words) { return g.shader(words, sizeof words); }; do_ = {put(k_norm), put(k_act), put(k_turn), put(k_score), put(k_softmax), put(k_mix), put(k_choose), put(k_gather)}; g.work(at_.end * 4);
@@ -100,14 +100,22 @@ void GpuLayers::finish(const Layer& L, int l) {
 void GpuLayers::take_experts(WeightStore& ws, uint64_t bytes, ThreadPool* pool, uint64_t ground, uint64_t besides) {
     auto s = std::make_unique<CardExperts>(g_, ws, int(layer.size()), bytes, pool, ground, besides); auto p = std::make_unique<ExpertProducts>(g_); pack_ = &ws.dir;
     for (int l = 0; l < int(layer.size()); l++) if (layer[l].experts) { std::vector<ExpertProducts::Shelf> at; for (auto& x : s->shelves(l)) at.push_back({x.at, x.first, x.end}); p->lie(l, std::move(at), pack_->expert_size(l)); }
-    products_ = std::move(p); store = std::move(s);
+    products_ = std::move(p); store = std::move(s); many = std::make_unique<LongExperts>(*store, ws, int(layer.size()));
 }
-void GpuLayers::moe(const Layer& L, int l) {
-    const PackExperts& e = pack_->experts[l]; const PackMat &up = e.part[1], &down = e.part[2]; const ExpertProducts::Which w{at_.picks, CardExperts::kTable, l, e}; const uint32_t F = uint32_t(up.nr);
-    settle(); stage([=, this, &L] { if (L.aside) fit(L.room, false, at_.y, kNone, L.ffn_after, at_.side, kNone, s_.dim, s_.after_eps, 1);
-        fit(L.room, false, at_.res, kNone, L.expert_norm, kNone, at_.record, up.nc, s_.eps, 1); norm(L.room, at_.res, L.route_norm, s_.eps, {{&L.router, at_.route}}); });
+void GpuLayers::choose(const Layer& L, bool on) {
+    settle(); stage([=, this, &L] { if (on && L.aside) fit(L.room, false, at_.y, kNone, L.ffn_after, at_.side, kNone, s_.dim, s_.after_eps, 1);
+        if (on) enter(L);
+        norm(L.room, at_.res, L.route_norm, s_.eps, {{&L.router, at_.route}}); });
     stage([=, this, &L] { const auto own = [&](uint32_t at) { return at == kNone ? kNone : L.room.at + at; }; const struct { uint32_t x, step, picks, factor, tilt; float scale; } p{at_.route, uint32_t(L.router.nr), at_.picks, own(L.factor), own(L.tilt), s_.share}; g_.step(do_.choose, {uint32_t(s_.experts), uint32_t(s_.top), s_.shares}, L.room.arena, &p, sizeof p, uint32_t(n_)); });
+}
+void GpuLayers::enter(const Layer& L) { fit(L.room, false, at_.res, kNone, L.expert_norm, kNone, at_.record, pack_->experts[size_t(&L - layer.data())].part[1].nc, s_.eps, 1); }
+void GpuLayers::moe(const Layer& L, int l) {
+    choose(L, true);
     run_.add({[=, this](uint32_t stage) { store->look(l, stage, at_.picks, n_); g_.then(); }, [=, this](const GpuRun::Report& r) { store->supply(l, r); }});
+    compute(L, l);
+}
+void GpuLayers::compute(const Layer& L, int l) {
+    const PackExperts& e = pack_->experts[l]; const PackMat &up = e.part[1], &down = e.part[2]; const ExpertProducts::Which w{at_.picks, CardExperts::kTable, l, e}; const uint32_t F = uint32_t(up.nr);
     stage([=, this, &L] {
         store->head(); products_->gate_up(w, n_, at_.record, uint32_t(Gpu::input_bytes(up.fmt, up.nc) / 4), at_.up, at_.down); g_.then();
         const auto own = [&](uint32_t at) { return at == kNone ? kNone : L.room.at + at; }; const uint32_t p[] = {at_.up, F, at_.down, F, uint32_t(s_.ff), kNone, at_.ready, uint32_t(down.nc), at_.picks, own(L.gate_bias), own(L.up_bias)};
@@ -154,17 +162,18 @@ void GpuLayers::run(int first, int last, const Tokens& t, const Memory& m) {
     P_ = t.P; n_ = t.n; const size_t D = size_t(s_.dim) * 4, n = size_t(n_), own = size_t(s_.layers) * s_.own * 4;
     const auto send = [&](uint32_t to, const float* from, size_t bytes) { if (bytes) { std::memcpy(g_.there() + size_t(to) * 4, from, bytes); g_.up(size_t(to) * 4, bytes); } };
     run_.clear(); run_.add({[&](uint32_t) { send(at_.res, t.x, n * D); for (int i = 0; i < 2; i++) if (t.angles[i]) send(at_.angles[i], t.angles[i], n * s_.dims[i] * 4); send(at_.scale, t.scale, n * 4); send(at_.own, t.own, n * own); g_.then(); }, {}});
-    for (int l = first; l < last; l++) { const Layer& L = layer[l]; attend(L, layer[L.from]); const bool experts = L.experts && t.experts; if (L.feeds) feed_forward(L, l, experts); if (experts) moe(L, l); }
+    for (int l = first; l < last; l++) { const Layer& L = layer[l]; attend(L, layer[L.from]); const bool experts = L.experts && t.experts; if (L.feeds) feed_forward(L, l, experts); if (experts) moe(L, l); else if (t.picks) choose(L, false); }
     settle();
     if (t.logits) {
         const uint32_t from = at_.res + uint32_t((n_ - t.logits) * s_.dim); const int k = t.logits;
         stage([=, this] { const int all = std::exchange(n_, k); norm(end.norm, from, 0, s_.eps, {{&end.head, at_.score}}); n_ = all; });
     }
     size_t back = align_up(GpuRun::kReport, 16) * 4; const auto place = [&](size_t bytes) { const size_t a = back; back += bytes; return a; };
-    const size_t out = size_t(t.logits) * end.head.nr * 4, x = place(n * D), logits = place(out), side = t.aside ? place(n * D) : 0, memory = back;
+    const size_t out = size_t(t.logits) * end.head.nr * 4, x = place(n * D), logits = place(out), side = t.aside ? place(n * D) : 0, picks = t.picks ? place(n * 64) : 0, memory = back;
     run_.add({[&](uint32_t) {
         g_.down(size_t(at_.res) * 4, n * D, x); if (out) g_.down(size_t(at_.score) * 4, out, logits);
         if (t.aside) g_.down(size_t(at_.side) * 4, n * D, side);
+        if (t.picks) g_.down(size_t(at_.picks) * 4, n * 64, picks);
         size_t to = memory; for (int l = first; l < last; l++) if (const Layer& L = layer[l]; L.from == l) for (const bool v : {false, true}) spans(L, P_, P_ + n_, [&](size_t at, size_t, size_t bytes) { g_.down_from({L.room.arena, L.room.at + (v ? L.values : L.keys) + uint32_t(at / 4)}, to, bytes); to += bytes; });
         g_.then();
     }, {}});
@@ -172,7 +181,18 @@ void GpuLayers::run(int first, int last, const Tokens& t, const Memory& m) {
     before_ = n_; struct Over { CardExperts* s; ~Over() { if (s) s->done(); } } over{t.experts ? store.get() : nullptr}; run_.run(); if (over.s) store->used();
     std::memcpy(t.x, g_.back() + x, n * D); if (out) std::memcpy(t.to, g_.back() + logits, out);
     if (t.aside) std::memcpy(t.aside, g_.back() + side, n * D);
+    if (t.picks) std::memcpy(t.picks, g_.back() + picks, n * 64);
     size_t from = memory; for (int l = first; l < last; l++) if (const Layer& L = layer[l]; L.from == l) for (const bool v : {false, true}) spans(L, P_, P_ + n_, [&](size_t, size_t home, size_t bytes) { std::memcpy(m(l, v) + home, g_.back() + from, bytes); from += bytes; });
+}
+void GpuLayers::experts(int l, const Tokens& t) {
+    n_ = t.n; const Layer& L = layer[l]; const size_t n = size_t(n_), D = n * s_.dim * 4, x = align_up(GpuRun::kReport, 16) * 4; run_.clear();
+    run_.add({[&](uint32_t) {
+        const auto send = [&](uint32_t to, const void* from, size_t bytes) { if (from && bytes) { std::memcpy(g_.there() + size_t(to) * 4, from, bytes); g_.up(size_t(to) * 4, bytes); } };
+        send(at_.res, t.x, D); send(at_.side, t.aside, D); send(at_.own, t.own, n * s_.layers * s_.own * 4); send(at_.picks, t.picks, n * 64); g_.then(); enter(L); g_.then();
+    }, {}});
+    compute(L, l); settle(); stage([=, this] { g_.down(size_t(at_.res) * 4, D, x); });
+    if (n_ > before_) run_.share.most = std::max(1.0, run_.share.most * before_ / n_);
+    before_ = n_; run_.run(); std::memcpy(t.x, g_.back() + x, D);
 }
 
 }  // namespace mk

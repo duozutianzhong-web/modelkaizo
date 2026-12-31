@@ -10,7 +10,7 @@
 #include <random>
 #include <set>
 
-#include "gpu_experts.h"
+#include "gpu_long.h"
 using namespace mk;
 namespace fs = std::filesystem;
 #include "gpu/words.inl"
@@ -188,6 +188,10 @@ void lends(const std::string& path, ThreadPool* pool) {
         c.need({{0, used}}); const int closed = int((used + one - 1) / one); expect(c.open() == all - closed, "so many places are closed"); std::vector<uint8_t> mine(used, 0xa5), is(used); if (used) g->write(*words, mine.data(), used / 4 * 4);
         passes(8); if (used >= 4) { g->read(*words, is.data(), used / 4 * 4); expect(std::equal(is.begin(), is.begin() + long(used / 4 * 4), mine.begin()), "nothing is written over what is needed"); }
     }
+    // A long text wants all of them: so many of its tokens at a time that what they chose fits into the places that are open.
+    c.need({{0, ground}}); { LongExperts many(c, t.ws, 1); const int n = t.ws.experts() / 8; std::vector<uint32_t> picks(size_t(n) * 16); for (int i = 0; i < n * 8; i++) picks[size_t(i / 8 * 16 + i % 8)] = uint32_t(i); int at = 0, times = 0;
+      for (; at < n; times++) { const int k = many.bring(0, &picks[size_t(at) * 16], n - at); expect(k > 0, "not one token fits"); if (k <= 0) break; for (int i = at * 8; i < (at + k) * 8; i++) expect(c.holds(0, i), "what a long text wants is there"); at += k; }
+      expect(times > 1, "in turns"); c.done(); many.done(n); t.pass({range(0, 64)}, 8); t.compare(); } c.need({});
     // An aside lies there too, between passes; the attention memory keeps its own.
     { auto m = Gpu::open(0, 0, why); const uint64_t more = 40 * one; Test v(*m, path, 1, 0, 14 << 20, 140 * one, pool, align_up(ground, kPage), more); auto& d = *v.c; const int places = d.open(); std::vector<uint8_t> mine(ground / 2, 0xa5), is(mine);
       d.need({{0, mine.size()}}); m->write(*d.ground(), mine.data(), mine.size()); const int open = d.open(); expect(v.c->places(0) == places && d.lent() >= 88, "both hold experts");

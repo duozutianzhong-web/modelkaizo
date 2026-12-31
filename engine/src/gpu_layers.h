@@ -7,7 +7,7 @@
 #include <vector>
 
 #include "gpu.h"
-#include "gpu_experts.h"
+#include "gpu_long.h"
 #include "gpu_products.h"
 #include "gpu_run.h"
 
@@ -36,19 +36,21 @@ public:
     GpuLayers(Gpu& g, const Shape& s);
 
     std::vector<Layer> layer;
-    static constexpr int kFew = 16;  // tokens at once in a run with experts
+    static constexpr int kFew = 16;  // tokens at once that the places for experts are sure to be enough for
     void take_experts(WeightStore& ws, uint64_t bytes, ThreadPool* pool, uint64_t ground, uint64_t besides);  // with so much of the card's memory; throws GpuError if that is too little. ground, besides: see CardExperts
-    std::unique_ptr<CardExperts> store;  // or null
+    std::unique_ptr<CardExperts> store; std::unique_ptr<LongExperts> many;  // or null
     struct Tokens {
         int64_t P; int n; float* x;             // tokens before these; [n][dim], in and out
-        const float *angles[2], *scale;         // [n][dims], [n]
-        const float* own;                       // [n][layers][own]
-        bool experts; float *aside; int logits; float* to;  // aside: of the last layer, if it has such a part and the experts are left out; of how many of the last tokens the logits are wanted: then x does not come back
+        const float *angles[2] = {}, *scale = nullptr;  // [n][dims], [n]
+        const float* own = nullptr;                             // [n][layers][own]
+        bool experts = false; float *aside = nullptr; int logits = 0; float* to = nullptr; uint32_t* picks = nullptr;  // aside: of the last layer, if it has such a part and the experts are left out; picks: which ones it wants then, [n][16] as LongExperts has them, or null; of how many of the last tokens the logits are wanted: then x does not come back
     };
     struct End { Matrix head; Gpu::Block norm; } end;  // what makes logits of the vectors
     using Memory = std::function<uint8_t*(int layer, bool values)>;  // the processor's, as it lies there
     void reach(Gpu::Block ground, int64_t tokens);  // so many will be in the attention memory; the rest of the rooms, which begin there, can hold experts
     void run(int first, int last, const Tokens& t, const Memory& m);  // layers [first, last), at most kTokens tokens
+    // The rest of a layer after run() up to its experts: t.x, aside and picks as that has left them, x goes out. The experts have to be there, see LongExperts::bring().
+    void experts(int l, const Tokens& t);
     // For a small model whose layers look at the memory of others: from its input to what its last norm gives, and that times `next`. angles: of place P, before which it looks.
     struct Ends { Matrix in, next; Gpu::Block norm; } ends;
     void guess(int first, const float* x, int64_t P, const float* const* angles, float* normed, float* next);  // layers [first, ...)
@@ -72,6 +74,9 @@ private:
     void attend(const Layer& L, const Layer& memory);
     void feed_forward(const Layer& L, int l, bool experts);  // experts: they come next
     void moe(const Layer& L, int l);
+    void choose(const Layer& L, bool on);     // which experts; on: they come in the same run
+    void enter(const Layer& L);               // the input of the experts
+    void compute(const Layer& L, int l);      // them, and to the end of the layer
     void finish(const Layer& L, int l);  // adds the latest product, and the layer's own embedding of the token
     void stage(std::function<void()> f) { run_.add({[this, f](uint32_t) { f(); g_.then(); }, {}}); }
     void spans(const Layer& L, int64_t from, int64_t to, const std::function<void(size_t at, size_t home, size_t bytes)>& f) const;  // where these tokens lie in a memory, from its beginning
