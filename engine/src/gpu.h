@@ -47,8 +47,8 @@ public:
 
     // What it has done since it was opened. card_s: it computed, by its own clock, 0 if it has none; lists_s: from handing a list over to its end.
     struct Work {
-        double passes = 0, lists = 0, stops = 0, ram = 0, disk = 0, card_s = 0, lists_s = 0, ssd_s = 0;  // ram, disk: where experts came from; ssd_s: waiting for those
-        Work operator-(const Work& w) const { return {passes - w.passes, lists - w.lists, stops - w.stops, ram - w.ram, disk - w.disk, card_s - w.card_s, lists_s - w.lists_s, ssd_s - w.ssd_s}; }
+        double passes = 0, lists = 0, stops = 0, ram = 0, disk = 0, back = 0, card_s = 0, lists_s = 0, ssd_s = 0, back_s = 0;  // ram, disk: where experts came from; ssd_s: waiting for those; back: experts that went from the card to RAM; back_s: of lists_s, what that took at most while nothing else was waited for
+        Work operator-(const Work& w) const { return {passes - w.passes, lists - w.lists, stops - w.stops, ram - w.ram, disk - w.disk, back - w.back, card_s - w.card_s, lists_s - w.lists_s, ssd_s - w.ssd_s, back_s - w.back_s}; }
         std::string line(double seconds) const;  // seconds: of all of it, the engine's part included. Empty without a pass
     } did;
     int put(const QMat& m);  // copies the weights over, unless they are there, and returns the number for product(); throws GpuError if there is no room
@@ -93,12 +93,16 @@ public:
     // One more room for the way there, whose size work() leaves alone, for what is large and may be written before a list is begun.
     uint8_t* stage(size_t bytes);
     void up_stage(Block b, size_t from, size_t bytes);
+    void down_stage(Block b, size_t to, size_t bytes);  // the other way, to be read there after run()
+    bool reads_stage() const { return stage_.cached; }  // else the processor would read it far too slowly
     // The card fetches straight out of this memory of the PC, if the driver lets it: what it has fetched from stays locked in RAM until unsee() or the end. Not while a list is being made.
     void see(uint8_t* p, uint64_t bytes);  // nullptr: none any more
     bool sees(const uint8_t* p, size_t bytes);  // whether it can; false: through stage()
     void unsee(const uint8_t* p, size_t bytes);  // before the system gets it back; sees() may lock it again
     bool proves(Block b, const uint8_t* p, size_t bytes);  // fetches it and compares what came. If that is something else, false, and it sees nothing any more
     void up_from(Block b, const uint8_t* p, size_t bytes);  // which it sees, and which nobody may change until run() is over
+    bool returns() const { return returns_ && foreign_ && !refused_; }  // whether it can also write there
+    void down_into(Block b, uint8_t* p, size_t bytes);  // which it sees, and which nobody may touch until run() is over
     // Weights that lie in what it sees and come only for their turn. fetch() starts at once, beside lists that compute, if the card has a queue for that; the next list after await() begins when all has come.
     struct Piece { const uint8_t* from; Block to; size_t bytes; };
     static constexpr int kWays = 2;  // so many fetches at a time
@@ -117,7 +121,7 @@ public:
 private:
     // Parts: a matrix may be larger than what the card can look at at once.
     struct Matrix { struct Part { int arena; uint32_t at; int groups; }; std::vector<Part> part; Fmt fmt{}; int nc = 0; uint32_t lut = 0; };
-    struct Room { vk::Handle buffer = 0, memory = 0; void* host = nullptr; uint64_t bytes = 0; };
+    struct Room { vk::Handle buffer = 0, memory = 0; void* host = nullptr; uint64_t bytes = 0; bool cached = false; };
     struct Arena { Room room; uint64_t used = 0; vk::Handle set = 0; };
     struct Push { uint32_t at, stride, extra, scales, mins, d, dmin, rows, nc, from, step_in, to, step_out; };
     inline static std::atomic<bool> alone_{false};
@@ -127,7 +131,8 @@ private:
     bool refuse(const char* why);
     Room take(uint64_t bytes, vk::Flags usage, vk::Flags must, vk::Flags should);
     void drop(Room& r);
-    void copy(vk::Commands c, Block b, const uint8_t* p, size_t bytes);  // out of what it sees
+    void copy(vk::Commands c, Block b, const uint8_t* p, size_t bytes, bool back = false);  // out of what it sees, or into it
+    bool tries(bool back);
     Arena& space(uint64_t least, uint64_t all);  // the last arena, a new one if that has not `least` bytes left; all: what is still to come
     void transfer(Block b, uint8_t* host, size_t bytes, bool there);
     vk::Handle program(int shader, const uint32_t* v, uint32_t n);
@@ -144,7 +149,7 @@ private:
     struct Program { int shader; std::vector<uint32_t> constants; vk::Handle handle; };
     std::vector<vk::Handle> shaders_; std::vector<Program> programs_; std::vector<Arena> arenas_; std::vector<Matrix> matrices_; uint64_t expected_ = 0;
     static constexpr uint64_t kPiece = uint64_t(64) << 20;  // of what it sees, locked as one, at multiples of this address
-    vk::GetForeignNeeds foreign_ = nullptr; uintptr_t seen_from_ = 0, seen_end_ = 0; std::vector<Room> seen_; bool refused_ = false;  // refused_: the driver takes no more
+    vk::GetForeignNeeds foreign_ = nullptr; uintptr_t seen_from_ = 0, seen_end_ = 0; std::vector<Room> seen_; bool refused_ = false, returns_ = false;  // refused_: the driver takes no more
     Room up_, down_, work_, stage_; int works_ = 0; Info info_; uint64_t limit_ = 0, used_ = 0, ram_ = 0, range_ = 0; bool open_ = false, stops_ = false, plan_ = false; double took_ = 0; std::atomic<bool> lost_{false};
 };
 
