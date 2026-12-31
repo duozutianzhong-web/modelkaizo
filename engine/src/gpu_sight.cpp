@@ -39,7 +39,7 @@ SightSteps::SightSteps(Gpu& g, const SightPrograms& programs, const Shape& s, co
 }
 
 uint32_t SightSteps::send(int l, size_t bytes) { const Gpu::Block b = aside_.more(W); const uint32_t at = uint32_t(place(l) / 4); g_.up_to({b.arena, at}, place(l), bytes); g_.then(); return at; }
-void SightSteps::spent(double products) { done_ += products; if (done_ > share_.most) { run(); g_.begin(); g_.then(); } }
+void SightSteps::spent(double products) { done_ += products; if (done_ > share_.most) { run(); g_.begin(); } }
 void SightSteps::run() { g_.run(); share_.ran(std::exchange(done_, 0), g_.took()); }
 void SightSteps::step(int shader, std::initializer_list<uint32_t> constants, int own, const void* push, size_t bytes, uint32_t x, uint32_t y, uint32_t z) { g_.step(shader, constants, aside_.more(own).arena, push, bytes, x, y, z); g_.then(); }
 void SightSteps::take(int own, uint32_t from, uint32_t to, uint32_t words, bool out) { g_.move({aside_.more(own).arena, from}, size_t(to) * 4, size_t(words) * 4, out); g_.then(); }

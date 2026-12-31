@@ -4,6 +4,7 @@
 layout(local_size_x = 64) in;
 layout(std430, binding = 0) buffer State { float s[]; };
 layout(std430, binding = 1) buffer Work { float b[]; };
+layout(std430, binding = 1) readonly buffer Sign { uint stop; };  // its first word: as a float the number of a stage is so small that a card may take it for 0
 layout(push_constant) uniform Pass {
     uint lead, n, odd, heads, key_heads, d;  // odd: the parity of the oldest group
     uint S, D, K, E;                         // in s
@@ -12,4 +13,4 @@ layout(push_constant) uniform Pass {
 } p;
 const uint GROUP = 16;
 uint slot(uint row) { return ((row / GROUP + p.odd) & 1) * GROUP + row % GROUP; }
-bool stopped() { return floatBitsToUint(b[0]) != 0; }  // as in float.glsl
+bool stopped() { return stop != 0; }  // as in float.glsl

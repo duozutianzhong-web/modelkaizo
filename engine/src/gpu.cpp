@@ -224,7 +224,7 @@ void Gpu::try_direct() {
 bool Gpu::tries(bool back) {
     constexpr size_t kBytes = 65536; returns_ = back; Buffer b(3 * kBytes); struct End { Gpu& g; ~End() { g.see(nullptr, 0); for (auto& a : g.arenas_) g.drop(a.room); g.arenas_.clear(); } } end{*this};
     arenas_.push_back({take(kBytes, kSource | kTarget, kOnCard, 0)}); see(b.p, b.n); uint8_t* p = reinterpret_cast<uint8_t*>(align_up(reinterpret_cast<uintptr_t>(b.p), kBytes));
-    for (uint32_t k = 1; k < 4; k++) { for (size_t i = 0; i < kBytes; i++) p[i] = uint8_t((i * 2654435761u + k * 97) >> 16); if (!sees(p, kBytes) || !proves({0, 0}, p, kBytes)) return false; if (!back) continue; const std::vector<uint8_t> was(p, p + kBytes); std::memset(p, 0, kBytes); begin(); then(); down_into({0, 0}, p, kBytes); run(); if (std::memcmp(p, was.data(), kBytes)) return false; }
+    for (uint32_t k = 1; k < 4; k++) { for (size_t i = 0; i < kBytes; i++) p[i] = uint8_t((i * 2654435761u + k * 97) >> 16); if (!sees(p, kBytes) || !proves({0, 0}, p, kBytes)) return false; if (!back) continue; const std::vector<uint8_t> was(p, p + kBytes); std::memset(p, 0, kBytes); begin(); down_into({0, 0}, p, kBytes); run(); if (std::memcmp(p, was.data(), kBytes)) return false; }
     return true;
 }
 void Gpu::up_from(Block b, const uint8_t* p, size_t bytes) { copy(commands_, b, p, bytes); }
@@ -283,7 +283,7 @@ void Gpu::transfer(Block b, uint8_t* host, size_t bytes, bool there) {
         const size_t k = std::min<size_t>(bytes - done, there ? kStage : down_.bytes & ~uint64_t(1)); const Handle card = arenas_[b.arena].room.buffer; const uint64_t at = uint64_t(b.at) * 4 + done;
         if (there) { if (host) std::memcpy(up_.host, host + done, k); else std::memset(up_.host, 0, k); }
         begin(); const Copy c = there ? Copy{0, at, k} : Copy{at, 0, k};
-        if (there) { f_.CmdCopyBuffer(commands_, up_.buffer, card, 1, &c); then(); } else { then(); f_.CmdCopyBuffer(commands_, card, down_.buffer, 1, &c); }
+        if (there) { f_.CmdCopyBuffer(commands_, up_.buffer, card, 1, &c); then(); } else f_.CmdCopyBuffer(commands_, card, down_.buffer, 1, &c);
         run(); if (!there) std::memcpy(host + done, down_.host, k);
         done += k;
     }
@@ -308,7 +308,7 @@ void Gpu::put_input(Fmt f, int nc, const QInput& in, uint8_t* to) {
     std::memcpy(to, in.q, nc); std::memcpy(to + nc, in.scale, nc / 32 * 4); std::memcpy(to + nc + nc / 32 * 4, in.sum16, nc / 16 * 4);
 }
 
-void Gpu::begin(bool stops) { stops_ = stops; CommandsBegin b; check(f_.BeginCommandBuffer(commands_, &b), "begin"); open_ = true; if (clock_) f_.CmdResetQueryPool(commands_, clock_, 0, 2), f_.CmdWriteTimestamp(commands_, 1, clock_, 0); }
+void Gpu::begin(bool stops) { stops_ = stops; CommandsBegin b; check(f_.BeginCommandBuffer(commands_, &b), "begin"); open_ = true; if (clock_) f_.CmdResetQueryPool(commands_, clock_, 0, 2), f_.CmdWriteTimestamp(commands_, 1, clock_, 0); then(); }  // what the list before wrote is there after its fence, but not yet to be seen by this one
 void Gpu::barrier(Flags from_stage, Flags to_stage, Flags from, Flags to) { const Barrier b{.from = from, .to = to}; f_.CmdPipelineBarrier(commands_, from_stage, to_stage, 0, 1, &b, 0, nullptr, 0, nullptr); }
 void Gpu::up(size_t at, size_t bytes, size_t from) { const Copy c{from, at, bytes}; f_.CmdCopyBuffer(commands_, up_.buffer, work_.buffer, 1, &c); }
 void Gpu::down(size_t at, size_t bytes, size_t to) { const Copy c{at, to, bytes}; f_.CmdCopyBuffer(commands_, work_.buffer, down_.buffer, 1, &c); }

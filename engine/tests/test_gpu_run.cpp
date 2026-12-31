@@ -18,7 +18,7 @@ int main() {
             const uint32_t i = r.missing[0], x = value(i); brought.push_back(i); g->write({table.arena, table.at + i}, &x, 4); uint32_t y; std::memcpy(&y, g->back() + kAt * 4, 4);
             std::memcpy(g->there() + kAt * 4, &(y = y * 31 + x), 4); g->begin(); g->up(kAt * 4, 4); g->then(); g->run();
         }});
-        run.add({[&](uint32_t) { g->down(kAt * 4, 4); }, {}}); const int lists = run.run(); uint32_t got, want = 0; std::memcpy(&got, g->back() + kAt * 4, 4); for (uint32_t i = 0; i < kStages; i++) want = want * 31 + value(i);
+        run.add({[&](uint32_t) { g->then(); g->down(kAt * 4, 4); }, {}}); const int lists = run.run(); uint32_t got, want = 0; std::memcpy(&got, g->back() + kAt * 4, 4); for (uint32_t i = 0; i < kStages; i++) want = want * 31 + value(i);
         expect(got == want, "result"); return lists;
     };
     for (uint32_t i = 0; i < kStages; i++) if (i % 9 != 4) { const uint32_t x = value(i); g->write({table.arena, table.at + i}, &x, 4); }
