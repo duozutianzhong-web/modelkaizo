@@ -57,6 +57,7 @@ public:
     int sees() const override { return c.dim; }
     uint64_t card_work() const override;
     int card_layers() const override { return card_pass_ ? c.layers : 0; }
+    int reads_on_card() const;  // tokens that it takes at a time layer by layer, 0: it does not
     bool guess(State& s, int i, int token, Guess& g) override;
     void stretch(State& s, int64_t len, uint64_t seed) override { if (!s.fresh.empty()) accept(s, (int)s.fresh.size()); leave(s); BlockModel::stretch(s, len, seed); }
     Config c;
@@ -108,7 +109,7 @@ private:
     void turn(int64_t pos, float* cs, float* sn) const;
 
     // Whole passes on the graphics card: qwen4_card.cpp
-    void pass(Qwen4State& s, const int* tokens, int n, float* logits, int n_logits, bool there, const std::vector<std::vector<int>>& asides = {}, float* answers = nullptr);  // there: on the card, at most kUndo tokens
+    void pass(Qwen4State& s, const int* tokens, int n, float* logits, int n_logits, bool there, const std::vector<std::vector<int>>& asides = {}, float* answers = nullptr);  // there: on the card, at most kUndo tokens or reads_on_card()
     struct OnCard; struct Drop { void operator()(OnCard* p) const; }; std::unique_ptr<OnCard, Drop> card_pass_;  // null: there is no card, or too little room on it
     void settle_on_card();
     bool holds(const State& s) const;
@@ -118,7 +119,9 @@ private:
     void leave(State& s);  // what the card has of this conversation comes back; all of its tokens are accepted
     std::function<void(int layer, int slot, uint8_t* to)> blocks(Qwen4State& s);
     void forward_on_card(Qwen4State& s, const int* tokens, int n, float* logits, int n_logits);
+    void read_on_card(Qwen4State& s, const int* tokens, int n, const float* embed, const float* hashed, float* logits, int n_logits);  // more than kUndo
     void take_blocks(Qwen4State& s, int n);
+    void take_block(Qwen4State& s, int l, int rank, const uint8_t* b, const uint8_t* key);
     bool guess_on_card(Qwen4State& s, int i, int token, Guess& g);
 
     MoeRule rule_;

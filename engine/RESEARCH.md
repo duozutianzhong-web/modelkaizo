@@ -371,6 +371,33 @@ Measured with the pack of 2 bits, `--ram 5`, 4 cores with AVX-512, a server with
 | if the right ones were known | 0.65 / 1.65 / 65.0 | 1.32 / 2.32 / 80.5 | 3.22 / 4.22 / 68.3 |
 
   PCIe 4, today / 0.3 / 0.4: story 60.4 / 61.6 / 60.9, talk 76.1 / 76.3 / 75.4, code 65.8 / 69.8 / 70.2. With other costs (0.2 to 0.8 ms a guess, 0.05 to 0.5 a token) 0.3 changes stories and talk by -1 to +2%, code by +2 to +13%: only for code does today's choice go too far, as the line through the timed passes makes a further token look cheaper than the experts it brings. Not built: the gain is in one kind of three.
+- Reading a long text on the card, layer by layer instead of slice by slice (31 December). Every layer takes the whole piece, up to 2,048 tokens, in slices of 16; between two layers the streams of all tokens wait on the card (a thirty-second of what experts could have), and an expert comes once for the piece. Different experts of a layer, of 256, mean of four texts (Japanese, English, code, output of tools) [M]:
+
+| tokens | 16 | 64 | 100 | 200 | 300 | 500 | 1,000 | 2,048 |
+|---|---|---|---|---|---|---|---|---|
+| experts | 44 | 90 | 108 | 139 | 156 | 174 | 198 | 218 |
+
+  Seconds, SSD of 2.6 GB/s, PCIe 3, a card that reaches half of 448 GB/s, what RAM and card hold already taken off; from "all at the same time" to "one after the other" [C, no card measured]. 4 cores with AVX-512: measured in 2 bits [M], guessed in 8. 8 cores with AVX2: a third of the 4 here [C]:
+
+| tokens | 2 bits: 4 cores / 8 cores / card | 8 bits: 4 cores / 8 cores / card |
+|---|---|---|
+| 100 | 1.3 / 1.2 / 0.4-0.6 | 4.4 / 4.4 / 3.0-3.4 |
+| 300 | 3.1 / 2.1 / 0.7-1.3 | 6.7 / 6.7 / 5.1-6.1 |
+| 1,000 | 9.5 / 5.6 / 2.2-3.3 | 10.6 / 9.0 / 7.3-10.6 |
+| 2,048 | 18.9 / 11.3 / 4.5-6.2 | 20.8 / 12.5 / 8.8-15.6 |
+
+  At a sixth of the 448 GB/s instead, 2,048 tokens take 12 to 14 s in 2 bits and 20 to 28 s in 8: then 8 cores are faster, and `reading` goes on choosing by the clock. Slices one after the other would send 88,000 experts over the bus in 2 bits and 234,000 in 8 [R]. Most of the time on the card goes into reading weights: the fixed ones twice for each slice, as a product takes 8 inputs at a time.
+  Built, software card, the real model in 2 bits, 250 tokens: all logits have the bits of the scalar kernels, the 6,501 experts came once each [M]. While a layer computes, those of the next are read that were used most: replay, 73% of these are right with 100 tokens, 84% with 300, 88% with 2,048 [R].
+  What lies where after the text. In a long text nearly every expert is used once, and counted like that the ones that are used often could no longer be told from the rest: the answer read more than after slices, and what the card dropped was called back in vain. Now the uses before the text decide while it is read, and its own count, slice by slice, afterwards. Experts read from the SSD, real choices through the real store without computing, another text and an answer before, 894 places on the card, 3,265 in RAM [R]:
+
+| 1,000 tokens: agent / English / code | the text | the first 20 tokens of the answer | the next 40 |
+|---|---|---|---|
+| slices of 16 | 36,214 / 27,340 / 25,880 | 1,092 / 721 / 596 | 1,399 / 1,290 / 961 |
+| layer by layer, each expert counted once | 7,479 / 6,777 / 6,988 | 1,890 / 1,455 / 1,148 | 1,833 / 1,849 / 1,192 |
+| the same without calling back | 6,240 / 5,878 / 6,072 | 2,265 / 1,870 / 1,572 | 2,076 / 2,503 / 1,604 |
+| the last 16 slices counted at once, layer by layer | 8,734 / 8,399 / 8,482 | 1,016 / 667 / 611 | 1,140 / 1,148 / 879 |
+| built: all slices, after the text | 5,962 / 5,496 / 5,863 | 1,661 / 1,297 / 1,247 | 1,304 / 1,345 / 943 |
+
 - An expert that lies in RAM and is rarely needed is not worth computing on the processor instead of sending it. AVX2, 4 threads: 0.07 ms each (1.32 MB, one input, 19 GB/s) [M] against 0.11 ms over PCIe [C]; but it is missing again the next time. Replay of the two texts, those less useful than what they would push off the card (or than 0.7 to 4 times that) computed, 0.05 ms for each layer with one [R, C]: 2,670 places 37.7 -> 37.8-38.6 ms a pass, 4,400 places 26.0 -> 26.6-27.3, 1,622 places 56.0 -> 52.8-54.0. The kernel with the card's bits would be slower than the one measured. Again for 8 bits and with the way back to RAM (3.34 MB, 50 GB/s for a processor against 12 over the bus, SSD of 2.6 GB/s beside it, 1,050 + 1,100 places, four recorded answers) [R, C]: every expert in RAM computed there, story +8%, talk +5%, Python and C++ +1%: the bus works while the SSD reads anyway.
 - **What the card drops goes back to RAM** instead of being read again, if it has no copy there and is worth more than the least valued expert there. Hardly anything with 2 bits, much with 8, where card and RAM together hold less than half of the experts. Replay of four longer answers, 1,050 places on the card and 1,100 in RAM, from the SSD a token [R]: story 48.8 -> 26.2, talk 64.6 -> 32.7, Python 87.5 -> 50.8, C++ 84.7 -> 47.4, 60 to 93 brought back; 13.4 -> 19.3, 10.7 -> 16.4, 8.1 -> 11.6, 8.4 -> 12.2 tok/s with an SSD of 2.6 GB/s and 12 GB/s each way [C]. The program itself with drawn passes, 40 layers of 128 small experts, 4.4 rows, the same places, no limit [M]: 97-113 -> 39-55 from the SSD, 102-123 brought back. It only pays while the SSD reads something else: waited for, 0 to 17% are left. So it happens in the first list of a stop, never at one that reads nothing, and at most as many go back as the bus manages meanwhile, by the times just measured, unless a read costs so much more than the way back that even waiting pays (0.4 of them are needed again). Straight into the cache where the card can write there, else over the room for the way there; the first 8 are compared with the file.
   - The main model in 2 bits on the software card, 1,056 places and 1,095 in RAM, 53 tokens read and 60 written, without the limit, a pass while writing (23 passes, 2.57 tokens each) [M]: from the SSD 271.6 -> 166.4, from RAM 56.4 -> 161.6, 279.1 brought back, waiting for the SSD 198 -> 56 ms, same ids. No real card was measured.
