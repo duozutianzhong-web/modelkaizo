@@ -136,6 +136,7 @@ Do not repeat these unless the last column has come true.
 | Use the small state of the linear layers | saves no bytes: 804 MB are matrices, not state | - |
 | First layer from a table | 22 of 2,092 MB [C] | - |
 | Bits by the router's weight of this use: an expert lies in a base (4.3 bits) and a refinement, read only where the weight counts | Quality holds, speed does not. The 8 weights are flat: .226 .160 .131 .114 .102 .094 .089 .084, so the small ones that make 20% of the squares are only 38% of the uses, and every use still needs the base. Calculated at its best +14 / +18% over the file with 6.0 bits (gate: +25%), section 11 | Weights that fall off steeply (two of eight carrying nearly all), or a base of 2 to 3 bits as good as one of 4.3 |
+| Bits by the direction of the input: more for the columns or directions in which the inputs of a layer's experts are strong | At the very best .04 to .16 bits a weight by columns, .02 more beside feedback, .17 to .48 with a rotation of the layer, on texts not used for it; 1.0 was the gate, section 11 | A model whose expert inputs lie in few directions |
 
 What simple packing consists of, all lossless, MB per pass: bf16 in 12 bits (sign, 4 bits of exponent below the largest of 16 rows, 7 bits, and a list of the 0.01-0.04% that do not fit) 27.4; scales and minima of the 5-bit blocks in 6 bits 13.8; a last group of 4 instead of 16 rows in the mixing matrices 8.4; scales of the 8-bit blocks in 13 or 14 bits 7.4. Only the first was timed.
 
@@ -407,3 +408,14 @@ One pass over 8,192 tokens the publisher has not tuned with (32 documents of 256
 | 6.0 + 2.4, 20% | 38% | .0479 | +.004 | 4,531 | 46 / 26 | 58 / 45 | 11.3 / 8.4 |
 
   The errors of the losses are +-.003 to .005. What reaches the speed of 5.3 bits for all (42 / 23 here) also has its KL (.029), and that is one plain file.
+- **Bits by the direction of the input: stopped at the first number.** E[x x^T] of the 2,048 inputs that gate and up of all experts of a layer share, from the engine with 6.0-bit experts: 49,152 tokens (192 pieces of 256, web pages, code, talk) to choose by, the 8,192 test tokens to judge on, floor .001 of the mean [M]. Bits a weight saved in gate and up at the same error, half log2 of arithmetic over geometric mean [C]; in brackets with whole widths of 2 to 8 in at most three groups, at 4 bits:
+
+| layer | strongest direction / 256 of 2,048 hold | by columns | feedback alone, one width | by columns beside feedback | rotation shared by the layer | the same judged on its own texts |
+|---|---|---|---|---|---|---|
+| 2 | 30% / 63% | .11 (.04) | .47 | .02 (.00) | .48 (.41) | .59 |
+| 10 | 24% / 55% | .07 (.03) | .31 | .02 (.00) | .31 (.23) | .43 |
+| 20 | 14% / 51% | .04 (.00) | .17 | .02 (-.01) | .17 (.08) | .36 |
+| 30 | 17% / 53% | .06 (.02) | .21 | .01 (-.02) | .21 (.11) | .38 |
+| 38 | 29% / 64% | .16 (.07) | .40 | .02 (-.01) | .40 (.33) | .58 |
+
+  Few directions are strong, but the other 1,800 share the rest too evenly. Feedback and a rotation reach the same bound, and feedback alone is already there. The last column is too good by the noise of the sample, and even that stays below 1.0. Not looked at: down, whose inputs are the expert's own, and inputs expert by expert.
