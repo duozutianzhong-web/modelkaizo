@@ -21,7 +21,7 @@ enum : int32_t { SUCCESS = 0, TIMEOUT = 2 };
 enum Type : int32_t {
     APPLICATION = 0, INSTANCE_CREATE = 1, QUEUE_CREATE = 2, DEVICE_CREATE = 3, SUBMIT = 4, ALLOCATE = 5, FENCE_CREATE = 8, SEMAPHORE_CREATE = 9, QUERY_POOL_CREATE = 11, BUFFER_CREATE = 12, SHADER_CREATE = 16, STAGE_CREATE = 18,
     COMPUTE_CREATE = 29, LAYOUT_CREATE = 30, SET_LAYOUT_CREATE = 32, POOL_CREATE = 33, SET_ALLOCATE = 34, WRITE_SET = 35, COMMAND_POOL_CREATE = 39, COMMANDS_ALLOCATE = 40, COMMANDS_BEGIN = 42,
-    MEMORY_BARRIER = 46, FEATURES_2 = 1000059000, MEMORY_2 = 1000059006, MEMORY_BUDGET = 1000237000, DOT_FEATURES = 1000280000, FOREIGN_BUFFER = 1000072000, FOREIGN = 1000178000, FOREIGN_NEEDS = 1000178001,
+    MEMORY_BARRIER = 46, FEATURES_2 = 1000059000, MEMORY_2 = 1000059006, MEMORY_BUDGET = 1000237000, DOT_FEATURES = 1000280000, FOREIGN_BUFFER = 1000072000, FOREIGN = 1000178000, FOREIGN_NEEDS = 1000178001, PROPERTIES_2 = 1000059001, ALLOCATION_LIMITS = 1000168000, FOREIGN_ASK = 1000071002, FOREIGN_ANSWER = 1000071003,
 };
 struct Application { Type type = APPLICATION; const void* next = nullptr; const char* name; uint32_t version; const char* engine; uint32_t engine_version, api; };
 struct InstanceCreate { Type type = INSTANCE_CREATE; const void* next = nullptr; Flags flags = 0; const Application* app; uint32_t layers = 0; const char* const* layer = nullptr; uint32_t extensions = 0; const char* const* extension = nullptr; };
@@ -31,6 +31,8 @@ struct Properties {  // the limits that are not used are left out
     uint32_t api, driver, vendor, device; int32_t kind; char name[256]; uint8_t rest0[48]; uint32_t max_range, max_push; uint8_t rest1[184]; uint32_t max_groups[3], max_invocations, max_group[3]; uint8_t rest2[80];
     Size buffer_alignment; uint8_t rest3[88]; float tick; uint8_t rest4[68]; Size atom; uint8_t rest5[24];
 };
+struct AllocationLimits { Type type = ALLOCATION_LIMITS; void* next = nullptr; uint32_t max_sets = 0; Size max_bytes = 0; };
+struct Properties2 { Type type = PROPERTIES_2; void* next = nullptr; Properties properties; };
 struct MemoryType { Flags flags; uint32_t heap; };
 struct MemoryHeap { Size size; Flags flags; };
 struct Memory { uint32_t types; MemoryType type[32]; uint32_t heaps; MemoryHeap heap[16]; };
@@ -46,6 +48,8 @@ struct Allocate { Type type = ALLOCATE; const void* next = nullptr; Size size; u
 // VK_EXT_external_memory_host: memory of the PC that is there already. kind: 0x80
 struct ForeignBuffer { Type type = FOREIGN_BUFFER; const void* next = nullptr; Flags kinds = 0x80; };
 struct Foreign { Type type = FOREIGN; const void* next = nullptr; Flags kind = 0x80; void* at; };
+struct ForeignAsk { Type type = FOREIGN_ASK; const void* next = nullptr; Flags flags = 0, usage, kind = 0x80; };
+struct ForeignAnswer { Type type = FOREIGN_ANSWER; void* next = nullptr; Flags can = 0, again = 0, together = 0; };  // can: 4: it can be taken over
 struct ForeignNeeds { Type type = FOREIGN_NEEDS; void* next = nullptr; uint32_t types = 0; };
 using GetForeignNeeds = int32_t(MK_VK*)(Device, Flags, const void*, ForeignNeeds*);  // vkGetMemoryHostPointerPropertiesEXT
 struct ShaderCreate { Type type = SHADER_CREATE; const void* next = nullptr; Flags flags = 0; size_t bytes; const uint32_t* words; };
@@ -78,7 +82,7 @@ using GetInstanceProc = Any(MK_VK*)(Instance, const char*);
 #define MK_VK_GLOBAL(X) X(CreateInstance, int32_t, (const InstanceCreate*, const void*, Instance*))
 #define MK_VK_INSTANCE(X) \
     X(DestroyInstance, void, (Instance, const void*)) X(EnumeratePhysicalDevices, int32_t, (Instance, uint32_t*, Physical*)) X(GetPhysicalDeviceProperties, void, (Physical, Properties*)) \
-    X(GetPhysicalDeviceMemoryProperties2, void, (Physical, Memory2*)) X(GetPhysicalDeviceQueueFamilyProperties, void, (Physical, uint32_t*, QueueFamily*)) \
+    X(GetPhysicalDeviceProperties2, void, (Physical, Properties2*)) X(GetPhysicalDeviceExternalBufferProperties, void, (Physical, const ForeignAsk*, ForeignAnswer*)) X(GetPhysicalDeviceMemoryProperties2, void, (Physical, Memory2*)) X(GetPhysicalDeviceQueueFamilyProperties, void, (Physical, uint32_t*, QueueFamily*)) \
     X(EnumerateDeviceExtensionProperties, int32_t, (Physical, const char*, uint32_t*, Extension*)) X(GetPhysicalDeviceFeatures2, void, (Physical, Features2*)) \
     X(CreateDevice, int32_t, (Physical, const DeviceCreate*, const void*, Device*)) X(GetDeviceProcAddr, Any, (Device, const char*))
 #define MK_VK_DEVICE(X) \

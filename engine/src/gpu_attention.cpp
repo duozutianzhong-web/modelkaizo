@@ -167,7 +167,7 @@ void GpuAttention::back_to(int layer, int64_t P, int n) {
     P_ = P; n_ = n; now_ = int((P + n - 1) / 4) + 1;
 }
 void GpuAttention::remember(int layer, uint32_t k, uint32_t v, uint32_t ix_k) {
-    step(run_.news, 1, layer, 2 * n_, 1, news_, common_, alone_[layer], ix_k); if (s_.pictures) g_.then();
+    step(run_.news, 1, layer, 2 * n_, 1, news_, common_, alone_[layer], ix_k); if (s_.pictures) g_.then();  // what follows asks its table where in a picture a token is
     step(run_.vector, 0, layer, n_ * 4, 1, k, v);
     if (const auto done = uint32_t((P_ + n_) / 4 - P_ / 4)) step(run_.vector, 3, layer, done, 1, ix_k);
 }

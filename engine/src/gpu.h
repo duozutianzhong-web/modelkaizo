@@ -144,6 +144,7 @@ private:
     bool look_at(size_t piece);
     void bind_sets();
     void free_sets();
+    bool usual(uint32_t type, vk::Flags want) const { const vk::Flags f = memory_.type[type].flags; return (f & want) == want && f < 16; }  // memory with other flags may only be used by who has asked the driver for that
     void barrier(vk::Flags from_stage, vk::Flags to_stage, vk::Flags from, vk::Flags to);
     void check(int32_t r, const char* what) const;
 
