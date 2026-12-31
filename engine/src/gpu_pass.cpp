@@ -142,7 +142,7 @@ std::vector<GpuPass::Kept> GpuPass::kept() const {
     return {{at.res, S * D}, {at.inject, S}, {m.record, m.step_record}, {m.picks, 2 * uint32_t(c_.top_k)}, {m.low, m.step_low}, {m.share, 1}, {0, D}, {rows_, uint32_t(c_.ple_dim)}, {at.y, D}};
 }
 size_t GpuPass::waiting() const { size_t n = 0; for (auto& k : kept()) n += k.words * 4; return n; }
-void GpuPass::widen(int tokens) { for (auto& k : kept()) waits_.push_back(g_.room(size_t(tokens) * k.words * 4, false)); wide_ = tokens; }
+void GpuPass::widen(int tokens, bool own) { if (own) for (auto& k : kept()) waits_.push_back(g_.room(size_t(tokens) * k.words * 4, false)); wide_ = tokens; }
 void GpuPass::keep(int what, int token, int n, bool out, uint32_t to, int times) {
     const Kept k = kept()[what]; const Gpu::Block b = waits_[what]; const uint32_t push[] = {b.at + uint32_t(token) * k.words, to ? to : k.at, uint32_t(n), k.words, uint32_t(times), out};
     g_.step(keep_, {}, b.arena, push, sizeof push, uint32_t((size_t(n) * k.words * times + 63) / 64));
@@ -152,6 +152,8 @@ void GpuPass::read(const Long& r, const Read& block) {
     const Tokens& t = r.tokens; const int K = c_.top_k, V = head_.nr, most = size_.most, layers = c_.layers; const auto& at = linear_.at(); const size_t each = back_each(), records = size_t(kDone) * GpuAttention::kBlock, chosen = records + kDone * GpuAttention::kRecord, looks = chosen + size_t(most) * 2 * K * 4;
     if (t.n < 1 || t.n > wide_ || t.logits > t.n) throw GpuError("too much at once");
     struct Slice { int at, n, logits; }; std::vector<Slice> slices; for (int a = 0, n; a < t.n; a += n) { n = (t.n - a) % most ? (t.n - a) % most : most; slices.push_back({a, n, std::clamp(a + n - (t.n - t.logits), 0, n)}); }
+    struct Lent { GpuPass& p; bool is; ~Lent() { if (is) p.waits_.clear(), p.g_.lends(0); } } lent{*this, waits_.empty()};
+    if (lent.is) { auto to = g_.lends ? g_.lends(size_t(t.n) * waiting()) : std::nullopt; if (!to) { lent.is = false; throw GpuError("no room for a long text"); } for (auto& k : kept()) { waits_.push_back(*to); to->at += uint32_t(t.n) * k.words; } }
     std::vector<uint32_t> picks(size_t(t.n) * 2 * K), made; const int all = int(slices.size());
     try {
         g_.write(waits_[EMBED], t.embed, size_t(t.n) * c_.dim * 4); g_.write(waits_[HASHED], t.ngram, size_t(t.n) * c_.ple_dim * 4); attention_.reach(t.mem, t.n, t.slots); attention_.begin(t.mem, t.n, t.slots);
