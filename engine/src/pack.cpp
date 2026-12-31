@@ -307,7 +307,8 @@ static void complete(File& out, const PackLayout& L, const std::filesystem::path
     const std::string dir = pack_dir_bytes(L.dir); struct { Head h; char zeros[kPage - sizeof(Head)]; } first{}; Head& h = first.h; std::memcpy(h.magic, pack_magic(L.dir), 8); h.dir = L.end; h.dir_bytes = dir.size(); h.dir_sum = checksum(dir.data(), dir.size()); h.pieces = L.pieces.size();
     out.write_at(dir.data(), dir.size(), h.dir); out.write_at(L.pieces.data(), h.pieces * sizeof(Sum), kPage); out.sync();
     out.write_at(&first, kPage, 0); out.sync(); out.close();
-    std::error_code no; std::filesystem::rename(part, to, no); if (no) throw std::runtime_error("the model is complete, but " + utf8(part) + " cannot get the name " + utf8(to) + ": " + no.message() + ". Is the old one in use? Stop what uses it and rename the file yourself");
+    // On Windows anyone who has it open for a moment, such as a virus scanner, holds this up: hours of loading are not given up for that.
+    try { replace_file(utf8(part), utf8(to), 1500); } catch (const std::exception& e) { throw std::runtime_error("the model is complete, but " + utf8(part) + " cannot get the name " + utf8(to) + ": " + e.what() + ". Is the old one in use? Stop what uses it and rename the file yourself"); }
 }
 // The file itself where out_path is a link to it, which stays.
 static std::filesystem::path target(const std::string& out_path) { namespace fs = std::filesystem; const auto to = fs_path(out_path); return fs::is_symlink(to) && fs::exists(to) ? fs::canonical(to) : to; }

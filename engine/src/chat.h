@@ -38,6 +38,7 @@
 
 namespace mk {
 
+extern double kFar;  // 25, in the program for tests less
 class ChatEngine {
 public:
     static const std::vector<Function> kFunctions; static const char* const kUse;  // what the model can do to search the web, and when it is to
@@ -191,6 +192,8 @@ private:
     void convert(const Room& r, const Json& messages);
     void open(const Room& r, const Json& messages);
     void store(bool whole = false);  // whole: even if little would have to be read again
+    void hold();  // in the middle of an answer: what is known now, if it took long to read
+    std::vector<int> rest_of(const Room& r, Json& messages, size_t step, const std::vector<int>& before) const;
     bool reopen(bool in_thought);  // takes back the end of the last reply; false: nothing would be left to run
     void render(ChatWriter& w, const Room& r, const Json& messages, size_t from, bool think, const std::string& told = "", const std::vector<Function>& known = {}) const;  // told, known: what goes with the first question
     std::string recall(const std::string& text, Json& shown);
@@ -206,9 +209,9 @@ private:
     std::string look_in_notes(const Call& c, const std::string& question, const Json& msgs, Json& sources, const std::string& shown, const Reach& may, const Emit& emit);
     std::string work_on_notes(const Call& c, const Json& msgs, const Json& sources, std::string& guard, const Emit& emit);
     bool asked_for(const std::string& wish);  // whether the user has: VaultTools::wish()
-    CodeTools code_tools(const Answer& a, const Room& here, std::vector<Copies::File> brought, int shown, const Emit& emit, bool bounded = true);  // bounded: to a few runs, as in an answer; brought: the files of the questions, which lie in the PC, too
-    struct Spoken { std::string think, text, tail; ChatFormat::Pieces call; bool natural = false, over = false; int made = 0, read = 0; double seconds = 0, read_s = 0; };
-    Spoken speak(const std::vector<int>& t, bool think, const std::vector<Function>& known, const ChatFormat::Pieces& begin, const Json& options, const char* as, int number, const Emit& emit);  // see chat_agent.cpp
+    CodeTools code_tools(const Answer& a, const Room& here, std::vector<Copies::File> brought, int shown, const Emit& emit, std::function<bool()> read_notes, bool bounded = true);  // read_notes: whether the user's notes were read in this conversation: then nothing that runs reaches the network; bounded: to a few runs, as in an answer; brought: the files of the questions, which lie in the PC, too
+    struct Spoken { std::string think, text, tail, vain; ChatFormat::Pieces call; bool natural = false, over = false; int made = 0, read = 0; double seconds = 0, read_s = 0; };
+    Spoken speak(const std::vector<int>& t, bool think, const std::vector<Function>& known, const ChatFormat::Pieces& begin, const Json& options, const char* as, int number, const Emit& emit, const std::function<bool(const std::string&)>& enough = {}, const std::function<std::string(const std::string&)>& vain = {});  // see chat_agent.cpp. enough: asked at the end of each line
     Json work_as_agent(Answer& a);
     std::string agent_looks(class AgentWork& w, std::vector<Call> c, const Json& msgs, const std::vector<Copies::File>& brought, int may, bool write, const Emit& emit);  // what the agent looks up on the web and in the notes, under the rules of an answer
     std::optional<bool> may_run(const Answer& a, const std::string& tool, const Json& what, bool allowed, const Emit& emit);  // asks him; allowed: for this conversation, as it was when the answer began

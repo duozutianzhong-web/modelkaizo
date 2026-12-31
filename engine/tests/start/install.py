@@ -20,6 +20,7 @@ class Steps(Checks):  # no step may last longer than 3 minutes: what hangs ends 
 windows = os.name == 'nt'; check = Steps(); os.environ['NO_PROXY'] = os.environ['no_proxy'] = 'localhost,127.0.0.1'; archives = os.path.abspath(sys.argv[1]); archive = 'modelkaizo-windows.zip' if windows else 'modelkaizo-linux.tar.gz'; NAME = 'modelkaizo' + '.exe' * windows; START = 'start.bat' if windows else 'start.sh'
 sys.stdout.reconfigure(encoding='utf-8'); user = os.path.expanduser('~'); profile = os.path.join(os.environ['LOCALAPPDATA'] if windows else os.path.join(user, '.config'), 'modelkaizo')
 downloads = os.path.join(user, 'Downloads', '新しい フォルダー'); home = os.path.join(downloads, 'modelkaizo'); port = free_port(); MARK = '[ZoneTransfer]\nZoneId=3\n'
+KERNEL = sys.argv[2] == '0.0.1' or [int(x) for x in re.findall(r'\d+', sys.argv[2])] >= [1, 3]  # there is one in the program since 1.3.0, and its licence beside it; 0.0.1: just built
 ANSWER = 'はい、どうぞ。\n'; GOAL = '鯨の好物'
 SCRIPT = json.dumps({'</think>': ANSWER, ANSWER: '<|im_end|>', '\n': GOAL, GOAL: '</parameter>\n<parameter=queries>\n鯨 好物\n</parameter>', '<think>': '</think>', '=': 'one more'})  # what it answers, and what it would search for; as in notes.py
 
@@ -29,7 +30,7 @@ def put(text, *path): os.makedirs(os.path.dirname(os.path.join(*path)), exist_ok
 
 # Where a program could leave something. What Windows and the browser write all the time counts as theirs, unless it has our name.
 # MpSigStub.log is Defender's, when it gets its new signatures, and USO... are the folders of Windows Update. Firefox has a task of its own that runs in the background. Edge has a folder of its own for temporary files, so that what lies in the usual one is ours.
-places = [user, *({os.environ[k] for k in ('ProgramData', 'PUBLIC', 'TEMP')} | {os.path.join(os.environ['SystemRoot'], 'Temp')} if windows else [tempfile.gettempdir()])]; theirs = re.compile(r'\\(AppData\\Local|AppData\\Roaming|AppData\\LocalLow|ProgramData)\\(Microsoft|Packages)\\|\\ntuser\.dat|\\Windows\\Temp\\MpSigStub\.log$|\\ProgramData\\USO(Private|Shared)\\|\\ProgramData\\regid\.1991-06\.com\.microsoft\\|\\AppData\\Local\\D3DSCache\\|\\(AppData\\Local|AppData\\Roaming|ProgramData)\\Mozilla' if windows else '^$', re.I)
+places = [user, *({os.environ[k] for k in ('ProgramData', 'PUBLIC', 'TEMP')} | {os.path.join(os.environ['SystemRoot'], 'Temp')} if windows else [tempfile.gettempdir()])]; theirs = re.compile(r'\\(AppData\\Local|AppData\\Roaming|AppData\\LocalLow|ProgramData)\\(Microsoft|Packages)\\|\\ntuser\.dat|\\Windows\\Temp\\MpSigStub\.log$|\\Windows\\Temp\\[0-9A-F]{8}(-[0-9A-F]{4}){3}-[0-9A-F]{12}[^\\]*\\|\\ProgramData\\USO(Private|Shared)\\|\\ProgramData\\regid\.1991-06\.com\.microsoft\\|\\AppData\\Local\\D3DSCache\\|\\(AppData\\Local|AppData\\Roaming|ProgramData)\\Mozilla' if windows else '^$', re.I)
 temporary = {**os.environ, 'TEMP': os.path.join(downloads, 'temp'), 'TMP': os.path.join(downloads, 'temp')}
 def files():  # with their size and time of writing, and the empty folders. As the folders tell it: on GitHub's machines it takes many minutes to open each of the 40000 files for it
     def look(folder):  # what is in it, and the folders to look at next
@@ -71,7 +72,7 @@ def unpack(data, bare=False):  # bare: without a model and settings
         subprocess.run(['powershell', '-NoProfile', '-Command', '$s = New-Object -ComObject Shell.Application; $s.NameSpace($env:TO).CopyHere($s.NameSpace($env:ZIP).Items(), 0x614)'], env={**os.environ, 'TO': downloads, 'ZIP': file}, check=True, timeout=120)  # Explorer's own way, without its windows
         check(marked(START) and marked(NAME), 'Explorer hands the mark of the internet on to the files')
     else: tarfile.open(file).extractall(downloads, filter='tar')
-    inside = sorted(os.listdir(home)); check(inside == sorted(['THIRD_PARTY.md', 'GPL-2.0.txt', 'はじめかた.txt', NAME, START] + ['LGPL-2.1.txt'] * (not windows)), 'unpacked', inside); guide = open(os.path.join(home, 'はじめかた.txt'), 'rb').read(); check(guide.count(b'\r\n') == guide.count(b'\n') * windows, 'the guide has the line ends of this system')
+    inside = sorted(os.listdir(home)); check(inside == sorted(['THIRD_PARTY.md', 'はじめかた.txt', NAME, START] + ['GPL-2.0.txt'] * KERNEL + ['LGPL-2.1.txt'] * (not windows)), 'unpacked', inside); guide = open(os.path.join(home, 'はじめかた.txt'), 'rb').read(); check(guide.count(b'\r\n') == guide.count(b'\n') * windows, 'the guide has the line ends of this system')
     if bare: return
     models = os.path.join(home, 'models'); os.mkdir(models); make(os.path.join(home, NAME), models, 'tiny', 'qwen4exp', SCRIPT)
     open(os.path.join(home, 'settings.txt'), 'w', encoding='utf-8').write(f'model={os.path.join("models", "tiny.mkp")}\nport={port}\nram=1\nsearch=off\n')
@@ -94,6 +95,9 @@ class Visit:  # of the page, from the opening of start.bat to the closing of its
     def settings(s):  # where the vault is chosen: since 1.2.0 in a part of its own
         s.p.click('#set'); part = s.p.locator('#parts [data-part=notes]')
         if part.count() and not s.p.is_visible('#vault'): part.click()
+        for _ in range(20):  # up to 1.3.13 the list stayed away if the settings were opened before the program had told the page of itself
+            if s.p.is_visible('#vault'): break
+            s.p.wait_for_timeout(500); s.p.click('#shut'); s.p.click('#set'); part.click() if part.count() and not s.p.is_visible('#vault') else None
     def choose(s, name):  # a vault in the settings
         s.settings(); s.p.select_option('#vault', label=name); s.p.locator('#vaultsay', has_text='Obsidianは使いません' if name == '使わない' else f'「{name}」').wait_for(); s.p.click('#shut')
     def noted(s):  # the last answer has the note, and its number opens it in Obsidian

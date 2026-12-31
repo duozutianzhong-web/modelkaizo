@@ -9,6 +9,9 @@
 #include <cstdlib>
 #include <fstream>
 #include <thread>
+#ifndef _WIN32
+#include <unistd.h>
+#endif
 
 using namespace mk; namespace fs = std::filesystem;
 static int bad = 0;
@@ -34,8 +37,19 @@ int main(int argc, char** argv) {
     std::atomic<uint64_t> lent{0}; Workshop w(at + "/pc", [&](uint64_t n) { lent = n; }); std::atomic<bool> no{false};
     if (w.state().is != "ready") {
         const auto early = w.run({{}, "echo x"}, {}, no); check("nothing runs before it is made, and it says so", early.code == -1 && !early.why.empty() && early.out.empty(), shown(early));
+        {
+            w.make(); const double t = now_s(); while (w.state().is == "making" && !w.state().what.starts_with("プログラムを入れています") && now_s() - t < 120) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            const auto was = w.state(); const double q = now_s(); w.quit(); while (w.state().is == "making" && now_s() - q < 30) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            check("the making can be called off, and nothing of it is left", was.is == "making" && w.state().is == "none" && lent == 0 && !fs::exists(at + "/pc") && now_s() - q < 5, was.what + " -> " + w.state().is + " " + w.state().what);
+        }
         const double from = now_s(); w.make(); std::string last; while (w.state().is == "making") { const auto s = w.state(); if (s.what != last) std::printf("   %3.0f s  %3.0f%%  %s\n", now_s() - from, s.done * 100, (last = s.what).c_str()), std::fflush(stdout); std::this_thread::sleep_for(std::chrono::milliseconds(100)); }
         check("made", w.state().is == "ready" && lent == 0, w.state().what); if (w.state().is != "ready") return 1;
+        w.make("git"); std::this_thread::sleep_for(std::chrono::milliseconds(300)); w.quit(); while (w.state().is == "making") std::this_thread::sleep_for(std::chrono::milliseconds(20)); w.quit();
+        const auto p = w.state().parts; check("an addition that was called off leaves the PC as it was", w.state().is == "ready" && std::none_of(p.begin(), p.end(), [](auto& x) { return x.there; }) && !fs::exists(at + "/pc/disk.new") && !fs::exists(at + "/pc/root.part"), w.state().what);
+    }
+    {  // charts have become other ones since the disks of recipe 1; the rest has not
+        const auto old = [&](const char* text) { const std::string d = at + "/old"; fs::create_directories(d); std::ofstream(d + "/disk.img") << "x"; std::ofstream(d + "/disk.txt") << text; const bool r = Workshop(d).state().old; fs::remove_all(d); return r; };
+        check("what an older version has put in can be renewed", !w.state().old && old("science\n") && !old("git\n") && !old("") && !old("recipe 2\nscience\n"));
     }
     double from = now_s(); auto o = w.run({{{"a/b.txt", "old"}, {"c", "1"}}, "cat a/b.txt; printf new > a/b.txt; rm c; echo oops >&2; exit 3"}, {}, no); std::printf("   the first run %.2f s\n", now_s() - from);
     check("files, output, errors, code", o.code == 3 && o.out == "old" && o.err == "oops\n" && o.made.size() == 1 && o.made[0].path == "a/b.txt" && o.made[0].data == "new" && o.gone == std::vector<std::string>{"c"} && o.why.empty(), shown(o)); check("it takes RAM while it waits", lent > 0);
@@ -61,15 +75,26 @@ int main(int argc, char** argv) {
     good = true; for (const char* h : {"192.168.1.1", "localhost", "a b.test", "http://x.test", "x.test:0", "x.test:99999", "-x.test", "x..test"}) { Json l = Json::array(); l.a.push_back(h); good = good && refused(w, Json::object({{"hosts", l}})); } check("hosts that are no names are refused", good);
     {
         const std::string f = at + "/theirs"; fs::remove_all(f); fs::create_directories(f + "/in"); std::ofstream(f + "/in/x") << "1"; std::ofstream(f + "/y") << "2"; std::ofstream(at + "/secret") << "s"; std::error_code e; fs::create_symlink(at + "/secret", f + "/link", e); fs::create_directory_symlink(at, f + "/up", e);
-        const auto is = [&](const std::string& p) { std::ifstream i(f + p); return std::string(std::istreambuf_iterator<char>(i), {}); };
+        const auto is = [&](const std::string& p) { std::ifstream i(fs_path(f + p)); return std::string(std::istreambuf_iterator<char>(i), {}); };
         w.change(Json::object({{"at", f}, {"folder", "read"}})); o = w.run({{}, "cd /folder; find . -type f | sort | tr '\\n' ' '; echo 3 > y; echo 4 > z"}, {}, no); check("a folder of the PC, to be read, without what links lead to", o.out == "./in/x ./y " && is("/y") == "2" && is("/z").empty() && o.made.empty(), shown(o));
         w.change(Json::object({{"folder", "write"}})); o = w.run({{}, "cd /folder; printf 3 > y; mkdir n; printf 4 > n/z; rm in/x; mkdir up; echo bad > up/secret; rm -f link; echo bad > link"}, {}, no);
         check("and to be written to: nothing outside, nothing deleted", is("/y") == "3" && is("/n/z") == "4" && is("/in/x") == "1" && is("/../secret") == "s" && o.made.empty() && o.gone.empty(), shown(o));
-        Workshop::Job j{{}, "ls /folder"}; j.far = true; o = w.run(j, {}, no); check("not for whoever is far away", o.out.empty(), shown(o)); w.change(Json::object({{"folder", "none"}}));
+        Workshop::Job j{{}, "ls /folder"}; j.far = true; o = w.run(j, {}, no); check("not for whoever is far away", o.out.empty(), shown(o));
+        j.command = "echo far > /folder/y; echo far > /folder/new"; o = w.run(j, {}, no); check("who cannot write into it, either", !o.err.empty() && is("/y") == "3" && !fs::exists(f + "/new"), shown(o));
+        std::ofstream(f + "/y.tmp") << "his"; fs::permissions(f + "/y", fs::perms::owner_all, e); const auto rights = fs::status(f + "/y").permissions(); o = w.run({{}, "printf 5 >> /folder/y"}, {}, no); check("a file beside it stays, and so do the rights", is("/y") == "35" && is("/y.tmp") == "his" && fs::status(f + "/y").permissions() == rights && o.err.empty(), shown(o));
+        { std::thread t([&] { std::this_thread::sleep_for(std::chrono::seconds(1)); std::ofstream(f + "/y") << "typed meanwhile"; }); o = w.run({{}, "sleep 2; printf 6 >> /folder/y; printf 7 > /folder/n/z"}, {}, no); t.join(); } check("what he changed meanwhile stays, and it is said", is("/y") == "typed meanwhile" && is("/y (仮想PC)") == "356" && is("/n/z") == "7" && o.err.find("「y (仮想PC)」") != o.err.npos, shown(o));
+#ifndef _WIN32
+        if (geteuid()) {  // root may read everything
+            std::ofstream(f + "/shut") << "a year"; fs::permissions(f + "/shut", fs::perms::owner_write); fs::create_directory(f + "/closed"); fs::permissions(f + "/closed", fs::perms::none); o = w.run({{}, "ls /folder; echo x >> /folder/shut"}, {}, no); for (const char* x : {"/shut", "/shut (仮想PC)"}) fs::permissions(f + x, fs::perms::owner_all, e);
+            fs::permissions(f + "/closed", fs::perms::owner_all);
+            check("what cannot be read is not there, and is not replaced", o.code == 0 && o.out == "in\nn\ny\ny (仮想PC)\ny.tmp\n" && is("/shut") == "a year" && is("/shut (仮想PC)") == "x\n" && o.err.find("2件") != o.err.npos, shown(o));
+        }
+#endif
+        w.change(Json::object({{"folder", "none"}}));
     }
     const std::string ask = "import socket\nfor h in ['example.com', 'localhost.localdomain', 'pypi.org']:\n try:\n  s = socket.create_connection((h, 80), 20); s.sendall(b'HEAD / HTTP/1.0\\r\\nHost: ' + h.encode() + b'\\r\\n\\r\\n'); print(h, s.recv(8))\n except OSError as e: print(h, 'no')\n";
     o = w.run({{{"a.py", ask}}, "python3 a.py"}, {}, no); check("no network", o.out == "example.com no\nlocalhost.localdomain no\npypi.org no\n", shown(o));
-    { Json l = Json::array(); l.a.push_back("example.com"); l.a.push_back("localhost.localdomain"); w.change(Json::object({{"net", "some"}, {"hosts", l}})); o = w.run({{{"a.py", ask}}, "python3 a.py"}, {}, no); check("only who is allowed, and never this PC", o.out.starts_with("example.com b'HTTP") && o.out.find("HTTP", 20) == std::string::npos, shown(o)); w.change(Json::object({{"net", "none"}})); }
+    { Json l = Json::array(); l.a.push_back("example.com"); l.a.push_back("localhost.localdomain"); w.change(Json::object({{"net", "some"}, {"hosts", l}})); o = w.run({{{"a.py", ask}}, "python3 a.py"}, {}, no); check("only who is allowed, and never this PC", o.out.starts_with("example.com b'HTTP") && o.out.find("HTTP", 20) == std::string::npos, shown(o)); Workshop::Job alone{{{"a.py", ask}}, "python3 a.py"}; alone.apart = true; o = w.run(alone, {}, no); check("nor anyone, for a run that is to be apart", o.code >= 0 && o.out.find("HTTP") == std::string::npos, shown(o)); w.change(Json::object({{"net", "none"}})); }
     check("the rules are kept", Workshop(at + "/pc").state().rules.hosts.size() == 2); w.rest(); check("it gives its RAM back", lent == 0);
     return bad > 0;
 }

@@ -4,6 +4,8 @@
 #include <chrono>
 #include <cstring>
 #include <regex>
+#include <set>
+#include <sstream>
 
 #include "platform.h"
 
@@ -48,6 +50,53 @@ bool in_rows(const std::string& said) {
         table = said[a] == '|';
     }
     return code || table;
+}
+
+// Its sentences outside of programs and tables, without the marks of a list, and where each begins.
+static std::vector<std::pair<size_t, std::string>> sentences(const std::string& said) {
+    std::vector<std::pair<size_t, std::string>> r; bool code = false;
+    for (size_t p = 0, e; p < said.size(); p = e + 1) {
+        e = std::min(said.find('\n', p), said.size()); size_t a = said.find_first_not_of(" \t", p); if (a >= e) continue;
+        if (!said.compare(a, 3, "```") || !said.compare(a, 3, "~~~")) { code = !code; continue; } if (code || said[a] == '|' || said[a] == '#') continue;
+        for (size_t i = a; i < e; i++) {
+            const int n = !said.compare(i, 3, "。") || !said.compare(i, 3, "！") || !said.compare(i, 3, "？") ? 3 : std::strchr(".!?", said[i]) && (i + 1 == e || said[i + 1] == ' ' || (i > a && (unsigned char)said[i + 1] >= 'A' && !std::isdigit((unsigned char)said[i - 1]) && std::isupper((unsigned char)said[i + 1]))) ? 1 : 0;
+            if (!n && i + 1 < e) continue;
+            const size_t z = n ? i + n : e; size_t b = a; while (b < z && std::strchr(" \t*->0123456789.)", said[b])) b++; if (z > b) r.push_back({b, said.substr(b, z - b)}); a = z; i = z - 1;
+        }
+    }
+    return r;
+}
+
+size_t goes_round(const std::string& said) {
+    constexpr size_t kLast = 12; auto l = sentences(said); std::erase_if(l, [](auto& x) { return x.second.size() < 12; }); if (l.size() < 4 * kLast / 2) return said.npos;
+    std::unordered_map<std::string, int> n; for (auto& x : l) n[x.second]++;
+    size_t first = l.size() - kLast; if (n[l.back().second] < 4 || std::count_if(l.begin() + first, l.end(), [&](auto& x) { return n[x.second] >= 4; }) + 1 < (int)kLast) return said.npos;
+    for (size_t i = first, miss = 0; i-- > 0 && miss < 3;) if (n[l[i].second] > 1) first = i, miss = 0; else miss++;
+    return l[first].first;
+}
+
+static bool only_announces(const std::string& sentence) {
+    static const std::regex en("^((ok|okay|now|first|next|then|so|alright|great|good|also|and),? )*(let me|let's|i('ll| will| am going to|'m going to| need to| should)) ((now|first|then|also|just|quickly) )*(read|check|look|fix|test|run|re-?run|search|write|create|start|verify|see|do|open|try|build|update|examine|review|find|implement|make|add|rewrite|begin|proceed|continue|go)\\b", std::regex::icase),
+        ja("^(では|それでは|まず|次に|つぎに|これから|今から|いまから|さっそく|早速|続けて|続いて|最初に|はじめに)[^\n]*(読み|確認し|調べ|作り|作成し|書き|実行し|テストし|修正し|直し|進め|始め|検索し|実装し|更新し|見)(ます|ましょう|ていきます|てみます)(。|！|:|：|$)");
+    const std::string s = sentence.substr(0, 400); return std::regex_search(s, en) || std::regex_search(s, ja);
+}
+int announced(const std::string& said) { int n = 0; for (auto& x : sentences(said)) n += only_announces(x.second); return n; }
+bool announces(const std::string& said) { const auto l = sentences(said); return !l.empty() && only_announces(l.back().second); }
+
+bool said_before(const std::string& said, const std::string& last) {
+    const auto trimmed = [](const std::string& s) { const size_t a = s.find_first_not_of(" \t\r"), e = s.find_last_not_of(" \t\r"); return a == s.npos ? std::string() : s.substr(a, e - a + 1); };
+    std::set<std::string> had; { std::istringstream in(last); for (std::string l; std::getline(in, l);) had.insert(trimmed(l)); }
+    size_t all = 0, same = 0, n = 0; std::istringstream in(said); for (std::string l; std::getline(in, l);) if (l = trimmed(l); l.size() > 12) { all += l.size(); if (had.count(l)) same += l.size(), n++; }
+    return n >= 4 && same >= 500 && same * 10 >= all * 8;
+}
+std::string leaves_open(const std::string& said, bool missed) {
+    static const std::regex misses("(満た|達成|実現|叶え|届)[^\\n]{0,9}(には|ためには|ために必要)|(達成|実現|満た|叶|届|沿|合い|合って|合わ)[^\\n]{0,12}ません(?!でした)|(達成|実現|満た|叶|届|沿|合い|合って|合わ)[^\\n]{0,12}ない(。|$)|(does not|do not|cannot|can't|doesn't) (meet|reach|achieve|fulfil)", std::regex::icase);
+    static const std::regex goal("目標|目的|要望|要件|希望|依頼|頼まれ|(^|[^a-z])(goal|request|requirements?)([^a-z]|$)", std::regex::icase), lacks("(には|ために(は)?|ためには)(、|,)?.*(追加|更新|変更|修正|作成|用意|書き換え|書き直|書き足|分け)[^\n]{0,24}(必要(が|です|だ)|しなければ|(し)?てください)|(need|have|has|must)( to)?( be)? (add|updat|chang|writ|rewrit|creat|mend|extend)", std::regex::icase),
+        own("ファイル|スクリプト|説明|手順|構成|コード|セクション|テスト|\\.(md|sh|yml|yaml|py|js|html|json|toml|conf|txt)|(^|[^a-z])(files?|script|section|code|tests?|instructions)([^a-z]|$)", std::regex::icase), his("契約|購入|加入|支払|料金|同意|登録|申し込|アカウント|(^|[^a-z])(buy|pay|purchase|subscribe|sign up|account)([^a-z]|$)", std::regex::icase);
+    for (auto& [at, whole] : sentences(said)) { const std::string s = whole.substr(0, 600); if (std::regex_search(s, goal) && std::regex_search(s, lacks) && std::regex_search(s, own) && !std::regex_search(s, his)) return s;
+        const size_t head = missed ? said.rfind("\n#", at) : said.npos; const std::string over = head == said.npos ? "" : said.substr(head + 1, std::min<size_t>(said.find('\n', head + 1) - head - 1, 300));
+        if (missed && std::regex_search(s, misses) && (std::regex_search(s, goal) || std::regex_search(over, goal))) return s; }
+    return "";
 }
 
 size_t sentence_end(const std::string& said, size_t from) {
@@ -127,6 +176,20 @@ bool Rounds::push(int token) {
     uint64_t h = 1469598103934665603ull; for (int x : last_) h = (h ^ (uint64_t)(uint32_t)x) * 1099511628211ull, h ^= h >> 29;
     old_.push_back(seen_[h]++ >= 2); olds_ += old_.back(); if ((int)old_.size() > kRound) olds_ -= old_.front(), old_.pop_front();
     return round_ = olds_ >= kRound * 15 / 16;
+}
+
+bool CallRounds::push(int token, std::string_view piece, bool twice_is_right) {
+    if (round_) return true;
+    tokens_.push_back(token); if (repeated(tokens_) >= kInRows) return round_ = true;
+    for (char c : piece) {
+        if (c != '\n') { line_ += c; continue; }
+        const size_t a = line_.find_first_not_of(" \t\r"), e = line_.find_last_not_of(" \t\r"); const std::string s = a == line_.npos ? "" : line_.substr(a, e - a + 1); line_.clear(); if (s.size() < 12) continue;
+        last_.push_back(s); if (last_.size() > windows_[0].lines) last_.pop_front();
+        const int n = ++seen_[s]; for (auto& w : windows_) {
+            w.l.push_back(n >= w.times); w.bad += n < w.times; if (w.l.size() > w.lines) w.bad -= !w.l.front(), w.l.pop_front();
+            if (w.l.size() == w.lines && w.bad <= w.misses && !(twice_is_right && w.times < 3) && std::set<std::string>(last_.end() - w.lines, last_.end()).size() > 3) round_ = true; }
+    }
+    return round_;
 }
 
 Answer::Answer(const Owner& who, std::string i, int question, bool a, Json o) : owner(who), id(std::move(i)), at(question), added(a), options(std::move(o)), since_(now_s()) {}

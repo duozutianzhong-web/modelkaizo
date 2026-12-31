@@ -34,7 +34,7 @@ public:
     // rows, columns: not 0 for a terminal: then all output is `out`, and type() is the keyboard.
     // open: after `input` its standard input goes on with type(), until end_input(); otherwise it ends there. A terminal is always open.
     // far: asked for through the relay. Then without network and folder.
-    struct Job { std::vector<File> files; std::string command, input; int seconds = 0, rows = 0, columns = 0; bool far = false, open = false; };
+    struct Job { std::vector<File> files; std::string command, input; int seconds = 0, rows = 0, columns = 0; bool far = false, open = false, apart = false; };  // apart: without the network, whatever the settings say
     // code: of the command, 128 + N if signal N ended it, -1 if it never ran, and then why says so, for people. late: its time was over. stopped: by `stop`.
     // made: files that are new or changed; gone: those that it deleted. cut: more output than 1 MB, or files beyond the limits: the rest is missing.
     struct Outcome { int code = -1; bool late = false, stopped = false, cut = false; std::string out, err, why; std::vector<File> made; std::vector<std::string> gone; double seconds = 0; };
@@ -43,7 +43,7 @@ public:
     // is: "none" not made yet, "making" (what: for people, done: 0 to 1), "ready", "running", "broken" (what: why; make() mends it).
     // disk: bytes that it takes. parts: what can be added.
     struct Part { std::string id, title, about; uint64_t bytes = 0; bool there = false; };
-    struct State { std::string is, what; double done = 0; uint64_t disk = 0; std::vector<Part> parts; WorkshopRules rules; };
+    struct State { std::string is, what; double done = 0; uint64_t disk = 0; bool old = false; std::vector<Part> parts; WorkshopRules rules; };
 
     // folder: where its disk lies. lend: called with the bytes of RAM that it is about to take, and with 0 once they are free again, so that the
     // program stays within its limit.
@@ -53,6 +53,7 @@ public:
     Json told() const;                          // the same for the page: {is, what, done, disk, parts: [{id, title, about, bytes, there}], rules: {use, net, hosts, folder, at, memory, seconds}}
     void change(const Json& rules);             // as in told(), any part of it; keeps them. Throws, for people, if something in it cannot be
     void make(const std::string& part = "");    // begins to load and make it, or the addition `part`, on a thread of its own; state() tells how it goes
+    void quit();                                // what is being made is no longer wanted: a PC that was there before stays as it was, else nothing of it is left
     void reset();                               // as it was when it was made: ends what runs in it
     void remove();                              // deletes all of it from the disk
     Outcome run(const Job& job, const Live& live, const std::atomic<bool>& stop);  // one at a time, a second one waits. Does not ask: `use` is for the caller

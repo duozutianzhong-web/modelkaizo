@@ -178,6 +178,10 @@ def leaks(program, d):
             check(any('「' in x.get('result', '') and '」で検索したと書き' in x['result'] for x in chat(s, a)['messages'][-1]['steps']), 'the answer is to say what was searched for', chat(s, a)['messages'][-1]['steps'])
             a = s.say(id, 'ネットでも調べて', **both); check(a.done['type'] == 'done' and not re.search(private, ''.join(heard[n:])), 'nor does it go out when it is pressed twice', heard[n:])
         n = len(heard); a = s.say(s.say(s.say('', '炭治郎の口調は？', notes=True).id, '妹はどこに住んでる？', notes=True).id, 'ネットでも調べて', **both); check(len(heard) == n, 'pressed after a question about his sister nothing of the notes or of the question before it goes out', heard[n:])
+    ask = '\n<function=web_search>\n<parameter=goal>\n炭治郎の口調\n</parameter>\n<parameter=queries>\n鬼滅の刃 竈門炭治郎 口調 一人称\n真理子 函館 口調\n</parameter>\n</function>\n'  # it asks by itself, and with words of his notes
+    with program_of('goes_on', json.dumps({'\n': '炭治郎', '炭治郎': '\n</parameter>', '<think>': '</think>', '</think>': ['<tool_call>', ANSWER], '<tool_call>': ask, ask: '</tool_call>', '</tool_call>': '<|im_end|>', ANSWER: '<|im_end|>'})) as s:
+        id = s.say(s.say('', '妹はどこに住んでる？', notes=True).id, '炭治郎の口調を調べて', notes=True).id; n = len(heard); a = s.say(id, '進めろ', **both); out = ''.join(heard[n:])
+        check('炭治郎' in out and not re.search('真理子|函館|竈門', out), 'told only to go on, it searches for what the order before names, and nothing else goes out', [heard[n:], chat(s, a)['messages'][-1].get('steps')])
     os.remove(os.path.join(vault, '好み.md')); os.remove(os.path.join(vault, '家族.md'))
     with program_of('address', page('https://evil.example/?q=青い鳥')) as s:
         a = s.say(text=whale, **both); n = len(heard); b = s.say(a.id, 'https://example.com/a を要約して', **both); check(len(heard) == n and 'neither found' in chat(s, a)['messages'][-1]['steps'][0]['result'], 'an address out of a note is not opened, even where the web is allowed', heard[n:])
@@ -429,5 +433,6 @@ if __name__ == '__main__':
         if '3/3' in part or 'changing' in part:
             check.attempt('odd ones, to its end', lambda: odd_ones(program, packs['good'], os.path.join(d, 'odd')))
             check.attempt('changing, to its end', lambda: changing(program, os.path.join(d, 'changing')))
-            if '3/3' in part and sys.platform != 'win32' and shutil.which('openssl'): check.attempt('learning, to its end', lambda: learning(program, os.path.join(d, 'learning'))); check.attempt('no way out, to its end', lambda: leaks(program, os.path.join(d, 'leaks')))  # curl on Windows trusts only the certificates of the system
+            if '3/3' in part and sys.platform != 'win32' and shutil.which('openssl'): check.attempt('learning, to its end', lambda: learning(program, os.path.join(d, 'learning')))  # curl on Windows trusts only the certificates of the system
+        if ('3/3' in part or 'leaks' in part) and sys.platform != 'win32' and shutil.which('openssl'): check.attempt('no way out, to its end', lambda: leaks(program, os.path.join(d, 'leaks')))
     print(f'{check.bad} failed' if check.bad else 'all passed'); sys.exit(bool(check.bad))
