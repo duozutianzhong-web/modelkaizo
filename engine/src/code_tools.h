@@ -100,6 +100,8 @@ public:
     static bool of_making(const std::string& wish);    // files are to be made
     // A call of edit_file that is not through yet and leads nowhere: `old` does not stand in the file, or gets so long that half of the file is copied. What the model is told then; empty: go on.
     std::string vain(const std::string& asked);
+    // What has to follow in a call that is just naming an argument, so that a file is named before its text and the old lines before the new ones; "" if that is free.
+    static std::string next_name(const std::string& asked);
     static constexpr int kOldLines = 24, kCopied = 30;
     static std::pair<std::string, int> being_written(const std::string& asked);  // the file that a call which is not through yet writes, and how many lines of it stand there. Empty: none
     static bool only_looks(const std::string& command);  // a command that only looks at what is there
@@ -114,6 +116,7 @@ private:
     std::string work(const ChatFormat::Call& c, Json& done);
     std::string more_of(const std::string& path, const std::string& old, const std::string& put, const std::string& text);  // where the same words are still to be changed
     std::string as_written(const std::string& command);  // what is said when a command only shows a file which this answer has just written. Empty: it is run
+    std::string meant(std::string path, const std::string& old = "");  // the file that is there and that this path means; with several of that name the one that holds old
     std::string in_folder(const std::string& path);  // where a file belongs that the order wants in a folder of /work, and that is written beside it
     bool moved_ = false; std::set<std::string> reread_;
     std::set<std::string> carried_;  // files of earlier answers that this one goes on with

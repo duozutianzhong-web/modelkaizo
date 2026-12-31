@@ -2026,6 +2026,7 @@ Json ChatEngine::answer(Answer& a) {
             if (no_more && said.size() > said_at) dec.never(calls_begin);
             dec.prose(story && !asking && !thinking); dec.presence(asking ? 0 : sp.presence); dec.temperature(asking ? cool : telling && !talk.amends ? sp.temperature : usual);  // words for a search are about facts, whatever is made of what they find
             thoughts += thinking; if (thinking && !asking && !opt.find("max_thoughts") && circle.push(k)) round_and_round = true;
+            if (asking) if (const std::string due = CodeTools::next_name(asked); !due.empty()) dec.only(m_.tok.encode(due)[0]);
             if (asking || !reader.within() || !u8.whole()) return true;
             if (enough() && some(thinking)) { cut = k; return false; }  // this token has not been run: from here the reply can go on
             return !(thinking && too_long());

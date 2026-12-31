@@ -47,6 +47,7 @@ ChatEngine::Spoken ChatEngine::speak(const std::vector<int>& t, bool think, cons
         if (!asking && !thinking && m_.tok.bytes(k).find('\n') != std::string::npos && goes_round(r.text + batch) != std::string::npos) { r.natural = over = true; return false; }
         if (enough && !asking && !thinking && m_.tok.bytes(k).find('\n') != std::string::npos && enough(r.text + batch)) { r.natural = true; return false; }
         if (thinking && circle.push(k)) round = true;
+        if (asking) if (const std::string due = CodeTools::next_name(asked); !due.empty()) dec.only(m_.tok.encode(due)[0]);
         return !(thinking && (hurry_ || round || thoughts >= kLight) && reader.within() && u8.whole());
     };
     doing_.writing(m_); int last = dec.pick(lg.data()); wrote_.clear(); bool ended = !take(last);
