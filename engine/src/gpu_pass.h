@@ -37,7 +37,7 @@ public:
     static uint64_t bytes(const Config& c, const WeightStore& ws, const Size& s);
     static uint64_t remembers(const Gpu& g, const Config& c, const Size& s);  // the part of it that is the attention memory
     void settle(std::optional<Gpu::Block> at = {});  // before anything else but widen(): there lies the attention memory, and as long as a conversation does not need it, experts, see GpuExperts::lend(). Without that it takes room of its own
-    static uint64_t for_blocks(const Config& c, const Size& s);  // the part of that room that grows with the conversation; the rest is less than 32 MB
+    static uint64_t for_blocks(const Config& c, const Size& s);  // what that room takes besides 32 MB: the part that grows with the conversation, and 10 MB, as the rest is less than 42
     struct Tokens {
         int64_t P, mem; int n, logits;           // tokens before these, all and in the attention memory; how many; of how many of the last ones the logits are wanted
         const float *embed, *ngram;              // [n][dim], [n][ple_dim]

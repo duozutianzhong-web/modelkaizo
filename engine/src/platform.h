@@ -181,6 +181,7 @@ class Working { public: Working() {} };
 double now_s();
 double cpu_seconds();  // of processors that this program has used so far
 uint64_t rss_bytes();
+uint64_t held_bytes();  // of it, without what the system can take back at any time, like the pages of the program itself, where it says so
 void return_free_memory();  // to the system, where the C library would keep it
 // The whole path in the form that Windows opens however long it is; without it 260 characters are the end on most PCs.
 std::filesystem::path long_path(const std::string& path);

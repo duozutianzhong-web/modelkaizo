@@ -54,7 +54,7 @@ uint64_t GpuPass::bytes(const Config& c, const WeightStore& ws, const Size& s) {
 
 uint64_t GpuPass::remembers(const Gpu& g, const Config& c, const Size& s) { return GpuAttention::bytes(blocks(c, s), g.widest()); }
 void GpuPass::settle(std::optional<Gpu::Block> at) { attention_.settle(at, [this](const GpuAttention::Used& used) { experts_.lend(used); }); }
-uint64_t GpuPass::for_blocks(const Config& c, const Size& s) { return GpuAttention::work(blocks(c, s)); }
+uint64_t GpuPass::for_blocks(const Config& c, const Size& s) { return GpuAttention::work(blocks(c, s)) + (size_t(10) << 20); }
 
 void GpuPass::open(const Qwen4State& s) {
     if (!s.fresh.empty() || !s.pictures.empty()) throw GpuError("a conversation that the card cannot take over as it is");

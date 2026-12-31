@@ -245,6 +245,11 @@ int main(int argc, char** argv) try {
             q.context = 1024; q.cache = yes; q.besides = 1 << 20; small = open_model(q); small->look(false); x = small->new_state(dir + "/x", Vault()); int held[3];  // so does the RAM for pictures, and with a card what it has of the conversation itself, until that is saved
             run(*x, 0, half); held[0] = small->ws->guests(); small->look(true); held[1] = small->ws->guests(); held[2] = guests(*x); run(*x, half, n - 24); small->look(false); run(*x, n - 24, n);
             std::printf("  %d experts in the RAM for pictures, %d in that of what the card has\n", held[0] - held[1], held[1] - held[2]); check("lending the RAM for pictures leaves no trace", held[0] > held[1] && go_on(*x) == want);
+            for (const bool helps : {true, false}) {  // the driver of a card takes more than was reckoned with: after an answer experts make room for that, once if it does not help
+                q.cache = o.cache; q.besides = 0; small = open_model(q); x = small->new_state(dir + "/x", Vault()); run(*x, 0, half); int asked = 0; const uint64_t ram = small->opt.ram, block = small->ws->cache_bytes() / 8;
+                const auto keep = [&] { small->keep_limit([&] { return ++asked > 2 && helps ? ram : ram + ram / 50 + block; }); }; keep(); const int first = asked; keep(); run(*x, half, n);
+                check(helps ? "giving back what is over the limit leaves no trace" : "and is not tried again where it does not help", first == 3 && asked == (helps ? 4 : 3) && go_on(*x) == want);
+            }
         }
         if (m.ws->slots()) {  // with as few places of our own as it opens with, experts are pushed out, asked for again and then computed where the system keeps the file
             Options q = o; q.spare = true; q.context = 256; q.kv_ram = 1; uint64_t no = 0, yes = m.ws->cache_bytes(); while (yes - no > 4096) { q.cache = (no + yes) / 2; try { open_model(q); yes = q.cache; } catch (const std::exception&) { no = q.cache; } }

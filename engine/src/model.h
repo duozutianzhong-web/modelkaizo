@@ -106,6 +106,9 @@ public:
     int vocab_out() const { return head_.nr; }
     void look(bool on);  // true before a picture is looked at, false once what the model gets to see of it is gone: until then the RAM for that holds experts
     void lend_ram(uint64_t bytes);  // to another program that takes so much and counts for our limit; 0: it has ended. See WeightStore::make_room()
+    // Between answers: if we hold more than our limit all the same, as the driver of a card can take more than was reckoned with, the experts get so much less
+    // for good. Where that does not help, it is said once and not tried again. held: what we hold.
+    void keep_limit(const std::function<uint64_t()>& held = held_bytes);
     void set_threads(int most, bool fewer) { pool.resize(most); crew_ = Crew(pool.most()); fewer_ = fewer; }  // fewer: while writing, whenever not all are worth it
     void check(const float* logits) const;  // throws Spoiled unless all are numbers
     void best(const float* logits, int n, int most, std::vector<std::pair<float, int>>& top) const;  // the highest, best first
@@ -201,6 +204,7 @@ private:
     mutable GpuShare card_share_{3e9};  // products
     mutable std::string card_error_;
     uint64_t for_pictures() const; Idle eyes_;  // the RAM for pictures
+    std::mutex limit_; uint64_t over_ = 0, lent_ = 0; bool beside_ = false, tried_ = false;  // what the cache gives up for keep_limit() and for lend_ram(), whether that other program runs, whether nothing helps
     uint64_t besides_ = 0;  // RAM for other things than weights
     static constexpr int kExact = 256;  // words that get their exact logit where text is written
     static constexpr int kHot = 4096;  // groups of 16 tokens that guesses choose from
